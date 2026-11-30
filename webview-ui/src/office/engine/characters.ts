@@ -79,6 +79,8 @@ export function createCharacter(
     wanderLimit: randomInt(WANDER_MOVES_BEFORE_REST_MIN, WANDER_MOVES_BEFORE_REST_MAX),
     isActive: true,
     seatId,
+    homeSeatId: seatId,
+    activeSince: 0,
     bubbleType: null,
     bubbleTimer: 0,
     seatTimer: 0,
@@ -110,6 +112,14 @@ export function updateCharacter(
         ch.frameTimer -= TYPE_FRAME_DURATION_SEC;
         ch.frame = (ch.frame + 1) % 2;
       }
+      // Working away from its seat (it was just given one, or its chair is
+      // gone): stand, so it walks there or waits for one.
+      if (ch.isActive && !isAtSeat(ch, seats)) {
+        ch.state = CharacterState.IDLE;
+        ch.frame = 0;
+        ch.frameTimer = 0;
+        break;
+      }
       // If no longer active, stand up and start wandering (after seatTimer expires)
       if (!ch.isActive) {
         if (ch.seatTimer > 0) {
@@ -133,13 +143,9 @@ export function updateCharacter(
       if (ch.seatTimer < 0) ch.seatTimer = 0; // clear turn-end sentinel
       // If became active, pathfind to seat
       if (ch.isActive) {
-        if (!ch.seatId) {
-          // No seat assigned — type in place
-          ch.state = CharacterState.TYPE;
-          ch.frame = 0;
-          ch.frameTimer = 0;
-          break;
-        }
+        // No free seat: wait here, standing still, until the office hands it
+        // one (OfficeState.seatWorkers).
+        if (!ch.seatId) break;
         const seat = seats.get(ch.seatId);
         if (seat) {
           const path = findPath(
@@ -156,13 +162,14 @@ export function updateCharacter(
             ch.state = CharacterState.WALK;
             ch.frame = 0;
             ch.frameTimer = 0;
-          } else {
-            // Already at seat or no path — sit down
+          } else if (isAtSeat(ch, seats)) {
+            // Already at seat — sit down
             ch.state = CharacterState.TYPE;
             ch.dir = seat.facingDir;
             ch.frame = 0;
             ch.frameTimer = 0;
           }
+          // No way there: wait standing.
         }
         break;
       }
@@ -230,8 +237,8 @@ export function updateCharacter(
 
         if (ch.isActive) {
           if (!ch.seatId) {
-            // No seat — type in place
-            ch.state = CharacterState.TYPE;
+            // No seat — wait standing
+            ch.state = CharacterState.IDLE;
           } else {
             const seat = seats.get(ch.seatId);
             if (seat && ch.tileCol === seat.seatCol && ch.tileRow === seat.seatRow) {
@@ -275,6 +282,10 @@ export function updateCharacter(
 
       stepAlongPath(ch, dt);
 
+      // Became active while wandering with no seat to go to: stop at the tile
+      // it is reaching.
+      if (ch.isActive && !ch.seatId && ch.moveProgress === 0) ch.path = [];
+
       // If became active while wandering, repath to seat
       if (ch.isActive && ch.seatId) {
         const seat = seats.get(ch.seatId);
@@ -299,6 +310,12 @@ export function updateCharacter(
       break;
     }
   }
+}
+
+/** Whether the character stands on the tile of the seat it holds. */
+function isAtSeat(ch: Character, seats: Map<string, Seat>): boolean {
+  const seat = ch.seatId ? seats.get(ch.seatId) : undefined;
+  return seat !== undefined && ch.tileCol === seat.seatCol && ch.tileRow === seat.seatRow;
 }
 
 /** Move along `ch.path` for one frame; on reaching a tile, make it the character's tile. */

@@ -13,13 +13,15 @@ export interface SeatLike {
 
 export interface AnchorLike {
   seatId: string | null;
+  /** The seat it last held (it holds none while it wanders idle). */
+  homeSeatId?: string | null;
   tileCol: number;
   tileRow: number;
 }
 
 /**
  * The tile a teammate should cluster around: its lead's SEAT when the lead has
- * one, otherwise the lead's live tile. A lead is assigned its seat at creation
+ * one (the one it holds, else the one it last held), otherwise the lead's live tile. A lead is assigned its seat at creation
  * but may still be walking toward it when the teammate is placed; anchoring to
  * the stable seat (not the transient walking tile) keeps clustering deterministic
  * so a closer free seat can't open up once the lead lands. Returns undefined when
@@ -30,7 +32,8 @@ export function anchorTile(
   seats: ReadonlyMap<string, SeatLike>,
 ): { col: number; row: number } | undefined {
   if (!anchor) return undefined;
-  const seat = anchor.seatId ? seats.get(anchor.seatId) : undefined;
+  const seatId = anchor.seatId ?? anchor.homeSeatId;
+  const seat = seatId ? seats.get(seatId) : undefined;
   return seat
     ? { col: seat.seatCol, row: seat.seatRow }
     : { col: anchor.tileCol, row: anchor.tileRow };
