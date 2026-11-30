@@ -67,6 +67,7 @@ export type ClientMessage =
   | FocusAgent
   | CloseAgent
   | StopAgentSession
+  | OpenAgentSession
   | SaveAgentSeats
   | SaveLayout
   | SaveCharacterProfiles
@@ -672,6 +673,11 @@ export interface CloseAgent {
 
 export interface StopAgentSession {
   type: 'stopAgentSession';
+  id: number;
+}
+
+export interface OpenAgentSession {
+  type: 'openAgentSession';
   id: number;
 }
 

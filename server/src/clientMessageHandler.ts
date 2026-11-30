@@ -27,6 +27,7 @@ import {
   conversationLook,
   conversationQueryFrom,
   directoryTranscripts,
+  findTranscript,
   listConversations,
   liveSessions,
   recordConversationLooks,
@@ -234,6 +235,68 @@ function redirectResume(
 }
 
 /**
+ * Open a conversation in a terminal (`resumeConversation`, and an agent's own
+ * session for `openAgentSession`): attach to it, resume it into the Headless
+ * agent running it, resume it in the background, or go where it continues.
+ */
+function openConversation(
+  ctx: ClientMessageContext,
+  send: WsSend,
+  msg: Record<string, unknown>,
+): void {
+  const { store, runtime, ptyManager } = ctx;
+  if (!runtime || !ptyManager || !conversationProvider) return;
+  const provider = conversationProvider;
+  const sessionId = msg.sessionId;
+  // One open at a time per session: the check below waits for the CLI,
+  // and a second press meanwhile would pass it too.
+  if (typeof sessionId !== 'string' || resumesInFlight.has(sessionId)) return;
+  resumesInFlight.add(sessionId);
+  // Whether it runs in the background (attach, never resume) is asked of
+  // the CLI anew: a resume beside a background session starts a copy.
+  const deps = { store, runtime, ptyManager, provider };
+  const bypassPermissions = store.getAdapter()?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false;
+  void (provider.refreshLiveSessions?.() ?? Promise.resolve(false))
+    .then(() => {
+      // The conversation continues as another session (a /clear left it
+      // behind, or its title runs under another id): go there instead of
+      // bringing back a session that is over.
+      const redirect = resumeRedirect(store, provider, msg, runtime.superseded);
+      if (redirect) {
+        redirectResume(deps, redirect, msg, send, bypassPermissions);
+        return;
+      }
+      const resume = resumeRequest(store, provider, msg, runtime.superseded);
+      if (!resume) return;
+      const options = {
+        directoryPath: resume.directoryPath,
+        bypassPermissions,
+        palette: resume.look?.palette,
+        resume: {
+          sessionId: resume.sessionId,
+          transcript: resume.transcript,
+          seatId: resume.look?.seatId,
+          agentId: resume.agentId,
+          attach: resume.attach,
+          cwd: resume.cwd,
+        },
+      };
+      // A session nothing runs resumes in the CLI's background service
+      // (attached to, never a child of this server); one running in
+      // another terminal, a Headless agent's or a background one keeps
+      // its own path.
+      const runsSomewhere =
+        resume.attach !== undefined ||
+        resume.agentId !== undefined ||
+        liveElsewhere(store, ptyManager, provider).has(resume.sessionId);
+      return runsSomewhere
+        ? launchStandaloneAgent(deps, options)
+        : resumeInBackground(deps, options);
+    })
+    .finally(() => resumesInFlight.delete(sessionId));
+}
+
+/**
  * This host's own Directory contribution: the directory the server was started
  * from. Gated on ptyManager for the same reason directoriesLoaded is — no
  * ptyManager means VS Code embedded mode, whose adapter contributes its
@@ -420,57 +483,24 @@ export function handleClientMessage(
       setSessionDone(store, conversationProvider, msg);
       break;
 
-    case 'resumeConversation': {
-      if (!runtime || !ctx.ptyManager || !conversationProvider) break;
-      const { ptyManager } = ctx;
+    case 'resumeConversation':
+      openConversation(ctx, send, msg);
+      break;
+
+    case 'openAgentSession': {
+      // An agent's card pressed while it has no terminal here: open its
+      // session as its row in the conversation list would.
+      if (!ctx.ptyManager || !conversationProvider) break;
+      const id = msg.id;
+      const agent = typeof id === 'number' ? store.get(id) : undefined;
+      if (!agent?.sessionId || ctx.ptyManager.has(agent.id)) break;
       const provider = conversationProvider;
-      const sessionId = msg.sessionId;
-      // One open at a time per session: the check below waits for the CLI,
-      // and a second press meanwhile would pass it too.
-      if (typeof sessionId !== 'string' || resumesInFlight.has(sessionId)) break;
-      resumesInFlight.add(sessionId);
-      // Whether it runs in the background (attach, never resume) is asked of
-      // the CLI anew: a resume beside a background session starts a copy.
-      const deps = { store, runtime, ptyManager, provider };
-      const bypassPermissions = adapter?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false;
-      void (provider.refreshLiveSessions?.() ?? Promise.resolve(false))
-        .then(() => {
-          // The conversation continues as another session (a /clear left it
-          // behind, or its title runs under another id): go there instead of
-          // bringing back a session that is over.
-          const redirect = resumeRedirect(store, provider, msg, runtime.superseded);
-          if (redirect) {
-            redirectResume(deps, redirect, msg, send, bypassPermissions);
-            return;
-          }
-          const resume = resumeRequest(store, provider, msg, runtime.superseded);
-          if (!resume) return;
-          const options = {
-            directoryPath: resume.directoryPath,
-            bypassPermissions,
-            palette: resume.look?.palette,
-            resume: {
-              sessionId: resume.sessionId,
-              transcript: resume.transcript,
-              seatId: resume.look?.seatId,
-              agentId: resume.agentId,
-              attach: resume.attach,
-              cwd: resume.cwd,
-            },
-          };
-          // A session nothing runs resumes in the CLI's background service
-          // (attached to, never a child of this server); one running in
-          // another terminal, a Headless agent's or a background one keeps
-          // its own path.
-          const runsSomewhere =
-            resume.attach !== undefined ||
-            resume.agentId !== undefined ||
-            liveElsewhere(store, ptyManager, provider).has(resume.sessionId);
-          return runsSomewhere
-            ? launchStandaloneAgent(deps, options)
-            : resumeInBackground(deps, options);
-        })
-        .finally(() => resumesInFlight.delete(sessionId));
+      const { sessionId } = agent;
+      const directory = conversationDirectoriesFor(ctx).find((candidate) =>
+        findTranscript(provider, candidate.path, sessionId),
+      );
+      if (!directory) break;
+      openConversation(ctx, send, { sessionId, directoryPath: directory.path });
       break;
     }
 

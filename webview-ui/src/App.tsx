@@ -229,12 +229,27 @@ function App() {
     resume: resumeAndFocus,
     openRemote: openRemoteAndFocus,
   } = useLaunchActions(terminalDrawer.expectLaunch);
+  // An agent with no terminal pane pressed where a press means "open it" (its
+  // card): ask the server for a terminal on its session, as its row in the
+  // conversation list would. The pane that opens answers this launch, so it
+  // comes up focused. Nothing opens where there are no terminals (VS Code, a
+  // read-only office) or the session cannot be opened (a remote host's).
+  const { expectLaunch } = terminalDrawer;
+  const openAgentSession = useCallback(
+    (agentId: number) => {
+      expectLaunch();
+      transport.send({ type: 'openAgentSession', id: agentId });
+    },
+    [expectLaunch],
+  );
+
   const mobileShell = useMobileShell({
     getOfficeState,
     terminalAgentIds,
     drawer: terminalDrawer,
     focusedAgentId,
     launchAgent: launchIntoDirectory,
+    openAgentSession,
   });
 
   // A launched or resumed agent comes in focused: once its terminal opens (the
@@ -450,10 +465,10 @@ function App() {
   );
 
   // Desktop card click. A card with a terminal pane is its tab: show that
-  // pane and select + follow the character. Without one (VS Code, or a
-  // watch-only standalone session) ask the host to raise the agent's own
-  // terminal — VS Code shows the editor terminal, standalone has nothing to
-  // show — and select its character so the office follows the click.
+  // pane and select + follow the character. Without one, select its character
+  // so the office follows the click and ask the host for its terminal — VS
+  // Code raises the editor terminal (focusAgent), standalone opens one on the
+  // agent's session (openAgentSession).
   const { select: selectTerminal } = terminalDrawer;
   const handleCardSelect = useCallback(
     (agentId: number) => {
@@ -463,8 +478,9 @@ function App() {
       }
       transport.send({ type: 'focusAgent', id: agentId });
       getOfficeState().selectAndFollow(agentId);
+      openAgentSession(agentId);
     },
-    [terminalAgentIds, selectTerminal],
+    [terminalAgentIds, selectTerminal, openAgentSession],
   );
 
   // A running conversation pressed in the desktop sidebar: its agent, as its

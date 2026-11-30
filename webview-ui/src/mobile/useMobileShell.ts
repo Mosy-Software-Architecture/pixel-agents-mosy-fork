@@ -29,6 +29,8 @@ interface MobileShellInputs {
   drawer: TerminalDrawerController;
   focusedAgentId: number | null;
   launchAgent: (directory: Directory, palette?: number) => void;
+  /** Ask for a terminal on the session of an agent that has none (App). */
+  openAgentSession: (agentId: number) => void;
 }
 
 /**
@@ -43,6 +45,7 @@ export function useMobileShell({
   drawer,
   focusedAgentId,
   launchAgent,
+  openAgentSession,
 }: MobileShellInputs): MobileShellController {
   const [view, setView] = useState<MobileView>('office');
   const { reveal } = drawer;
@@ -68,7 +71,8 @@ export function useMobileShell({
   // with no pane jump back to the office). In office view it mirrors the
   // character's two-step tap: the first tap focuses the character (camera
   // follow + status label), a repeat tap on the already-focused agent opens
-  // its terminal.
+  // its terminal (asking for one when it has none: the page slides over once
+  // it opens).
   const selectCard = useCallback(
     (agentId: number) => {
       const os = getOfficeState();
@@ -79,26 +83,33 @@ export function useMobileShell({
         else setView('office');
         return;
       }
-      if (os.selectedAgentId === agentId && hasTerminal) {
-        reveal(agentId);
-        setView('terminal');
+      if (os.selectedAgentId === agentId) {
+        if (hasTerminal) {
+          reveal(agentId);
+          setView('terminal');
+        } else {
+          openAgentSession(agentId);
+        }
         return;
       }
       os.selectAndFollow(agentId);
       // Pre-select the pane (and the card highlight) without leaving the office.
       reveal(agentId);
     },
-    [getOfficeState, terminalAgentIds, view, reveal],
+    [getOfficeState, terminalAgentIds, view, reveal, openAgentSession],
   );
 
   const openAgent = useCallback(
     (agentId: number) => {
       getOfficeState().selectAndFollow(agentId);
-      if (!terminalAgentIds.includes(agentId)) return;
+      if (!terminalAgentIds.includes(agentId)) {
+        openAgentSession(agentId);
+        return;
+      }
       reveal(agentId);
       setView('terminal');
     },
-    [getOfficeState, terminalAgentIds, reveal],
+    [getOfficeState, terminalAgentIds, reveal, openAgentSession],
   );
 
   return {
