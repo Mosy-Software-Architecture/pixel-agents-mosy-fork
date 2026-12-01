@@ -22,7 +22,7 @@ If it prints `0`, rebuild (`npm run build`) and restart the server before you ad
   ls ~/.claude/plugins/cache/*/*/*/agents/*.md
   ```
 
-  In `.../cache/<marketplace>/<plugin>/<version>/agents/<agent>.md`, the name is `<plugin>:<agent>`, for example `mosy-orchestration:lead`.
+  In `.../cache/<marketplace>/<plugin>/<version>/agents/<agent>.md`, the name is `<plugin>:<agent>`, for example `mosy-orchestration:project-manager`.
 
 - **A user agent** (`~/.claude/agents/<agent>.md`) is `<agent>`.
 - **A project agent** (`.claude/agents/<agent>.md` in a repo) is `<agent>`, and only resolves when the session starts in that repo: pick that Directory when you launch it.
@@ -55,7 +55,7 @@ python3 - <<'EOF'
 import json, os
 path = os.path.expanduser('~/.pixel-agents/config.json')
 config = json.load(open(path))
-entry = {"agent": "mosy-orchestration:lead", "name": "Lead", "character": "Suit"}
+entry = {"agent": "mosy-orchestration:project-manager", "name": "Project manager", "character": "Suit"}
 agents = [a for a in config.get("agents", []) if a.get("agent") != entry["agent"]]
 config["agents"] = agents + [entry]
 tmp = path + ".tmp"

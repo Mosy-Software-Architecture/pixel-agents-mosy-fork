@@ -188,7 +188,7 @@ The standalone office can launch Claude Code agents (`claude --agent <name>`) fr
 
 ```json
 "agents": [
-  { "agent": "mosy-orchestration:lead", "name": "Lead", "character": "Suit" },
+  { "agent": "mosy-orchestration:project-manager", "name": "Project manager", "character": "Suit" },
   { "agent": "finanzas", "name": "Finanzas", "character": "Aura" }
 ]
 ```
