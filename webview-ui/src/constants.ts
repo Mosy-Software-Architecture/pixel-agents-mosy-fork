@@ -854,6 +854,9 @@ export const USAGE_BARS_LEFT_PX = 8 + 40 + 8;
 /** Past this many bars in all (weekly, 5-hour and the extra ones), the extra
  *  bars stack two per row to keep the block short. */
 export const USAGE_BARS_SINGLE_COLUMN_MAX = 4;
+/** The other CLIs' bars (Codex, Antigravity): numbers older than this show
+ *  their age beside the CLI's name, not only on hover. */
+export const USAGE_CLI_STALE_MS = 60 * 60_000;
 // ── Loading screen (a lamp-lit corner of the office while it loads) ──
 /** The loading screen's zoom, as the office counts it: DEVICE pixels per
  *  sprite pixel (the office at 5x on the phone, 3x on desktop). */

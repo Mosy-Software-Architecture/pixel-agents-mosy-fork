@@ -232,6 +232,17 @@ export const USAGE_HISTORY_MAX_SAMPLES = 2500;
  *  starts a fresh history). */
 export const USAGE_HISTORY_SAME_WINDOW_MS = 60 * 60_000;
 
+// ── Usage bars: the other coding CLIs (Codex, Antigravity) ──
+/** How much of the end of a Codex session log is read for its last rate
+ *  limits (Codex writes them after every reply, so they sit near the end). */
+export const CODEX_USAGE_TAIL_BYTES = 512 * 1024;
+/** At most this many of Codex's newest session logs are looked at. */
+export const CODEX_USAGE_MAX_FILES = 30;
+/** At most this many of Antigravity's newest CLI logs are looked at. */
+export const ANTIGRAVITY_LOG_MAX_FILES = 40;
+/** At most this much of the end of one Antigravity CLI log is read. */
+export const ANTIGRAVITY_LOG_TAIL_BYTES = 2 * 1024 * 1024;
+
 // ── Avatar Customization ────────────────────────────────────
 /** The character profiles agents are drawn from, in the persistence dir (shared by both surfaces). */
 export const CHARACTER_PROFILES_FILE_NAME = 'characters.json';

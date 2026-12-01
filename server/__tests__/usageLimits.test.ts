@@ -23,8 +23,14 @@ const {
 const { normalizeClaudeUsageReport, normalizeClaudeContextReport } =
   await import('../src/providers/hook/claude/claudeUsageBridge.js');
 const { claudeProvider } = await import('../src/providers/index.js');
+const { resetCliUsageForTests } = await import('../src/cliUsage/index.js');
 const { USAGE_ENDPOINT_FRESH_MS, USAGE_POLL_INTERVAL_MS, USAGE_UNCHANGED_REFRESH_MS } =
   await import('../src/constants.js');
+
+// The other CLIs' usage is read from this machine's files: none in these tests
+// unless one says so.
+beforeEach(() => resetCliUsageForTests([]));
+afterEach(() => resetCliUsageForTests());
 
 const report = (fiveHour?: number, sevenDay?: number) => ({
   rate_limits: {
@@ -155,7 +161,72 @@ describe('recordUsageReport', () => {
         disclosure: claudeProvider.usageBridge!.disclosure,
       },
       usageLimitsMessage('claude'),
+      { type: 'cliUsage', clis: [] },
     ]);
+  });
+});
+
+describe('the other CLIs in the usage poller', () => {
+  const codex = {
+    id: 'codex',
+    name: 'Codex',
+    windows: [
+      {
+        key: 'primary',
+        label: '5-hour',
+        group: 'session' as const,
+        usedPercentage: 12,
+        resetsAt: 1_900_000_000,
+      },
+    ],
+    readAt: 1_000,
+  };
+  let entries: Array<typeof codex>;
+
+  beforeEach(() => {
+    tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-cli-usage-'));
+    resetUsageLimitsCacheForTests();
+    entries = [codex];
+    resetCliUsageForTests([() => entries[0] ?? null]);
+  });
+
+  afterEach(() => {
+    resetUsageLimitsCacheForTests();
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  });
+
+  it('sends cliUsage when the list changes, and only then', async () => {
+    const sent: unknown[] = [];
+    const stop = startUsagePolling((m) => sent.push(m));
+    await pollUsageEndpointsForTests();
+    expect(sent).toEqual([{ type: 'cliUsage', clis: [codex] }]);
+
+    await pollUsageEndpointsForTests();
+    expect(sent).toHaveLength(1);
+
+    entries = [];
+    await pollUsageEndpointsForTests();
+    expect(sent).toEqual([
+      { type: 'cliUsage', clis: [codex] },
+      { type: 'cliUsage', clis: [] },
+    ]);
+    stop();
+  });
+
+  it('is part of the connect snapshot', () => {
+    expect(usageSnapshotMessages().at(-1)).toEqual({ type: 'cliUsage', clis: [codex] });
+  });
+
+  it('leaves out a CLI whose reader fails', () => {
+    resetCliUsageForTests([
+      () => {
+        throw new Error('EACCES');
+      },
+      () => codex,
+    ]);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(usageSnapshotMessages().at(-1)).toEqual({ type: 'cliUsage', clis: [codex] });
+    error.mockRestore();
   });
 });
 

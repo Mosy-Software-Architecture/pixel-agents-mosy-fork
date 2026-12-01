@@ -64,7 +64,7 @@ import { isBrowserRuntime, isE2E } from './runtime.js';
 import { installTestHooks } from './testHooks.js';
 import { transport } from './transport/index.js';
 import { UsageBars } from './usage/UsageBars.js';
-import { useUsageBridge } from './usage/useUsageBridge.js';
+import { useCliUsage, useUsageBridge } from './usage/useUsageBridge.js';
 
 // Game state lives outside React — updated imperatively by message handlers
 const officeStateRef = { current: null as OfficeState | null };
@@ -148,6 +148,7 @@ function App() {
     saveCardOrder,
   } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty);
   const usage = useUsageBridge();
+  const cliUsage = useCliUsage();
 
   // Show migration notice once layout reset is detected
   const [migrationNoticeDismissed, setMigrationNoticeDismissed] = useState(false);
@@ -658,11 +659,14 @@ function App() {
             />
           )}
 
-          {/* The provider's plan usage, top-left (Settings → Usage Bars). */}
-          {usage.status?.installed && (
+          {/* The plan usage, top-left: Claude Code's (Settings → Usage Bars),
+                then each other CLI installed and signed in (Codex, Antigravity). */}
+          {(usage.status?.installed || cliUsage.length > 0) && (
             <UsageBars
-              limits={usage.limits}
-              providerName={usage.status.providerName}
+              {...(usage.status?.installed
+                ? { claude: { limits: usage.limits, providerName: usage.status.providerName } }
+                : {})}
+              clis={cliUsage}
               mobile={isMobile}
             />
           )}

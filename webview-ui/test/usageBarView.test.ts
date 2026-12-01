@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import type { UsageLimits } from '../../core/src/messages.js';
 import { USAGE_HEART_MAX_BPM } from '../src/constants.js';
 import {
+  cliUsageBarSpecs,
   endpointNote,
   formatDuration,
   freshnessLabel,
   heartBeatPeriodSec,
+  readAtLabel,
   usageBarSpecs,
   usageBarView,
 } from '../src/usage/usageBarView.js';
@@ -209,5 +211,75 @@ describe('endpointNote', () => {
       'Account usage unreachable',
     );
     expect(endpointNote(ENDPOINT_LIMITS, 'Claude Code')).toBeUndefined();
+  });
+});
+
+describe('cliUsageBarSpecs', () => {
+  const codex = {
+    id: 'codex',
+    name: 'Codex',
+    windows: [
+      {
+        key: 'primary',
+        label: '5-hour',
+        group: 'session' as const,
+        usedPercentage: 25,
+        resetsAt: inMs(3_600_000),
+      },
+      {
+        key: 'secondary',
+        label: 'Weekly',
+        group: 'weekly' as const,
+        usedPercentage: 60,
+        resetsAt: inMs(86_400_000),
+      },
+    ],
+    readAt: NOW - 2 * 3_600_000,
+    note: 'plus plan',
+  };
+
+  it('puts the weekly bar over the 5-hour one, named after the CLI, with when it was read', () => {
+    const bars = cliUsageBarSpecs(codex, NOW);
+    expect(bars.map((b) => [b.key, b.name, b.kind, b.view.percent])).toEqual([
+      ['codex:secondary', 'Codex weekly', 'weekly', '40%'],
+      ['codex:primary', 'Codex 5-hour', 'fiveHour', '75%'],
+    ]);
+    expect(bars[0].readAt).toMatch(/^read .*, 2h ago$/);
+    expect(bars[0].note).toBe('plus plan');
+    expect(bars[0].pace).toBeUndefined();
+  });
+
+  it('shows one empty bar when the CLI records no number', () => {
+    const [bar] = cliUsageBarSpecs({ id: 'antigravity', name: 'Antigravity', note: 'why' }, NOW);
+    expect(bar).toMatchObject({
+      key: 'antigravity:none',
+      name: 'Antigravity',
+      view: { remaining: null, percent: '--', reset: 'why' },
+      note: 'why',
+    });
+    expect(bar.readAt).toBeUndefined();
+  });
+
+  it('shows a window past its reset as full', () => {
+    const [weekly] = cliUsageBarSpecs(
+      {
+        ...codex,
+        readAt: NOW - 10 * 86_400_000,
+        windows: [{ ...codex.windows[1], resetsAt: inMs(-60_000) }],
+      },
+      NOW,
+    );
+    expect(weekly.view.percent).toBe('100%');
+  });
+});
+
+describe('readAtLabel', () => {
+  it('says the time and how long ago, with the date before today', () => {
+    const at = new Date(2026, 11, 1, 14, 20).getTime();
+    expect(readAtLabel(at, at + 30_000)).toBe('read 14:20, just now');
+    expect(readAtLabel(at, at + 2 * 3_600_000 + 5 * 60_000)).toBe('read 14:20, 2h 5m ago');
+    expect(readAtLabel(at, new Date(2026, 11, 3, 9, 0).getTime())).toBe(
+      'read DEC 1 14:20, 1d 18h ago',
+    );
   });
 });

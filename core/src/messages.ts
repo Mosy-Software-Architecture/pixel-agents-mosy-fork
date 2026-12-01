@@ -44,6 +44,7 @@ export type ServerMessage =
   | HooksConsentRequest
   | UsageBridgeStatus
   | UsageLimits
+  | CliUsage
   | ExternalAssetDirectoriesUpdated
   | AreaMappingsLoaded
   | CardOrderLoaded
@@ -498,6 +499,19 @@ export interface UsageDay {
 }
 
 export type UsageEndpointStatus = 'ok' | 'offline' | 'unauthorized';
+
+export interface CliUsage {
+  type: 'cliUsage';
+  clis: CliUsageEntry[];
+}
+
+export interface CliUsageEntry {
+  id: string;
+  name: string;
+  windows?: UsagePlanWindow[];
+  readAt?: number;
+  note?: string;
+}
 
 export interface ExternalAssetDirectoriesUpdated {
   type: 'externalAssetDirectoriesUpdated';

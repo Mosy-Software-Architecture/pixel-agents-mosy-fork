@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { UsageBridgeStatus, UsageLimits } from '../../../core/src/messages.js';
+import type { CliUsageEntry, UsageBridgeStatus, UsageLimits } from '../../../core/src/messages.js';
 import { transport } from '../transport/index.js';
-import { awaitingAnswer, subscribeUsage, usageEntry, usageProviderId } from './usageStore.js';
+import {
+  awaitingAnswer,
+  cliUsageEntries,
+  subscribeUsage,
+  usageEntry,
+  usageProviderId,
+} from './usageStore.js';
 
 export interface UsageBridge {
   /** Install state; undefined until the server says (and forever on a host
@@ -50,4 +56,10 @@ export function useUsageBridge(
       transport.send({ type: 'setUsageBridgeEnabled', providerId: id, enabled });
     },
   };
+}
+
+/** The other CLIs' usage (usageStore `cliUsage`): empty until the server
+ *  sends it, and forever in a read-only office, which is never told. */
+export function useCliUsage(): CliUsageEntry[] {
+  return useSyncExternalStore(subscribeUsage, cliUsageEntries);
 }

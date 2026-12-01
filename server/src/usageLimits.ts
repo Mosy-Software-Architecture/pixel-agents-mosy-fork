@@ -19,6 +19,9 @@
  * samples the weekly and scoped windows into their `history` (usageHistory.ts),
  * which the office gets as each window's consumption per day (`daily`).
  *
+ * The same poller reads the other coding CLIs' usage (cliUsage/: Codex,
+ * Antigravity) from their own files, and sends `cliUsage` when it changes.
+ *
  * Usage is the operator's account data, so it goes to privileged clients only:
  * the handshake sends it only to them and httpServer drops these broadcasts on
  * read-only sockets (PRIVILEGED_BROADCAST_TYPES).
@@ -30,6 +33,7 @@ import * as path from 'path';
 import { isDeepStrictEqual } from 'util';
 
 import type {
+  CliUsage,
   UsageBridgeStatus,
   UsageEndpointStatus,
   UsageLimits,
@@ -37,6 +41,7 @@ import type {
   UsageWindow,
 } from '../../core/src/messages.js';
 import type { HookProvider, PolledUsage, ReportedUsage } from '../../core/src/provider.js';
+import { cliUsageMessage, refreshCliUsage } from './cliUsage/index.js';
 import {
   PIXEL_AGENTS_DIR,
   USAGE_ENDPOINT_FRESH_MS,
@@ -71,6 +76,7 @@ interface StoredUsage extends ReportedUsage {
 export const PRIVILEGED_BROADCAST_TYPES: ReadonlySet<string> = new Set([
   'usageLimits',
   'usageBridgeStatus',
+  'cliUsage',
 ]);
 
 let cache: Record<string, StoredUsage> | null = null;
@@ -305,11 +311,15 @@ export function usageBridgeStatusMessage(
 
 /** What a privileged office is told about usage when it connects: for each
  *  provider with a usage bridge, in registration order, its install state and
- *  then its last known usage. Both surfaces' handshakes send exactly this. */
-export function usageSnapshotMessages(): Array<UsageBridgeStatus | UsageLimits> {
-  return hookProviders
-    .filter((provider) => provider.usageBridge)
-    .flatMap((provider) => [usageBridgeStatusMessage(provider), usageLimitsMessage(provider.id)]);
+ *  then its last known usage; then the other CLIs' usage. Both surfaces'
+ *  handshakes send exactly this. */
+export function usageSnapshotMessages(): Array<UsageBridgeStatus | UsageLimits | CliUsage> {
+  return [
+    ...hookProviders
+      .filter((provider) => provider.usageBridge)
+      .flatMap((provider) => [usageBridgeStatusMessage(provider), usageLimitsMessage(provider.id)]),
+    cliUsageMessage(),
+  ];
 }
 
 /**
@@ -343,7 +353,7 @@ export async function applyUsageBridgeChoice(
 
 // ── Polling the usage endpoint ─────────────────────────────────
 
-type UsageBroadcast = (message: UsageLimits) => void;
+type UsageBroadcast = (message: UsageLimits | CliUsage) => void;
 
 /** The process's poller: who hears the answers, how many privileged offices
  *  are connected, the timer while there are any, and the last read per provider. */
@@ -356,10 +366,12 @@ const polling = {
 };
 
 /** Read each provider's usage endpoint whose bridge is installed (Usage Bars
- *  on), unless it was read less than USAGE_POLL_INTERVAL_MS ago. */
+ *  on), unless it was read less than USAGE_POLL_INTERVAL_MS ago, and the
+ *  other CLIs' usage (local files, so it is read each round). */
 async function pollUsageEndpoints(now: number = Date.now()): Promise<void> {
   const broadcast = polling.broadcast;
   if (!broadcast) return;
+  if (refreshCliUsage()) broadcast(cliUsageMessage());
   await Promise.all(
     hookProviders.map(async (provider) => {
       const bridge = provider.usageBridge;
