@@ -1,4 +1,5 @@
 import type { StateAdapter } from '../../core/src/adapter.js';
+import type { RoleAgent } from '../../core/src/messages.js';
 import { rosterPick } from '../../core/src/paletteUtils.js';
 import type { HookProvider } from '../../core/src/provider.js';
 import { resendAgentActivity } from './agentActivityResend.js';
@@ -296,6 +297,11 @@ function openConversation(
     .finally(() => resumesInFlight.delete(sessionId));
 }
 
+/** The agents with a role in config.json (core roleAgents.ts). */
+function configuredRoleAgents(): RoleAgent[] {
+  return readConfig().agents;
+}
+
 /**
  * This host's own Directory contribution: the directory the server was started
  * from. Gated on ptyManager for the same reason directoriesLoaded is — no
@@ -371,6 +377,18 @@ export function handleClientMessage(
       // the browser drawer (a shell running as the operator -- privileged, like
       // every message past the read-only gate above).
       if (!runtime || !ctx.ptyManager) break;
+      // A role from the roster: only an agent the hand-written list names is
+      // launched (it becomes a CLI argument), never one the client made up.
+      let agent: string | undefined;
+      if (msg.agent !== undefined) {
+        agent = configuredRoleAgents().find((role) => role.agent === msg.agent)?.agent;
+        if (agent === undefined) {
+          console.warn(
+            `[Pixel Agents] Launch refused: agent ${JSON.stringify(msg.agent)} is not in config.json agents`,
+          );
+          break;
+        }
+      }
       // Permission posture is a persisted per-host setting, never a per-launch
       // field: the client sends only where to launch. Every launch comes from a
       // drawer row and carries its Directory's path; no directoryPath falls
@@ -384,6 +402,7 @@ export function handleClientMessage(
           directoryPath: msg.directoryPath as string | undefined,
           bypassPermissions: adapter?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false,
           palette: picked,
+          ...(agent !== undefined ? { agent } : {}),
         },
       );
       // A roster pick moves to the front of every office's roster, once an
@@ -995,6 +1014,9 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   // adapter contributes its own Directories.
   if (ctx.ptyManager) {
     send(directoriesMessage(ctx));
+    // 4d. The agents with a role the launch roster offers first, read anew
+    // on every connect (the list is written by hand).
+    send({ type: 'roleAgentsLoaded', agents: configuredRoleAgents() });
   }
 
   // Sync runtime refs with the persisted settings so scanners behave correctly

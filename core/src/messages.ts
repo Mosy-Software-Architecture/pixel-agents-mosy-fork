@@ -30,6 +30,7 @@ export type ServerMessage =
   | FurnitureAssetsLoaded
   | CharacterProfilesLoaded
   | RecentCharactersLoaded
+  | RoleAgentsLoaded
   | CharacterSpritesLoaded
   | PetSpritesLoaded
   | FloorTilesLoaded
@@ -343,6 +344,17 @@ export interface RecentCharactersLoaded {
   recent: number[];
 }
 
+export interface RoleAgentsLoaded {
+  type: 'roleAgentsLoaded';
+  agents: RoleAgent[];
+}
+
+export interface RoleAgent {
+  agent: string;
+  name: string;
+  character: string;
+}
+
 export interface CharacterSpritesLoaded {
   type: 'characterSpritesLoaded';
   characters: CharacterSpriteSet[];
@@ -653,6 +665,7 @@ export interface LaunchAgent {
   type: 'launchAgent';
   directoryPath?: string;
   palette?: number;
+  agent?: string;
 }
 
 export interface SetAgentCharacter {

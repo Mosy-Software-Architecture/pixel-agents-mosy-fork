@@ -14,9 +14,14 @@ export function useLaunchActions(expectLaunch: () => void) {
   // palette: the character picked from the roster (absent = the Directory's
   // default characters, else a random pick, server-side).
   const launch = useCallback(
-    (directory: Directory, palette?: number) => {
+    (directory: Directory, palette?: number, agent?: string) => {
       expectLaunch();
-      transport.send({ type: 'launchAgent', directoryPath: directory.path, palette });
+      transport.send({
+        type: 'launchAgent',
+        directoryPath: directory.path,
+        palette,
+        ...(agent !== undefined ? { agent } : {}),
+      });
     },
     [expectLaunch],
   );

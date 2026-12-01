@@ -174,6 +174,21 @@ The sidebar then shows a section per host, under the Directories: its running se
 
 **Services.** A session launched as `claude --name svc-<service>` (a bot, a watcher: anything with its own supervisor) is a service: its name starts with `svc-`. The host's section lists its running services in a **Services** group below the work sessions, with a small gear instead of the house. Pressing a service only attaches to its tmux session (`ssh -t <ssh> tmux attach-session -t '=<tmux>'`): the office never starts a tmux session for it nor resumes it. A service running outside tmux can't be opened, and its row says why when you hover it. While attached, its character's label reads `svc @casita`.
 
+### Agents with a role
+
+The standalone office can launch Claude Code agents (`claude --agent <name>`) from the roster. List them in `~/.pixel-agents/config.json` by hand:
+
+```json
+"agents": [
+  { "agent": "mosy-orchestration:lead", "name": "Lead", "character": "Suit" },
+  { "agent": "finanzas", "name": "Finanzas", "character": "Aura" }
+]
+```
+
+`agent` is what `claude --agent` takes (a plugin's agent as `<plugin>:<agent>`), `name` what the roster and the cards call it (the agent's own name when left out), and `character` the character it wears, by name or by id. An entry whose character is not in the cast is left out, and so is one whose agent could read as a command-line option. The list is read again whenever an office connects: edit it and reload the page.
+
+Their cards come first in the roster: pressing one asks for a Directory and starts a background session there with that agent, wearing its character. Every card of an agent with a role names the role before the session's title (`Lead · Fix the seats`), also for one started outside the office (`claude --agent`). A second copy of a role keeps the role's clothes and is told apart by its hat, in the next colour of the copies (a character with no hat gets a cap); copies of any other character change all their clothes, as before.
+
 ### Characters
 
 Open the roster from the arrow beside **+** and press a character's pencil (or **+ New**) to open the **Characters** view. Dress a character from the wardrobe tabs, recolour any piece, and touch up pixels in the editor; a piece you redraw can be saved as a custom item for the rest of the cast. Nothing changes in the office until you press **Save**. Characters export as a PNG or a config file, and the whole roster as a zip.

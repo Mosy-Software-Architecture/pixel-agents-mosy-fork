@@ -11,7 +11,12 @@ import {
   type ClientMessageContext,
   handleClientMessage,
 } from '../src/clientMessageHandler.js';
-import { getHooksEnabled, readConfig, setHooksEnabled } from '../src/configPersistence.js';
+import {
+  getHooksEnabled,
+  readConfig,
+  setHooksEnabled,
+  writeConfig,
+} from '../src/configPersistence.js';
 import { MAX_CHARACTER_REPEAT, TERMINAL_REQUIRES_TOKEN_REASON } from '../src/constants.js';
 import { FileStateAdapter } from '../src/fileStateAdapter.js';
 import { getPaletteCount, setExternalCharacterCount } from '../src/paletteAssigner.js';
@@ -1040,6 +1045,59 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
     expect(store.size).toBe(1);
     expect(readConfig().recentCharacters).toEqual([2]);
     expect(broadcasts).toContainEqual(expect.objectContaining({ type: 'recentCharactersLoaded' }));
+  });
+
+  it('launchAgent as a role from the list starts the session with that agent', () => {
+    const { manager, spawnArgs } = workingPtyManager();
+    writeConfig({
+      ...readConfig(),
+      agents: [{ agent: 'mosy-orchestration:lead', name: 'Lead', character: 'char-0' }],
+    });
+
+    dispatch(
+      { type: 'launchAgent', palette: 0, agent: 'mosy-orchestration:lead' },
+      ctx({ runtime, ptyManager: manager }),
+    );
+
+    expect(store.size).toBe(1);
+    expect(spawnArgs[0].slice(-2)).toEqual(['--agent', 'mosy-orchestration:lead']);
+  });
+
+  it('launchAgent refuses an agent the list does not name, and launches nothing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { manager, spawnArgs } = workingPtyManager();
+    writeConfig({
+      ...readConfig(),
+      agents: [{ agent: 'lead', name: 'Lead', character: 'char-0' }],
+    });
+
+    dispatch(
+      { type: 'launchAgent', agent: '--dangerously-skip-permissions' },
+      ctx({ runtime, ptyManager: manager }),
+    );
+    dispatch({ type: 'launchAgent', agent: 'finanzas' }, ctx({ runtime, ptyManager: manager }));
+
+    expect(store.size).toBe(0);
+    expect(spawnArgs).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it('webviewReady sends the role list as config.json has it', () => {
+    const { manager } = workingPtyManager();
+    writeConfig({
+      ...readConfig(),
+      agents: [
+        { agent: 'lead', name: 'Lead', character: 'char-0' },
+        { agent: '-x', name: 'Bad', character: 'char-0' },
+      ],
+    });
+
+    dispatch({ type: 'webviewReady' }, ctx({ runtime, ptyManager: manager }));
+
+    expect(sent).toContainEqual({
+      type: 'roleAgentsLoaded',
+      agents: [{ agent: 'lead', name: 'Lead', character: 'char-0' }],
+    });
   });
 
   it('launchAgent records no recency when the launch fails', () => {

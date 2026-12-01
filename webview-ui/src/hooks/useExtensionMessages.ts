@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Directory, HooksConsentRequest } from '../../../core/src/messages.js';
+import { parseRoleAgents } from '../../../core/src/roleAgents.js';
 import { handleCastMessage } from '../characters/castMessages.js';
 import { castStore } from '../characters/castStore.js';
 import { startOfficeSync } from '../characters/officeSprites.js';
+import { setRoleAgents } from '../characters/roleAgents.js';
 import { cardOrderOf } from '../components/cardBar.js';
 import { playDoneSound, playPermissionSound, setSoundEnabled } from '../notificationSound.js';
 import { applyAgentStatus } from '../office/agentStatusMessage.js';
@@ -807,6 +809,8 @@ export function useExtensionMessages(
         setCarpetSprites(sets);
       } else if (msg.type === 'cardOrderLoaded') {
         setCardOrder(msg.order);
+      } else if (msg.type === 'roleAgentsLoaded') {
+        setRoleAgents(parseRoleAgents(msg.agents));
       } else if (msg.type === 'areaMappingsLoaded') {
         const mappings = (msg.mappings ?? {}) as Record<string, string[]>;
         setAreaMappings(mappings);

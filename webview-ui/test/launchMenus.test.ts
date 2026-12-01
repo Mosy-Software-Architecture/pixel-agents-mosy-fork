@@ -16,6 +16,7 @@ describe('launchMenusReducer', () => {
     expect(run({ type: 'openRoster' }, { type: 'pick', id: 'char-3' })).toEqual({
       menu: 'drawer',
       pick: 'char-3',
+      agent: null,
     });
   });
 
@@ -23,6 +24,7 @@ describe('launchMenusReducer', () => {
     expect(run({ type: 'pick', id: 'char-3' }, { type: 'openDrawer' })).toEqual({
       menu: 'drawer',
       pick: null,
+      agent: null,
     });
   });
 
@@ -43,6 +45,7 @@ describe('the pick through the drawer closing', () => {
     expect(run({ type: 'pick', id: 'char-3' }, { type: 'close', which: 'drawer' })).toEqual({
       menu: 'none',
       pick: 'char-3',
+      agent: null,
     });
     expect(run({ type: 'pick', id: 'char-3' }, { type: 'openRoster' }).pick).toBe('char-3');
   });
@@ -51,10 +54,11 @@ describe('the pick through the drawer closing', () => {
     expect(run({ type: 'pick', id: 'char-3' }, { type: 'dropPick' })).toEqual({
       menu: 'none',
       pick: null,
+      agent: null,
     });
     expect(
       run({ type: 'pick', id: 'char-3' }, { type: 'openRoster' }, { type: 'dropPick' }),
-    ).toEqual({ menu: 'roster', pick: null });
+    ).toEqual({ menu: 'roster', pick: null, agent: null });
   });
 
   it('the next opening replaces the old pick or drops it', () => {
@@ -62,10 +66,34 @@ describe('the pick through the drawer closing', () => {
     expect(launchMenusReducer(closed, { type: 'openDrawer' })).toEqual({
       menu: 'drawer',
       pick: null,
+      agent: null,
     });
     expect(launchMenusReducer(closed, { type: 'pick', id: 'char-1' })).toEqual({
       menu: 'drawer',
       pick: 'char-1',
+      agent: null,
+    });
+  });
+});
+
+describe('a role pick', () => {
+  it('carries its agent to the drawer, and any other opening drops it', () => {
+    const picked = run({ type: 'openRoster' }, { type: 'pick', id: 'char-3', agent: 'lead' });
+    expect(picked).toEqual({ menu: 'drawer', pick: 'char-3', agent: 'lead' });
+    expect(launchMenusReducer(picked, { type: 'pick', id: 'char-1' })).toEqual({
+      menu: 'drawer',
+      pick: 'char-1',
+      agent: null,
+    });
+    expect(launchMenusReducer(picked, { type: 'openDrawer' })).toEqual({
+      menu: 'drawer',
+      pick: null,
+      agent: null,
+    });
+    expect(launchMenusReducer(picked, { type: 'dropPick' })).toEqual({
+      menu: 'none',
+      pick: null,
+      agent: null,
     });
   });
 });

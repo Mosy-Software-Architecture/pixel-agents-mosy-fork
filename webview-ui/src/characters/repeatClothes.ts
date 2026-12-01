@@ -10,6 +10,10 @@ import type { CharacterColor, CharacterProfile } from '../../../core/src/charact
 import { REPEAT_CLOTHES_HUES, REPEAT_CLOTHES_SATURATION } from '../constants.js';
 import type { ColorKey } from './slots.js';
 
+/** The hat a role's copy wears when its character has none (the first copy
+ *  keeps the character as designed). */
+export const DEFAULT_REPEAT_HAT = 'plain_cap';
+
 /** The colours that dress a character: clothes, underwear and hat. */
 export const CLOTHES_COLOR_KEYS = [
   'under',
@@ -48,6 +52,31 @@ export function withRepeatClothes(p: CharacterProfile, repeat: number): Characte
     };
   }
   return { ...p, colors };
+}
+
+/**
+ * A role's copy (repeat ≥ 1): the character as designed, its hat in the
+ * repeat's colour, so the role is still told by its clothes and the copies
+ * apart by the hat. A character with no hat wears DEFAULT_REPEAT_HAT.
+ */
+export function withRepeatHat(p: CharacterProfile, repeat: number): CharacterProfile {
+  if (repeat <= 0) return p;
+  const own: CharacterColor | undefined = p.hat ? p.colors?.hat : undefined;
+  return {
+    ...p,
+    hat: p.hat || DEFAULT_REPEAT_HAT,
+    colors: {
+      ...p.colors,
+      hat: {
+        ...own,
+        h: REPEAT_CLOTHES_HUES[colourIndex(repeat)],
+        s: REPEAT_CLOTHES_SATURATION,
+        b: own?.b ?? 0,
+        c: own?.c ?? 0,
+        colorize: true,
+      },
+    },
+  };
 }
 
 /** How far an external sprite's repeat turns its hue, in degrees: the nth

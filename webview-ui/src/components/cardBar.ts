@@ -187,18 +187,21 @@ export function cardTitleLines({
   agentId,
   characterName,
   sessionTitle,
+  role,
   host,
   service,
 }: {
   agentId: number;
   characterName?: string;
   sessionTitle?: string;
+  /** The role it runs as (roleLabel), named before the session's title. */
+  role?: string;
   host?: string;
   service?: boolean;
 }): string[] {
   const lines: string[] = [];
   if (characterName) lines.push(characterName);
-  lines.push(sessionName(agentId, sessionTitle));
+  lines.push(sessionName(agentId, sessionTitle, role));
   if (host) lines.push(service ? `service on ${host}` : `on ${host}`);
   return lines;
 }

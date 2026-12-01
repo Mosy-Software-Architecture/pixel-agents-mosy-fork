@@ -18,15 +18,19 @@ export interface LaunchMenusState {
    * button).
    */
   pick: string | null;
+  /** The role the pick launches as (a role card of the roster: its agent),
+   *  or null for a plain character. Goes and comes with `pick`. */
+  agent: string | null;
 }
 
-export const LAUNCH_MENUS_CLOSED: LaunchMenusState = { menu: 'none', pick: null };
+export const LAUNCH_MENUS_CLOSED: LaunchMenusState = { menu: 'none', pick: null, agent: null };
 
 export type LaunchMenusAction =
   /** The launch button (both shells): the plain drawer, any pick dropped. */
   | { type: 'openDrawer' }
-  /** A roster pick: the drawer, asking where to launch that character. */
-  | { type: 'pick'; id: string }
+  /** A roster pick: the drawer, asking where to launch that character (as
+   *  that role, with `agent`). */
+  | { type: 'pick'; id: string; agent?: string }
   /** The picked character left the cast: drop the pick, and the drawer asking for it. */
   | { type: 'dropPick' }
   | { type: 'openRoster' }
@@ -46,13 +50,13 @@ export function launchMenusReducer(
     case 'openDrawer':
       return state.menu === 'drawer' && state.pick === null
         ? state
-        : { menu: 'drawer', pick: null };
+        : { menu: 'drawer', pick: null, agent: null };
     case 'pick':
-      return { menu: 'drawer', pick: action.id };
+      return { menu: 'drawer', pick: action.id, agent: action.agent ?? null };
     case 'dropPick':
       return state.pick === null
         ? state
-        : { menu: state.menu === 'drawer' ? 'none' : state.menu, pick: null };
+        : { menu: state.menu === 'drawer' ? 'none' : state.menu, pick: null, agent: null };
     case 'openRoster':
       return show(state, 'roster');
     case 'toggleRoster':

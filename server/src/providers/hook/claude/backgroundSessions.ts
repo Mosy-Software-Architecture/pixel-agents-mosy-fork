@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import { isRecord } from '../../../../../core/src/isRecord.js';
 import type { BackgroundSessionStart, LiveCliSession } from '../../../../../core/src/provider.js';
 import {
+  CLAUDE_AGENT_FLAG,
   CLAUDE_AGENTS_LIST_ARGS,
   CLAUDE_AGENTS_LIST_MAX_AGE_MS,
   CLAUDE_AGENTS_LIST_MAX_BYTES,
@@ -180,7 +181,12 @@ export interface StartBackgroundDeps {
  */
 export async function startBackgroundSession(
   cwd: string,
-  opts: { bypassPermissions?: boolean; env: Record<string, string>; resume?: string },
+  opts: {
+    bypassPermissions?: boolean;
+    env: Record<string, string>;
+    resume?: string;
+    agent?: string;
+  },
   deps: StartBackgroundDeps,
 ): Promise<BackgroundSessionStart | null> {
   const args = backgroundStartArgs(opts);
@@ -232,11 +238,14 @@ export async function startBackgroundSession(
  * background before with the options it was started with, and any flag passed
  * on `--bg --resume` makes it start a copy under a new id instead (measured;
  * a bare `--bg --resume` keeps the id). An id that is not a session UUID is
- * no resume: it becomes a CLI argument.
+ * no resume: it becomes a CLI argument. `agent`: a new session's agent
+ * setting (`--agent <name>`, a role from the roster); never on a resume, for
+ * the same reason, and refused when it could read as an option.
  */
 export function backgroundStartArgs(opts: {
   bypassPermissions?: boolean;
   resume?: string;
+  agent?: string;
 }): string[] {
   if (opts.resume !== undefined) {
     if (!SESSION_UUID_PATTERN.test(opts.resume)) {
@@ -244,9 +253,18 @@ export function backgroundStartArgs(opts: {
     }
     return [CLAUDE_BACKGROUND_FLAG, CLAUDE_RESUME_FLAG, opts.resume];
   }
-  return opts.bypassPermissions
-    ? [CLAUDE_BACKGROUND_FLAG, CLAUDE_BYPASS_PERMISSIONS_FLAG]
-    : [CLAUDE_BACKGROUND_FLAG];
+  const args = [CLAUDE_BACKGROUND_FLAG];
+  if (opts.bypassPermissions) args.push(CLAUDE_BYPASS_PERMISSIONS_FLAG);
+  if (opts.agent !== undefined) args.push(...agentArgs(opts.agent));
+  return args;
+}
+
+/** `--agent <name>`, refusing a name the CLI could read as an option. */
+export function agentArgs(agent: string): string[] {
+  if (agent === '' || agent.startsWith('-')) {
+    throw new Error(`Not an agent name: ${JSON.stringify(agent)}`);
+  }
+  return [CLAUDE_AGENT_FLAG, agent];
 }
 
 const SESSION_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

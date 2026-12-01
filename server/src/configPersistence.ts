@@ -6,7 +6,9 @@ import {
   parseCharacterOrder,
   parseDirectoryCharacters,
 } from '../../core/src/directoryCharacters.js';
+import type { RoleAgent } from '../../core/src/messages.js';
 import type { DirectoryCharacterOrder } from '../../core/src/messages.js';
+import { parseRoleAgents } from '../../core/src/roleAgents.js';
 import { CONFIG_FILE_NAME, PIXEL_AGENTS_DIR } from './constants.js';
 
 export interface AdapterSettings {
@@ -91,6 +93,9 @@ export interface PixelAgentsConfig {
   /** Other machines whose Claude Code sessions the sidebar lists, reached over
    *  ssh (see remoteHosts.ts). Only ever written by hand. */
   remoteHosts: RemoteHost[];
+  /** Agents with a role the launch roster offers first (core roleAgents.ts).
+   *  Only ever written by hand. */
+  agents: RoleAgent[];
 }
 
 /** A machine the office reaches over ssh: `name` is what the sidebar calls it,
@@ -281,6 +286,7 @@ function emptyConfig(): PixelAgentsConfig {
     directories: [],
     recentCharacters: [],
     remoteHosts: [],
+    agents: [],
   };
 }
 
@@ -305,6 +311,7 @@ export function readConfig(): PixelAgentsConfig {
         ? parsed.recentCharacters.filter((v): v is number => Number.isInteger(v) && v >= 0)
         : [],
       remoteHosts: parseRemoteHosts(parsed.remoteHosts),
+      agents: parseRoleAgents(parsed.agents),
     };
   } catch (err) {
     console.error('[Pixel Agents] Failed to read config file:', err);

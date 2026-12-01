@@ -13,7 +13,8 @@ export interface AgentSessionInfo {
   title?: string;
   /** The colour the user marked it with, as the CLI names it. */
   color?: string;
-  /** The agent definition it runs as. Kept for later; nothing shows it yet. */
+  /** The agent definition it runs as (`--agent`): its role, named first on
+   *  the card and the name panel (roleLabel). */
   agentSetting?: string;
   /** The remote host the session runs on (the label says `@host`). */
   host?: string;
@@ -22,8 +23,11 @@ export interface AgentSessionInfo {
 }
 
 /** The session's name, `Agent <id>` until it has one, so it always says
- *  something (the card's first line, the name over a hovered character). */
-export function sessionName(agentId: number, title: string | undefined): string {
+ *  something (the card's first line, the name over a hovered character).
+ *  With a `role` (the agent it runs as, roleLabel), the role comes first:
+ *  `Lead · Fix the seats`, the role alone until the session has a title. */
+export function sessionName(agentId: number, title: string | undefined, role?: string): string {
+  if (role) return title ? `${role} · ${title}` : role;
   return title || `Agent ${agentId}`;
 }
 

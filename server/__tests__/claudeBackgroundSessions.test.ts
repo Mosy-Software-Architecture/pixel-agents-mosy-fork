@@ -313,6 +313,22 @@ describe('claude --bg arguments', () => {
     ]);
   });
 
+  it('starts a new session as a role with `--agent <name>`, never on a resume', () => {
+    expect(backgroundStartArgs({ agent: 'mosy-orchestration:lead' })).toEqual([
+      '--bg',
+      '--agent',
+      'mosy-orchestration:lead',
+    ]);
+    expect(backgroundStartArgs({ resume: sid, agent: 'lead' })).toEqual(['--bg', '--resume', sid]);
+    expect(() => backgroundStartArgs({ agent: '--dangerously-skip-permissions' })).toThrow();
+    expect(claudeProvider.buildLaunchCommand!(sid, '/w', { agent: 'lead' }).args.slice(-2)).toEqual(
+      ['--agent', 'lead'],
+    );
+    expect(
+      claudeProvider.buildLaunchCommand!(sid, '/w', { agent: 'lead', resume: true }).args,
+    ).not.toContain('--agent');
+  });
+
   it('resumes with `--bg --resume <id>` and never a flag (any flag starts a copy)', () => {
     expect(backgroundStartArgs({ resume: sid, bypassPermissions: true })).toEqual([
       '--bg',
