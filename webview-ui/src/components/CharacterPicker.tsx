@@ -13,6 +13,7 @@ import { SpriteCanvas } from '../characters/ui/SpriteCanvas.js';
 import { CHARACTER_ANIM_MS, CHARACTER_PICKER_SPRITE_SCALE } from '../constants.js';
 import { useDevicePixelRatio } from '../hooks/useDevicePixelRatio.js';
 import { useLongPress } from '../hooks/useLongPress.js';
+import { LaunchHostPicker } from './LaunchHostPicker.js';
 import { PixelIcon } from './ui/PixelIcon.js';
 
 /** The sheet's walk cycle, as the Characters view's stage plays it. */
@@ -310,6 +311,7 @@ export function PhoneCharacterPicker({ isOpen, containerRef, ...row }: PhoneChar
           isOpen={isOpen}
           className={`px-8 py-6 pixel-scrollbar touch-no-scrollbar ${isOpen ? 'fade-stagger' : ''}`}
         />
+        <LaunchHostPicker className="px-8 pb-6" />
       </div>
     </div>
   );

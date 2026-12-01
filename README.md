@@ -170,6 +170,14 @@ The standalone office can also list the Claude Code sessions of another machine.
 
 `ssh` is what you would type after `ssh`, best an alias from `~/.ssh/config`, and it must log in without a password (the office runs it with `BatchMode=yes`). The remote host needs `python3` and, to keep sessions alive, `tmux`.
 
+**Starting sessions there.** List the folders a host can launch into:
+
+```json
+"remoteHosts": [{ "name": "casita", "ssh": "minipc", "directories": ["~/charalanda", "/srv/app"] }]
+```
+
+The roster (the arrow beside **+**) then shows two buttons under the characters: **This machine** and **casita**. With **casita** pressed, the drawer lists casita's folders instead of your Directories, and launching into one (a character, a role, or a plain **+**) starts the session in casita's background service (`claude --bg`, started with `systemd-run --user` so it outlives the ssh session) and attaches the terminal to it with `claude attach`. Closing the terminal only detaches; the session keeps running on casita and its row in the sidebar attaches again. A role launched on casita needs its agent installed there too; without it the session starts with no role. The choice of host is remembered per browser.
+
 The sidebar then shows a section per host, under the Directories: its running sessions (a small house in their status colour) and the ones written in the last 7 days, without `claude -p` runs. A host that can't be reached shows **Offline**. Pressing a session opens a terminal that runs `ssh -t <ssh> tmux new-session -A -s <name>`: it attaches to the tmux session the session runs in, or starts one that resumes it. While that terminal is open the session has a character, its label ending in `@casita`. Closing the terminal closes only ssh: the remote tmux and the session in it keep running.
 
 **Services.** A session launched as `claude --name svc-<service>` (a bot, a watcher: anything with its own supervisor) is a service: its name starts with `svc-`. The host's section lists its running services in a **Services** group below the work sessions, with a small gear instead of the house. Pressing a service only attaches to its tmux session (`ssh -t <ssh> tmux attach-session -t '=<tmux>'`): the office never starts a tmux session for it nor resumes it. A service running outside tmux can't be opened, and its row says why when you hover it. While attached, its character's label reads `svc @casita`.

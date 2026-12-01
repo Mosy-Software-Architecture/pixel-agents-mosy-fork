@@ -103,6 +103,25 @@ export interface PixelAgentsConfig {
 export interface RemoteHost {
   name: string;
   ssh: string;
+  /** Folders on the host the + can start a session in (absolute, or `~/…`
+   *  for the remote home). Absent: the host can't be launched into. */
+  directories?: string[];
+}
+
+/** A folder on a remote host as the office accepts it: absolute or under the
+ *  remote home (`~`, `~/…`), printable, no newline. It reaches the remote
+ *  shell quoted, never as code. */
+const REMOTE_DIRECTORY = /^(\/|~\/|~$)[^\u0000-\u001f\u007f]{0,511}$/;
+
+/** The hand-written folders of a remote host, malformed and repeated ones left out. */
+function parseRemoteDirectories(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const dir of raw) {
+    if (typeof dir !== 'string' || !REMOTE_DIRECTORY.test(dir) || out.includes(dir)) continue;
+    out.push(dir);
+  }
+  return out;
 }
 
 /** A host name or ssh destination as the office accepts it: letters, digits,
@@ -115,11 +134,16 @@ export function parseRemoteHosts(raw: unknown): RemoteHost[] {
   if (!Array.isArray(raw)) return [];
   const out: RemoteHost[] = [];
   for (const entry of raw) {
-    const { name, ssh } = (entry ?? {}) as { name?: unknown; ssh?: unknown };
+    const { name, ssh, directories } = (entry ?? {}) as {
+      name?: unknown;
+      ssh?: unknown;
+      directories?: unknown;
+    };
     if (typeof name !== 'string' || typeof ssh !== 'string') continue;
     if (!REMOTE_HOST_FIELD.test(name) || !REMOTE_HOST_FIELD.test(ssh)) continue;
     if (out.some((host) => host.name === name)) continue;
-    out.push({ name, ssh });
+    const dirs = parseRemoteDirectories(directories);
+    out.push({ name, ssh, ...(dirs.length > 0 ? { directories: dirs } : {}) });
   }
   return out;
 }

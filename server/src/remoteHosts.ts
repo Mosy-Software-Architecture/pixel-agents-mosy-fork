@@ -169,10 +169,11 @@ function remoteConversation(
     remoteKind: session.service ? 'service' : 'work',
     ...(session.live ? { remoteStatus: session.live.status ?? 'running' } : {}),
     ...(session.done ? { done: true } : {}),
-    // Running outside tmux: there is nothing to attach to, and opening it
-    // resumes it, a second process on the session (the row asks first). A
-    // service's row is not pressable then (remoteCanOpen).
-    ...(session.live && !session.tmux
+    // Running outside tmux and outside the background service: there is
+    // nothing to attach to, and opening it resumes it, a second process on
+    // the session (the row asks first). A service's row is not pressable
+    // then (remoteCanOpen).
+    ...(session.live && !session.tmux && !session.background
       ? {
           liveElsewhere: {
             ...(session.live.name ? { name: session.live.name } : {}),
@@ -246,6 +247,15 @@ export function remoteResumeCommand(sessionId: string): string {
   return `exec "\${SHELL:-/bin/sh}" -lc "claude --resume ${sessionId}"`;
 }
 
+/** `claude attach <id>` through the host's login shell (remoteResumeCommand
+ *  says why), for a session in its background service. */
+export function remoteBackgroundAttachCommand(backgroundId: string): string {
+  if (!/^[0-9a-f]{8}$/.test(backgroundId)) {
+    throw new Error(`Not a background session id: ${JSON.stringify(backgroundId)}`);
+  }
+  return `exec "\${SHELL:-/bin/sh}" -lc "claude attach ${backgroundId}"`;
+}
+
 /**
  * The agent terminal's ssh arguments: attach to the session's tmux session,
  * creating it when missing with `claude --resume <id>` (run through a login
@@ -256,6 +266,12 @@ export function remoteResumeCommand(sessionId: string): string {
  * a second one beside it.
  */
 export function remoteAttachArgs(host: RemoteHost, session: RemoteSession): string[] {
+  // A session in the host's background service is attached to as the
+  // laptop's are: a client of that service, so closing the terminal only
+  // detaches. Never a resume, which would start a copy beside it.
+  if (session.background) {
+    return ['-t', host.ssh, remoteBackgroundAttachCommand(session.background)];
+  }
   if (session.service) {
     return ['-t', host.ssh, `tmux attach-session -t ${shellQuote(`=${session.tmux ?? ''}`)}`];
   }

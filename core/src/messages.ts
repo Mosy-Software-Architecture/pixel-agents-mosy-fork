@@ -31,6 +31,7 @@ export type ServerMessage =
   | CharacterProfilesLoaded
   | RecentCharactersLoaded
   | RoleAgentsLoaded
+  | RemoteLaunchHostsLoaded
   | CharacterSpritesLoaded
   | PetSpritesLoaded
   | FloorTilesLoaded
@@ -100,6 +101,7 @@ export type ClientMessage =
   | SearchConversations
   | ResumeConversation
   | OpenRemoteConversation
+  | LaunchRemoteAgent
   | SetSessionDone
   | RequestDiagnostics;
 
@@ -353,6 +355,16 @@ export interface RoleAgent {
   agent: string;
   name: string;
   character: string;
+}
+
+export interface RemoteLaunchHostsLoaded {
+  type: 'remoteLaunchHostsLoaded';
+  hosts: RemoteLaunchHost[];
+}
+
+export interface RemoteLaunchHost {
+  name: string;
+  directories: string[];
 }
 
 export interface CharacterSpritesLoaded {
@@ -869,6 +881,14 @@ export interface OpenRemoteConversation {
   type: 'openRemoteConversation';
   host: string;
   sessionId: string;
+}
+
+export interface LaunchRemoteAgent {
+  type: 'launchRemoteAgent';
+  host: string;
+  directoryPath: string;
+  palette?: number;
+  agent?: string;
 }
 
 export interface SetSessionDone {

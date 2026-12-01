@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 
 import { openRemoteConversation, resumeConversation } from '../conversations/useConversations.js';
 import { transport } from '../transport/index.js';
+import { remoteHostOf } from './launchHosts.js';
 import type { Directory } from './useExtensionMessages.js';
 
 /**
@@ -16,12 +17,25 @@ export function useLaunchActions(expectLaunch: () => void) {
   const launch = useCallback(
     (directory: Directory, palette?: number, agent?: string) => {
       expectLaunch();
-      transport.send({
-        type: 'launchAgent',
-        directoryPath: directory.path,
-        palette,
-        ...(agent !== undefined ? { agent } : {}),
-      });
+      // A remote host's folder (the roster's host picker): the session starts
+      // on that host.
+      const host = remoteHostOf(directory);
+      transport.send(
+        host !== undefined
+          ? {
+              type: 'launchRemoteAgent',
+              host,
+              directoryPath: directory.path,
+              ...(palette !== undefined ? { palette } : {}),
+              ...(agent !== undefined ? { agent } : {}),
+            }
+          : {
+              type: 'launchAgent',
+              directoryPath: directory.path,
+              palette,
+              ...(agent !== undefined ? { agent } : {}),
+            },
+      );
     },
     [expectLaunch],
   );

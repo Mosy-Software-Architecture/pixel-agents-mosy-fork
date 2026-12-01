@@ -101,6 +101,35 @@ describe('launchRemoteAgent', () => {
     return script;
   }
 
+  it('a session just started in the background service attaches, and shows its host at once', async () => {
+    const deps = { store, runtime, ptyManager: manager, provider: claudeProvider };
+    const fresh: RemoteSession = {
+      sessionId: ID,
+      transcript: '/home/u/.claude/projects/-home-u-charalanda/x.jsonl',
+      cwd: '/home/u/charalanda',
+      updatedAt: 1_000,
+      title: '',
+      labelLines: [],
+      live: { status: 'idle' },
+      background: '1f40a2d1',
+    };
+    const id = launchRemoteAgent(deps, casita, fresh, tail([]), { picked: 2 })!;
+
+    expect(spawned[0]).toEqual({
+      file: 'ssh',
+      args: ['-t', 'minipc', 'exec "${SHELL:-/bin/sh}" -lc "claude attach 1f40a2d1"'],
+    });
+    expect(store.get(id)).toMatchObject({ palette: 2, directoryName: 'charalanda' });
+    // No transcript yet, so nothing to read: the host still shows.
+    await until(() => broadcasts.some((m) => m.type === 'agentSessionInfo'));
+    expect(broadcasts.find((m) => m.type === 'agentSessionInfo')).toMatchObject({
+      id,
+      host: 'casita',
+      remoteKind: 'work',
+    });
+    manager.dispose(id);
+  });
+
   it('attaches over ssh and feeds the transcript tail to the parser, under the host', async () => {
     const toolUse = rec({
       type: 'assistant',

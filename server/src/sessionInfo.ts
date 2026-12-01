@@ -65,7 +65,14 @@ export function seedSessionInfo(
 ): void {
   const agent = agents.get(agentId);
   if (!agent?.jsonlFile || !provider?.sessionInfo) return;
-  setSessionInfo(agentId, agent, agents, provider.sessionInfo(agent.jsonlFile));
+  const first = agent.sessionInfo === undefined;
+  const info = provider.sessionInfo(agent.jsonlFile);
+  setSessionInfo(agentId, agent, agents, info);
+  // A remote agent always has its host to show (`@casita`), even a session
+  // just started there with no transcript yet: tell the office at once.
+  if (first && agent.remoteHost && sameInfo(undefined, info)) {
+    agents.broadcast(sessionInfoMessage(agentId, info, agent));
+  }
 }
 
 /** Fold one freshly read transcript record into the agent's session info. */

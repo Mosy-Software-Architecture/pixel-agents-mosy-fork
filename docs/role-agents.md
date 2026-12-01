@@ -84,4 +84,5 @@ Edit or delete the entry the same way and reload the page. Agents already runnin
 ## Limits
 
 - Standalone only: the VS Code panel shows no role cards.
+- Launched on a remote host (the roster's host picker), a role needs its agent installed on that host; without it the host's CLI starts the session with no role.
 - On the phone the card shows only the face: the role is in its accessible label and in the name over the character.
