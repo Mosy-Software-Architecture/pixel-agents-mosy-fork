@@ -68,3 +68,31 @@ export function roleAgentFor(
     agents.find((role) => sameAgent(role.agent, agentSetting))
   );
 }
+
+/**
+ * The character a role wears, as a palette index into `profiles`: the
+ * profile with that id, else the first whose name matches (any case); -1
+ * when none does.
+ */
+export function roleCharacterIndex(
+  profiles: readonly { id?: string; name?: string }[],
+  character: string,
+): number {
+  const byId = profiles.findIndex((p) => p.id === character);
+  if (byId >= 0) return byId;
+  const name = character.toLowerCase();
+  return profiles.findIndex((p) => p.name?.toLowerCase() === name);
+}
+
+/** The palettes the roles wear (their characters in the cast). */
+export function roleCharacterPalettes(
+  agents: readonly RoleAgent[],
+  profiles: readonly { id?: string; name?: string }[],
+): Set<number> {
+  const palettes = new Set<number>();
+  for (const role of agents) {
+    const palette = roleCharacterIndex(profiles, role.character);
+    if (palette >= 0) palettes.add(palette);
+  }
+  return palettes;
+}

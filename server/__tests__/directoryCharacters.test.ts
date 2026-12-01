@@ -12,6 +12,7 @@ import {
   repeatFor,
   rosterPick,
 } from '../../core/src/paletteUtils.js';
+import { roleCharacterPalettes } from '../../core/src/roleAgents.js';
 
 describe('parseDirectoryCharacters', () => {
   it('keeps non-negative integers in order, first occurrence wins', () => {
@@ -93,6 +94,35 @@ describe('pickRandomPalette', () => {
 
   it('repeats only when the whole cast is in the office', () => {
     expect(pickRandomPalette(3, wearing(0, 1, 2), () => 0.5)).toBe(1);
+  });
+
+  it("never gives a role's character, even when it is the only one no one wears", () => {
+    const kept = new Set([3]);
+    // 3 is the only free one: the pick repeats another instead (MOS-1052).
+    for (const r of [0, 0.5, 0.99]) {
+      expect(pickRandomPalette(4, wearing(0, 1, 2), () => r, new Set(), kept)).not.toBe(3);
+    }
+    expect(pickRandomPalette(4, wearing(0, 1), () => 0.99, new Set(), kept)).toBe(2);
+  });
+
+  it('picks among all when every character is kept', () => {
+    expect(pickRandomPalette(2, wearing(0), () => 0, new Set(), new Set([0, 1]))).toBe(1);
+  });
+});
+
+describe("the roles' characters", () => {
+  it('are found by profile id, else by name in any case', () => {
+    const profiles = [
+      { id: 'char-0', name: 'Suit' },
+      { id: 'finanzas', name: 'Finanzas' },
+      { id: 'x' },
+    ];
+    const agents = [
+      { agent: 'a', name: 'A', character: 'finanzas' },
+      { agent: 'b', name: 'B', character: 'SUIT' },
+      { agent: 'c', name: 'C', character: 'nobody' },
+    ];
+    expect([...roleCharacterPalettes(agents, profiles)].sort()).toEqual([0, 1]);
   });
 });
 

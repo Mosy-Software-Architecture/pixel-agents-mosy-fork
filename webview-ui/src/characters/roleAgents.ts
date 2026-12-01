@@ -8,7 +8,11 @@
 
 import type { CharacterProfile } from '../../../core/src/characterProfiles.js';
 import type { RoleAgent } from '../../../core/src/messages.js';
-import { agentBaseName, roleAgentFor } from '../../../core/src/roleAgents.js';
+import {
+  agentBaseName,
+  roleAgentFor,
+  roleCharacterIndex as coreRoleCharacterIndex,
+} from '../../../core/src/roleAgents.js';
 
 let agents: readonly RoleAgent[] = [];
 const listeners = new Set<() => void>();
@@ -39,10 +43,7 @@ export function roleCharacterIndex(
   profiles: readonly CharacterProfile[],
   character: string,
 ): number {
-  const byId = profiles.findIndex((p) => p.id === character);
-  if (byId >= 0) return byId;
-  const name = character.toLowerCase();
-  return profiles.findIndex((p) => p.name?.toLowerCase() === name);
+  return coreRoleCharacterIndex(profiles, character);
 }
 
 /** A role the roster can launch: its entry and the character it wears. */
