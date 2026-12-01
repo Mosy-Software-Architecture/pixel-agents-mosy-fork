@@ -7,6 +7,7 @@
 
 import type { Directory } from '../../core/src/messages.js';
 import { chooseLook } from '../../core/src/paletteUtils.js';
+import { roleCharacterPalettes } from '../../core/src/roleAgents.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import { getCharacterProfiles } from './characterProfilesStore.js';
 import { readConfig } from './configPersistence.js';
@@ -66,6 +67,8 @@ export function assignPaletteIfNeeded(
     picked: launch.picked,
     directory: launch.directory,
     reserved: directoryDefaults(),
+    // The roles' characters are their faces: never handed out at random.
+    kept: roleCharacterPalettes(readConfig().agents, getCharacterProfiles()),
   });
   agent.palette = look.palette;
   agent.repeat = look.repeat;

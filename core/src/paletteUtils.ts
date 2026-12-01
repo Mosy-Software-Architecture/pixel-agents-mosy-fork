@@ -41,28 +41,32 @@ export function repeatFor(palette: number, worn: Iterable<WornLook>): number {
  * and once the whole cast is in, no character gets a third copy until every
  * one has a second (and so on). Among those, it prefers characters no
  * Directory claims as a default (`reserved`), so a Directory's characters stay
- * available for its own launches.
+ * available for its own launches. The characters of the agents with a role
+ * (`kept`) are never picked at all: they are their roles' faces, worn only
+ * when chosen (MOS-1052); with every character kept, the pick is among all.
  *
  * @param paletteCount - Total number of available palettes (e.g., 6)
  * @param worn - The looks of the agents already in the office
  * @param random - Source of randomness in [0, 1) (tests pass a fixed one)
  * @param reserved - Palettes to leave for whoever claims them (Directory defaults)
+ * @param kept - Palettes a random pick never gives (the roles' characters)
  */
 export function pickRandomPalette(
   paletteCount: number,
   worn: readonly WornLook[],
   random: () => number = Math.random,
   reserved: ReadonlySet<number> = new Set(),
+  kept: ReadonlySet<number> = new Set(),
 ): number {
   const copies = new Array<number>(paletteCount).fill(0);
   for (const look of worn) {
     if (look.palette !== undefined && look.palette < paletteCount) copies[look.palette]++;
   }
-  const fewest = Math.min(...copies);
-  const candidates: number[] = [];
-  for (let palette = 0; palette < paletteCount; palette++) {
-    if (copies[palette] === fewest) candidates.push(palette);
-  }
+  const all = Array.from({ length: paletteCount }, (_, palette) => palette);
+  const open = all.filter((palette) => !kept.has(palette));
+  const allowed = open.length > 0 ? open : all;
+  const fewest = Math.min(...allowed.map((palette) => copies[palette]));
+  const candidates = allowed.filter((palette) => copies[palette] === fewest);
   const unclaimed = candidates.filter((palette) => !reserved.has(palette));
   const pool = unclaimed.length > 0 ? unclaimed : candidates;
   return pool[Math.floor(random() * pool.length)];
@@ -78,6 +82,8 @@ export interface LookRequest {
   directory?: { characters?: readonly number[]; characterOrder?: DirectoryCharacterOrder };
   /** Characters a random pick leaves for their Directories (pickRandomPalette). */
   reserved?: ReadonlySet<number>;
+  /** Characters a random pick never gives: the roles' (pickRandomPalette). */
+  kept?: ReadonlySet<number>;
   random?: () => number;
 }
 
@@ -106,6 +112,6 @@ export function chooseLook(request: LookRequest): Look {
       wornPalettes,
       random,
     ) ??
-    pickRandomPalette(paletteCount, worn, random, request.reserved);
+    pickRandomPalette(paletteCount, worn, random, request.reserved, request.kept);
   return { palette, repeat: repeatFor(palette, worn) };
 }
