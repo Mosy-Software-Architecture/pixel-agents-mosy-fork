@@ -4,6 +4,8 @@ Pixel art office where AI agents (Claude Code terminals today, any tool tomorrow
 
 `CONTEXT.md` is the canonical glossary — read it for what terms like Agent, Sub-agent, Teammate, Lead, Adopt, or Headless agent mean here, and use its vocabulary in code, comments, and docs.
 
+**Adding an agent with a role to the office** (a roster card that launches `claude --agent <name>`) is a config change, not a code change: follow `docs/role-agents.md`.
+
 ## Architecture
 
 Strict layering: `core/` depends on nothing; `server/` depends only on `core/`; `webview-ui/` depends only on `core/`; `adapters/vscode/` depends on `core/` and `server/`. The standalone CLI never imports `adapters/vscode/` and vice versa.
@@ -22,7 +24,7 @@ core/                                Protocol + interface definitions (zero runt
     normalizeProjectPath.ts
     constants.ts
     isRecord.ts, localId.ts          The one "is this a JSON object" guard; newLocalId (character, item and save ids)
-    roleAgents.ts                    Agents with a role (config.json `agents`, hand-written, MOS-1042): parseRoleAgents (agent: what `claude --agent` takes, never like an option; name, default the agent's own; character: a profile id or name; first entry per agent wins), sameAgent (with or without its `<plugin>:`), roleAgentFor
+    roleAgents.ts                    Agents with a role (config.json `agents`, hand-written, MOS-1042; how to add one: docs/role-agents.md): parseRoleAgents (agent: what `claude --agent` takes, never like an option; name, default the agent's own; character: a profile id or name; first entry per agent wins), sameAgent (with or without its `<plugin>:`), roleAgentFor
     assets/characterSheet.ts         The ONE reading of the sheet layout: sheetToDirectionSprites, currentSheetPixels (widens a 112-wide sheet); used by decodeCharacterPng and the webview
 
 server/                              Lifecycle runtime + Fastify HTTP/WS server

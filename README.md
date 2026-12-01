@@ -176,7 +176,7 @@ The sidebar then shows a section per host, under the Directories: its running se
 
 ### Agents with a role
 
-The standalone office can launch Claude Code agents (`claude --agent <name>`) from the roster. List them in `~/.pixel-agents/config.json` by hand:
+The standalone office can launch Claude Code agents (`claude --agent <name>`) from the roster. List them in `~/.pixel-agents/config.json` by hand (step by step, with how to find an agent's name and the traps: [docs/role-agents.md](docs/role-agents.md)):
 
 ```json
 "agents": [
