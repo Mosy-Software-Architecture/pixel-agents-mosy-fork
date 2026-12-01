@@ -237,8 +237,9 @@ export function readAtLabel(readAtMs: number, nowMs: number): string {
  * Another CLI's bars (Codex, Antigravity): the weekly window over the 5-hour
  * one, like Claude's, then any other window it lists; each named after the CLI
  * ("Codex weekly"), with when the CLI recorded it. A CLI that records no
- * number gets one empty bar ("--") whose hover text says why (its note). No pace: the office
- * keeps no history for them.
+ * number gets one empty bar ("--") whose hover text says why (its note).
+ * Weekly bars carry their pace (days and marker), counted from their own reset
+ * like Claude's: each CLI's week ends at its own time.
  */
 export function cliUsageBarSpecs(entry: CliUsageEntry, nowMs: number): UsageBarSpec[] {
   const readAt = entry.readAt !== undefined ? readAtLabel(entry.readAt, nowMs) : undefined;
@@ -266,11 +267,15 @@ export function cliUsageBarSpecs(entry: CliUsageEntry, nowMs: number): UsageBarS
   const order = (w: UsagePlanWindow) => (w.group === 'weekly' ? 0 : w.group === 'session' ? 1 : 2);
   return [...windows]
     .sort((a, b) => order(a) - order(b))
-    .map((w) => ({
-      key: `${entry.id}:${w.key}`,
-      name: `${entry.name} ${w.label === 'Weekly' ? 'weekly' : w.label}`,
-      kind: w.group === 'session' ? 'fiveHour' : 'weekly',
-      view: planWindowView(w, nowMs),
-      ...extras,
-    }));
+    .map((w): UsageBarSpec => {
+      const pace = w.group === 'weekly' ? paceOf(w, w, nowMs) : undefined;
+      return {
+        key: `${entry.id}:${w.key}`,
+        name: `${entry.name} ${w.label === 'Weekly' ? 'weekly' : w.label}`,
+        kind: w.group === 'session' ? 'fiveHour' : 'weekly',
+        view: planWindowView(w, nowMs),
+        ...(pace ? { pace } : {}),
+        ...extras,
+      };
+    });
 }

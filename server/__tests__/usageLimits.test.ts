@@ -213,6 +213,32 @@ describe('the other CLIs in the usage poller', () => {
     stop();
   });
 
+  it('records a CLI weekly window per day, at the time the CLI read it', async () => {
+    const weekly = {
+      key: 'secondary',
+      label: 'Weekly',
+      group: 'weekly' as const,
+      usedPercentage: 40,
+      resetsAt: 1_900_500_000,
+    };
+    const readAt = (1_900_500_000 - 3 * 86_400) * 1000;
+    entries = [{ ...codex, windows: [weekly], readAt } as unknown as typeof codex];
+    const sent: Array<{ clis: Array<{ windows?: Array<{ daily?: unknown }> }> }> = [];
+    const stop = startUsagePolling((m) => sent.push(m as (typeof sent)[number]));
+    await pollUsageEndpointsForTests();
+    expect(sent.at(-1)?.clis[0].windows?.[0].daily).toEqual({
+      since: readAt,
+      usedBefore: 40,
+      days: expect.any(Array),
+    });
+    const saved = JSON.parse(
+      fs.readFileSync(path.join(tmpBase, '.pixel-agents', 'usage-limits.json'), 'utf-8'),
+    );
+    expect(saved.codex.history.secondary.samples).toEqual([{ t: readAt, usedPercentage: 40 }]);
+    expect(usageSnapshotMessages().at(-1)).toEqual(sent.at(-1));
+    stop();
+  });
+
   it('is part of the connect snapshot once read', async () => {
     expect(usageSnapshotMessages().at(-1)).toEqual({ type: 'cliUsage', clis: [] });
     const stop = startUsagePolling(() => {});

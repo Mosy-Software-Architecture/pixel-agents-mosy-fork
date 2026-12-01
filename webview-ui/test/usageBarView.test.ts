@@ -246,7 +246,9 @@ describe('cliUsageBarSpecs', () => {
     ]);
     expect(bars[0].readAt).toMatch(/^read .*, 2h ago$/);
     expect(bars[0].note).toBe('plus plan');
-    expect(bars[0].pace).toBeUndefined();
+    // The weekly bar keeps its days and pace marker, from its own reset; the 5-hour one has none.
+    expect(bars[0].pace).toBeDefined();
+    expect(bars[1].pace).toBeUndefined();
   });
 
   it('shows one empty bar when the CLI records no number', () => {

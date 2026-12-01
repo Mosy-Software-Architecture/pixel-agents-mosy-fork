@@ -58,6 +58,8 @@ const PACE_COLORS = {
 };
 /** How strongly the ahead-of-pace gap is tinted (a flat colour, no gradient). */
 const PACE_GAP_OPACITY = 0.4;
+/** Extra room before the other CLIs' column when it stands beside Claude's. */
+const CLI_COLUMN_GAP_PX = 8;
 /** Left padding before the share-left number inside a bar (`pl-4`). */
 const BAR_TEXT_LEFT_PX = 4;
 
@@ -271,7 +273,16 @@ export function UsageBars({ claude, clis, mobile }: UsageBarsProps) {
   }));
   const everyBar = [...all, ...groups.flatMap((group) => group.bars)];
   // Reset times right of each bar on a desktop with one column, else below.
-  const showResetBeside = active && !mobile && perRow === 1;
+  const cliBarCount = groups.reduce((n, group) => n + group.bars.length, 0);
+  // Many bars on a desktop: the other CLIs stand in a column of their own
+  // right of Claude's, and the reset times go below.
+  const cliBeside =
+    !mobile &&
+    all.length > 0 &&
+    cliBarCount > 0 &&
+    all.length + cliBarCount > USAGE_BARS_SINGLE_COLUMN_MAX;
+  const cliColumn = cliBeside ? 2 * perRow + 1 : 1;
+  const showResetBeside = active && !mobile && perRow === 1 && !cliBeside;
   const showResetBelow = active && !showResetBeside;
   const note = claude ? endpointNote(claude.limits, claude.providerName) : undefined;
   const title = claude
@@ -280,7 +291,7 @@ export function UsageBars({ claude, clis, mobile }: UsageBarsProps) {
   const claudeRows =
     all.length === 0 ? 0 : Math.max(1, main.length) + Math.ceil(extras.length / perRow);
   // Each CLI's rows start where the previous group ended.
-  let nextRow = claudeRows + 1;
+  let nextRow = cliBeside ? 1 : claudeRows + 1;
   const placed = groups.map((group) => {
     const row = nextRow;
     nextRow += group.bars.length;
@@ -346,7 +357,11 @@ export function UsageBars({ claude, clis, mobile }: UsageBarsProps) {
           <div
             key={`${entry.id}-label`}
             className="flex flex-col items-end justify-center justify-self-end"
-            style={{ gridColumn: 1, gridRow: `${row} / span ${bars.length}` }}
+            style={{
+              gridColumn: cliColumn,
+              gridRow: `${row} / span ${bars.length}`,
+              ...(cliBeside ? { marginLeft: CLI_COLUMN_GAP_PX } : {}),
+            }}
             data-testid="usage-cli-label"
             data-cli={entry.id}
           >
@@ -364,7 +379,7 @@ export function UsageBars({ claude, clis, mobile }: UsageBarsProps) {
               key={bar.key}
               bar={bar}
               showReset={showResetBeside}
-              style={{ gridColumn: 2, gridRow: row + i }}
+              style={{ gridColumn: cliColumn + 1, gridRow: row + i }}
             />
           )),
         ])}
