@@ -213,20 +213,27 @@ describe('the other CLIs in the usage poller', () => {
     stop();
   });
 
-  it('is part of the connect snapshot', () => {
+  it('is part of the connect snapshot once read', async () => {
+    expect(usageSnapshotMessages().at(-1)).toEqual({ type: 'cliUsage', clis: [] });
+    const stop = startUsagePolling(() => {});
+    await pollUsageEndpointsForTests();
     expect(usageSnapshotMessages().at(-1)).toEqual({ type: 'cliUsage', clis: [codex] });
+    stop();
   });
 
-  it('leaves out a CLI whose reader fails', () => {
+  it('leaves out a CLI whose reader fails', async () => {
     resetCliUsageForTests([
       () => {
         throw new Error('EACCES');
       },
-      () => codex,
+      async () => codex,
     ]);
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stop = startUsagePolling(() => {});
+    await pollUsageEndpointsForTests();
     expect(usageSnapshotMessages().at(-1)).toEqual({ type: 'cliUsage', clis: [codex] });
     error.mockRestore();
+    stop();
   });
 });
 

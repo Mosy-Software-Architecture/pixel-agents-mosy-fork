@@ -367,11 +367,13 @@ const polling = {
 
 /** Read each provider's usage endpoint whose bridge is installed (Usage Bars
  *  on), unless it was read less than USAGE_POLL_INTERVAL_MS ago, and the
- *  other CLIs' usage (local files, so it is read each round). */
+ *  other CLIs' usage (each reader keeps its own pace). */
 async function pollUsageEndpoints(now: number = Date.now()): Promise<void> {
   const broadcast = polling.broadcast;
   if (!broadcast) return;
-  if (refreshCliUsage()) broadcast(cliUsageMessage());
+  const cliRead = refreshCliUsage().then((changed) => {
+    if (changed) broadcast(cliUsageMessage());
+  });
   await Promise.all(
     hookProviders.map(async (provider) => {
       const bridge = provider.usageBridge;
@@ -391,6 +393,7 @@ async function pollUsageEndpoints(now: number = Date.now()): Promise<void> {
       }
     }),
   );
+  await cliRead;
 }
 
 /**

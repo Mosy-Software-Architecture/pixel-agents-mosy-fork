@@ -238,10 +238,12 @@ export const USAGE_HISTORY_SAME_WINDOW_MS = 60 * 60_000;
 export const CODEX_USAGE_TAIL_BYTES = 512 * 1024;
 /** At most this many of Codex's newest session logs are looked at. */
 export const CODEX_USAGE_MAX_FILES = 30;
-/** At most this many of Antigravity's newest CLI logs are looked at. */
-export const ANTIGRAVITY_LOG_MAX_FILES = 40;
-/** At most this much of the end of one Antigravity CLI log is read. */
-export const ANTIGRAVITY_LOG_TAIL_BYTES = 2 * 1024 * 1024;
+/** How often `agy -p /usage` is run while a privileged office is connected:
+ *  each run is a request to Google, and the weekly quota moves slowly. */
+export const ANTIGRAVITY_USAGE_INTERVAL_MS = 5 * 60_000;
+/** A `/usage` run that takes longer than this is abandoned (a normal one
+ *  takes about 3 s). */
+export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 20_000;
 
 // ── Avatar Customization ────────────────────────────────────
 /** The character profiles agents are drawn from, in the persistence dir (shared by both surfaces). */

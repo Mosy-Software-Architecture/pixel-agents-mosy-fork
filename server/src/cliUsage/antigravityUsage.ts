@@ -1,181 +1,151 @@
 /**
- * Antigravity's plan usage (the `agy` CLI). There is no number to show:
- * checked on agy 1.5.21, it has no usage or quota command, and it asks
- * Google for its quota (`cloudcode-pa.googleapis.com/v1internal:
- * retrieveUserQuotaSummary`, an internal endpoint) with its own sign-in, kept
- * in the OS keyring, and holds the answer in memory: nothing on disk says how
- * much is left. Reading it would mean using agy's credentials, which the
- * office never does.
+ * Antigravity's plan usage (the `agy` CLI), from the CLI itself:
+ * `agy -p /usage --output-format json` (checked on agy 1.5.21) prints the
+ * account's quota without starting a conversation or spending tokens, about
+ * 3 s a run:
  *
- * What its CLI logs (~/.gemini/antigravity-cli/log/cli-YYYYMMDD_HHMMSS.log)
- * do say, without any credential:
- * - whether it is signed in: each run logs how its sign-in went;
- * - when the quota ran out: a request refused for quota logs "Individual
- *   quota reached. … Resets in 157h26m15s.", so until then the share left is
- *   none, and the office shows that as an empty bar with its reset time.
+ *   { "status": "SUCCESS", "command": { "name": "usage", "data": { "groups": [
+ *     { "name": "Gemini Models", "description": "Models within this group: …",
+ *       "buckets": [ { "id": "gemini-weekly", "name": "Weekly Limit Remaining",
+ *         "window": "weekly", "remaining_fraction": 0.86,
+ *         "reset_time": "2026-12-08T06:41:54Z" } ] } ] } } }
  *
- * Shown only while `agy` is installed and signed in. Only the lines above are
- * matched; nothing from a log (the account's address, say) is kept or sent.
+ * agy asks Google with its own sign-in; the office runs the command and reads
+ * its output, never agy's credentials. `--log-file` goes to the null device,
+ * or every run would leave a log in ~/.gemini/antigravity-cli/log/. Each run
+ * is a request to Google, so it runs at most every ANTIGRAVITY_USAGE_INTERVAL_MS.
+ *
+ * Shown only while `agy` is installed and the command succeeds: not signed
+ * in, or signed in with an API key (no account quota; `/usage` exits 2), it
+ * answers something other than SUCCESS and Antigravity is left out.
  */
 
-import * as fs from 'fs';
+import { execFile } from 'child_process';
 import * as os from 'os';
-import * as path from 'path';
 
-import type { CliUsageEntry } from '../../../core/src/messages.js';
-import { ANTIGRAVITY_LOG_MAX_FILES, ANTIGRAVITY_LOG_TAIL_BYTES } from '../constants.js';
-import { hasExecutable, readFileTail } from './cliFiles.js';
+import type { CliUsageEntry, UsagePlanWindow } from '../../../core/src/messages.js';
+import { ANTIGRAVITY_USAGE_INTERVAL_MS, ANTIGRAVITY_USAGE_TIMEOUT_MS } from '../constants.js';
+import { isRecord } from '../serverConfig.js';
+import { findExecutable } from './cliFiles.js';
 
 export const ANTIGRAVITY_CLI_ID = 'antigravity';
 const ANTIGRAVITY_NAME = 'Antigravity';
+const FAILED_NOTE = 'The last /usage run failed: these are the numbers it read before';
+const NO_LIMIT_NOTE = 'Signed in; /usage lists no limit';
 
-/** Why the bar has no number, for people. */
-export const ANTIGRAVITY_NO_NUMBER_NOTE =
-  'signed in, no quota number: agy keeps it in memory, behind its own sign-in';
-const ANTIGRAVITY_QUOTA_REACHED_NOTE =
-  'Quota reached, as its log says: nothing left until it resets';
+/** What one `/usage` run said: the windows (and the groups' descriptions),
+ *  a refusal (not signed in, an API key), or nothing readable. */
+export type AgyUsageResult =
+  | { kind: 'ok'; windows: UsagePlanWindow[]; note?: string }
+  | { kind: 'refused' }
+  | { kind: 'unreadable' };
 
-const LOG_FILE = /^cli-(\d{4})(\d{2})(\d{2})_\d{6}\.log$/;
-/** glog's prefix: severity, MMDD, HH:MM:SS.micros (local time). */
-const LOG_LINE = /^[IWEF](\d{2})(\d{2}) (\d{2}):(\d{2}):(\d{2})\.(\d{1,6})\s/;
-const SIGNED_IN = /ChainedAuth: authenticated|OAuth: authenticated successfully/;
-const SIGNED_OUT = /You are not logged into Antigravity/;
-const QUOTA_REACHED =
-  /Individual quota reached\..*?Resets in ((?:\d+h)?(?:\d+m)?(?:\d+(?:\.\d+)?s)?)\./;
-/** A print-mode run sent a turn: a later log with one and no refusal means
- *  the quota is no longer known to be out. */
-const TURN_SENT = /Print mode: conversation=/;
-
-/** What one CLI log says, as far as the usage bars care. */
-export interface AntigravityLogFacts {
-  /** true = signed in, false = only "not logged in", undefined = neither said. */
-  signedIn?: boolean;
-  /** The last quota refusal: when it was logged and when it resets (epoch ms). */
-  quotaReached?: { atMs: number; resetsAtMs: number };
-  /** A turn was sent in this run. */
-  turnSent: boolean;
+function windowLabel(window: unknown, name: unknown): string {
+  if (window === 'weekly') return 'Weekly';
+  if (window === 'daily') return 'Daily';
+  return typeof name === 'string' && name ? name : 'Quota';
 }
 
-/** "157h26m15s" → milliseconds, or null when it holds no unit. */
-export function parseGoDuration(text: string): number | null {
-  const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?$/.exec(text);
-  if (!match || (!match[1] && !match[2] && !match[3])) return null;
-  const [, h = '0', m = '0', s = '0'] = match;
-  return ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000;
-}
-
-/** A log line's local time, its year taken from the log's file name (a run
- *  that crosses New Year logs a month before the file's). */
-function lineTimeMs(line: string, fileYear: number, fileMonth: number): number | null {
-  const m = LOG_LINE.exec(line);
-  if (!m) return null;
-  const month = Number(m[1]);
-  const year = month < fileMonth ? fileYear + 1 : fileYear;
-  const ms = Math.floor(Number(m[6].padEnd(6, '0')) / 1000);
-  return new Date(
-    year,
-    month - 1,
-    Number(m[2]),
-    Number(m[3]),
-    Number(m[4]),
-    Number(m[5]),
-    ms,
-  ).getTime();
-}
-
-/** Read one CLI log (`fileName` gives the year). */
-export function antigravityLogFacts(text: string, fileName: string): AntigravityLogFacts {
-  const file = LOG_FILE.exec(fileName);
-  const fileYear = file ? Number(file[1]) : new Date().getFullYear();
-  const fileMonth = file ? Number(file[2]) : 1;
-  let sawSignedIn = false;
-  let sawSignedOut = false;
-  let turnSent = false;
-  let quotaReached: AntigravityLogFacts['quotaReached'];
-  for (const line of text.split('\n')) {
-    if (SIGNED_IN.test(line)) sawSignedIn = true;
-    else if (SIGNED_OUT.test(line)) sawSignedOut = true;
-    if (TURN_SENT.test(line)) turnSent = true;
-    const quota = QUOTA_REACHED.exec(line);
-    if (!quota) continue;
-    const atMs = lineTimeMs(line, fileYear, fileMonth);
-    const durationMs = parseGoDuration(quota[1]);
-    if (atMs !== null && durationMs !== null) {
-      quotaReached = { atMs, resetsAtMs: atMs + durationMs };
+/** Read `agy -p /usage --output-format json`'s output. */
+export function parseAgyUsage(stdout: string): AgyUsageResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout.trim());
+  } catch {
+    return { kind: 'unreadable' };
+  }
+  if (!isRecord(parsed)) return { kind: 'unreadable' };
+  if (parsed.status !== 'SUCCESS') return { kind: 'refused' };
+  const data = isRecord(parsed.command) ? parsed.command.data : undefined;
+  const groups = isRecord(data) && Array.isArray(data.groups) ? data.groups.filter(isRecord) : [];
+  const windows: UsagePlanWindow[] = [];
+  const notes: string[] = [];
+  for (const group of groups) {
+    const groupName = typeof group.name === 'string' ? group.name : '';
+    if (typeof group.description === 'string' && group.description) notes.push(group.description);
+    const buckets = Array.isArray(group.buckets) ? group.buckets.filter(isRecord) : [];
+    for (const bucket of buckets) {
+      const remaining = bucket.remaining_fraction;
+      if (typeof remaining !== 'number' || !Number.isFinite(remaining)) continue;
+      const label = windowLabel(bucket.window, bucket.name);
+      const resetMs = typeof bucket.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN;
+      windows.push({
+        key: `${groupName}:${typeof bucket.id === 'string' ? bucket.id : label}`,
+        label: groups.length > 1 && groupName ? `${groupName} ${label}` : label,
+        group: bucket.window === 'weekly' ? 'weekly' : 'session',
+        usedPercentage: Math.min(100, Math.max(0, (1 - remaining) * 100)),
+        ...(Number.isFinite(resetMs) ? { resetsAt: Math.round(resetMs / 1000) } : {}),
+      });
     }
   }
-  return {
-    ...(sawSignedIn ? { signedIn: true } : sawSignedOut ? { signedIn: false } : {}),
-    ...(quotaReached ? { quotaReached } : {}),
-    turnSent,
-  };
+  return { kind: 'ok', windows, ...(notes.length > 0 ? { note: notes.join('; ') } : {}) };
+}
+
+/** Run `agy -p /usage` and hand back what it printed (stdout, whatever the
+ *  exit code: a refusal is JSON too), or null when it could not run. */
+export type RunAgyUsage = (agyPath: string) => Promise<string | null>;
+
+const runAgyUsage: RunAgyUsage = (agyPath) =>
+  new Promise((resolve) => {
+    execFile(
+      agyPath,
+      ['-p', '/usage', '--output-format', 'json', '--log-file', os.devNull],
+      { cwd: os.tmpdir(), timeout: ANTIGRAVITY_USAGE_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+      (err, stdout) => {
+        const out = String(stdout ?? '');
+        resolve(err && !out.trim() ? null : out);
+      },
+    );
+  });
+
+export interface AntigravityReaderOptions {
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  run?: RunAgyUsage;
+  now?: () => number;
 }
 
 /**
- * What the newest logs (newest first) say together: signed in as the newest
- * log that says either way; the quota out when the newest log that either
- * refused a request for quota or sent a turn did the former.
+ * Antigravity's reader: its entry for the usage bars, or null when agy is
+ * not installed or `/usage` refuses. Runs the command at most every
+ * ANTIGRAVITY_USAGE_INTERVAL_MS and answers with the last result in between.
+ * A run that fails outright keeps the last numbers, with a note saying so.
  */
-export function combineAntigravityLogs(newestFirst: AntigravityLogFacts[]): {
-  signedIn: boolean;
-  quotaReached?: { atMs: number; resetsAtMs: number };
-} {
-  const signedIn = newestFirst.find((f) => f.signedIn !== undefined)?.signedIn ?? false;
-  const deciding = newestFirst.find((f) => f.quotaReached || f.turnSent);
-  return deciding?.quotaReached ? { signedIn, quotaReached: deciding.quotaReached } : { signedIn };
-}
-
-/** The newest CLI logs' facts, newest first. */
-function readLogs(logDir: string): AntigravityLogFacts[] {
-  let names: string[];
-  try {
-    names = fs.readdirSync(logDir).filter((name) => LOG_FILE.test(name));
-  } catch {
-    return [];
-  }
-  const facts: AntigravityLogFacts[] = [];
-  for (const name of names.sort().reverse().slice(0, ANTIGRAVITY_LOG_MAX_FILES)) {
-    try {
-      facts.push(
-        antigravityLogFacts(
-          readFileTail(path.join(logDir, name), ANTIGRAVITY_LOG_TAIL_BYTES),
-          name,
-        ),
-      );
-    } catch {
-      continue;
+export function createAntigravityReader(
+  options: AntigravityReaderOptions = {},
+): () => Promise<CliUsageEntry | null> {
+  const env = options.env ?? process.env;
+  const home = options.home ?? os.homedir();
+  const run = options.run ?? runAgyUsage;
+  const now = options.now ?? Date.now;
+  let last: CliUsageEntry | null = null;
+  let lastRunAt: number | undefined;
+  return async () => {
+    const agy = findExecutable('agy', env.PATH, home);
+    if (!agy) {
+      last = null;
+      lastRunAt = undefined;
+      return null;
     }
-  }
-  return facts;
-}
-
-/** Antigravity's entry for the usage bars, or null when agy is not installed
- *  or not signed in. */
-export function readAntigravityUsage(
-  env: NodeJS.ProcessEnv = process.env,
-  home: string = os.homedir(),
-  nowMs: number = Date.now(),
-): CliUsageEntry | null {
-  if (!hasExecutable('agy', env.PATH, home)) return null;
-  const logs = readLogs(path.join(home, '.gemini', 'antigravity-cli', 'log'));
-  const { signedIn, quotaReached } = combineAntigravityLogs(logs);
-  if (!signedIn) return null;
-  const entry: CliUsageEntry = { id: ANTIGRAVITY_CLI_ID, name: ANTIGRAVITY_NAME };
-  if (quotaReached && quotaReached.resetsAtMs > nowMs) {
-    return {
-      ...entry,
-      windows: [
-        {
-          key: 'quota',
-          label: 'Quota',
-          group: 'weekly',
-          usedPercentage: 100,
-          resetsAt: Math.round(quotaReached.resetsAtMs / 1000),
-        },
-      ],
-      readAt: quotaReached.atMs,
-      note: ANTIGRAVITY_QUOTA_REACHED_NOTE,
-    };
-  }
-  return { ...entry, note: ANTIGRAVITY_NO_NUMBER_NOTE };
+    const at = now();
+    if (lastRunAt !== undefined && at - lastRunAt < ANTIGRAVITY_USAGE_INTERVAL_MS) return last;
+    lastRunAt = at;
+    const stdout = await run(agy);
+    const result: AgyUsageResult = stdout === null ? { kind: 'unreadable' } : parseAgyUsage(stdout);
+    if (result.kind === 'refused') {
+      last = null;
+    } else if (result.kind === 'unreadable') {
+      if (last) last = { ...last, note: FAILED_NOTE };
+    } else {
+      const note = result.windows.length > 0 ? result.note : NO_LIMIT_NOTE;
+      last = {
+        id: ANTIGRAVITY_CLI_ID,
+        name: ANTIGRAVITY_NAME,
+        ...(result.windows.length > 0 ? { windows: result.windows } : {}),
+        readAt: at,
+        ...(note ? { note } : {}),
+      };
+    }
+    return last;
+  };
 }

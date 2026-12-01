@@ -3,13 +3,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import {
-  antigravityLogFacts,
-  combineAntigravityLogs,
-  parseGoDuration,
-  readAntigravityUsage,
-} from '../src/cliUsage/antigravityUsage.js';
-import { hasExecutable, readFileTail } from '../src/cliUsage/cliFiles.js';
+import { createAntigravityReader, parseAgyUsage } from '../src/cliUsage/antigravityUsage.js';
+import { findExecutable, hasExecutable, readFileTail } from '../src/cliUsage/cliFiles.js';
 import {
   codexWindowLabel,
   codexWindows,
@@ -254,112 +249,150 @@ describe('readCodexUsage', () => {
   });
 });
 
-const AUTH_OK = [
-  'E1201 15:50:00.243723      66 errorreport.go:282] error getting token source: You are not logged into Antigravity.',
-  'I1201 15:50:00.599616       1 auth.go:157] ChainedAuth: authenticated via keyring (effective: keyring)',
-  'I1201 15:50:00.599707       1 server_oauth.go:226] OAuth: authenticated successfully as someone@example.com',
-].join('\n');
-const QUOTA_LINE =
-  'E1125 17:18:26.653986     662 errorreport.go:282] agent executor error: generating and executing: transport error (ResourceExhausted, HTTP 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 157h26m15s.: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 157h26m15s.';
-const TURN_LINE =
-  'I1201 12:09:05.100000     202 session.go:204] Print mode: conversation=e227072c, sending';
+/** `agy -p /usage --output-format json` as agy 1.5.21 prints it. */
+const AGY_USAGE = JSON.stringify({
+  conversation_id: '',
+  status: 'SUCCESS',
+  response: 'Gemini Models\tWeekly Limit Remaining\t86%\t2026-12-08T06:41:54Z\n',
+  duration_seconds: 0,
+  num_turns: 0,
+  usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+  command: {
+    name: 'usage',
+    data: {
+      description: 'Within each group, models share a weekly limit.',
+      groups: [
+        {
+          name: 'Gemini Models',
+          description: 'Models within this group: Gemini 4 Hydrogen',
+          buckets: [
+            {
+              id: 'gemini-weekly',
+              name: 'Weekly Limit Remaining',
+              description: 'You have used some of your weekly limit.',
+              window: 'weekly',
+              remaining_fraction: 0.86244797706604,
+              reset_time: '2026-12-08T06:41:54Z',
+            },
+          ],
+        },
+      ],
+    },
+  },
+});
+const RESET_S = Date.parse('2026-12-08T06:41:54Z') / 1000;
 
-describe('antigravity logs', () => {
-  it('parses Go durations', () => {
-    expect(parseGoDuration('157h26m15s')).toBe(((157 * 60 + 26) * 60 + 15) * 1000);
-    expect(parseGoDuration('3m')).toBe(180_000);
-    expect(parseGoDuration('1.5s')).toBe(1500);
-    expect(parseGoDuration('')).toBeNull();
-  });
-
-  it('reads the sign-in: a success wins over the startup "not logged in" lines', () => {
-    expect(antigravityLogFacts(AUTH_OK, 'cli-20261201_155000.log').signedIn).toBe(true);
-    expect(antigravityLogFacts(AUTH_OK.split('\n')[0], 'cli-20261201_155000.log').signedIn).toBe(
-      false,
-    );
-    expect(
-      antigravityLogFacts('I1201 nothing', 'cli-20261201_155000.log').signedIn,
-    ).toBeUndefined();
-  });
-
-  it('reads a quota refusal: logged at local time, resets after the stated wait', () => {
-    const facts = antigravityLogFacts(QUOTA_LINE, 'cli-20261125_171824.log');
-    const at = new Date(2026, 10, 25, 17, 18, 26, 653).getTime();
-    expect(facts.quotaReached).toEqual({
-      atMs: at,
-      resetsAtMs: at + ((157 * 60 + 26) * 60 + 15) * 1000,
+describe('parseAgyUsage', () => {
+  it('reads each bucket as a window', () => {
+    const result = parseAgyUsage(AGY_USAGE + '\n');
+    expect(result).toEqual({
+      kind: 'ok',
+      windows: [
+        {
+          key: 'Gemini Models:gemini-weekly',
+          label: 'Weekly',
+          group: 'weekly',
+          usedPercentage: expect.closeTo(13.755, 2),
+          resetsAt: RESET_S,
+        },
+      ],
+      note: 'Models within this group: Gemini 4 Hydrogen',
     });
   });
 
-  it('takes the year after the file for a run that crossed New Year', () => {
-    const facts = antigravityLogFacts(
-      QUOTA_LINE.replace('E1125', 'E0101'),
-      'cli-20261231_235900.log',
-    );
-    expect(new Date(facts.quotaReached!.atMs).getFullYear()).toBe(2027);
+  it('names windows after their group when there are several', () => {
+    const two = JSON.parse(AGY_USAGE);
+    two.command.data.groups.push({
+      name: 'Other Models',
+      buckets: [{ id: 'o', window: 'daily', remaining_fraction: 0.5 }],
+    });
+    const result = parseAgyUsage(JSON.stringify(two));
+    expect(result.kind === 'ok' && result.windows.map((w) => [w.label, w.group])).toEqual([
+      ['Gemini Models Weekly', 'weekly'],
+      ['Other Models Daily', 'session'],
+    ]);
   });
 
-  it('the newest log with a refusal or a turn decides the quota', () => {
-    const refused = { quotaReached: { atMs: 1, resetsAtMs: 2 }, turnSent: true };
-    const turn = { turnSent: true };
-    const quiet = { signedIn: true, turnSent: false };
-    expect(combineAntigravityLogs([quiet, refused])).toEqual({
-      signedIn: true,
-      quotaReached: refused.quotaReached,
+  it('tells a refusal from output it cannot read', () => {
+    expect(parseAgyUsage(JSON.stringify({ status: 'ERROR', response: 'not logged in' }))).toEqual({
+      kind: 'refused',
     });
-    expect(combineAntigravityLogs([quiet, turn, refused])).toEqual({ signedIn: true });
-    expect(combineAntigravityLogs([])).toEqual({ signedIn: false });
+    expect(parseAgyUsage('You are not logged into Antigravity.')).toEqual({ kind: 'unreadable' });
   });
 });
 
-describe('readAntigravityUsage', () => {
-  const logDir = () => path.join(home, '.gemini', 'antigravity-cli', 'log');
-  const writeLog = (name: string, text: string) => {
-    fs.mkdirSync(logDir(), { recursive: true });
-    fs.writeFileSync(path.join(logDir(), name), text + '\n');
-  };
-
-  it('is absent without the CLI or without a sign-in', () => {
-    writeLog('cli-20261201_155000.log', AUTH_OK);
-    expect(readAntigravityUsage(env(), home)).toBeNull();
-    installCli('agy');
-    writeLog('cli-20261201_160000.log', AUTH_OK.split('\n')[0]);
-    expect(readAntigravityUsage(env(), home)).toBeNull();
-  });
-
-  it('is available with no number, and says why', () => {
-    installCli('agy');
-    writeLog('cli-20261201_155000.log', AUTH_OK);
-    const entry = readAntigravityUsage(env(), home);
-    expect(entry).toMatchObject({ id: 'antigravity', name: 'Antigravity' });
-    expect(entry?.windows).toBeUndefined();
-    expect(entry?.note).toMatch(/^signed in, no quota number/);
-  });
-
-  it('shows the quota out until its reset', () => {
-    installCli('agy');
-    writeLog('cli-20261125_171824.log', `${AUTH_OK.replace(/I1201/g, 'I1125')}\n${QUOTA_LINE}`);
-    const at = new Date(2026, 10, 25, 17, 18, 26, 653).getTime();
-    const resetsAtMs = at + ((157 * 60 + 26) * 60 + 15) * 1000;
-    const entry = readAntigravityUsage(env(), home, at + 60_000);
-    expect(entry?.windows).toEqual([
-      {
-        key: 'quota',
-        label: 'Quota',
-        group: 'weekly',
-        usedPercentage: 100,
-        resetsAt: Math.round(resetsAtMs / 1000),
+describe('createAntigravityReader', () => {
+  let now: number;
+  let outputs: Array<string | null>;
+  let runs: string[];
+  const reader = () =>
+    createAntigravityReader({
+      env: env(),
+      home,
+      now: () => now,
+      run: async (agyPath) => {
+        runs.push(agyPath);
+        return outputs.shift() ?? null;
       },
-    ]);
-    expect(entry?.readAt).toBe(at);
-    expect(readAntigravityUsage(env(), home, resetsAtMs + 1)?.windows).toBeUndefined();
+    });
+
+  beforeEach(() => {
+    now = 1_800_000_000_000;
+    outputs = [];
+    runs = [];
   });
 
-  it('forgets the refusal once a later run sent a turn', () => {
+  it('is absent without the CLI, and never runs anything', async () => {
+    outputs = [AGY_USAGE];
+    expect(await reader()()).toBeNull();
+    expect(runs).toEqual([]);
+  });
+
+  it('shows the weekly quota, read now', async () => {
     installCli('agy');
-    writeLog('cli-20261125_171824.log', `${AUTH_OK}\n${QUOTA_LINE}`);
-    writeLog('cli-20261126_090000.log', `${AUTH_OK}\n${TURN_LINE}`);
-    const at = new Date(2026, 10, 25, 17, 18, 26).getTime();
-    expect(readAntigravityUsage(env(), home, at + 3_600_000)?.windows).toBeUndefined();
+    outputs = [AGY_USAGE];
+    const entry = await reader()();
+    expect(runs).toEqual([findExecutable('agy', bin, home)]);
+    expect(entry).toMatchObject({
+      id: 'antigravity',
+      name: 'Antigravity',
+      readAt: now,
+      windows: [{ label: 'Weekly', group: 'weekly', resetsAt: RESET_S }],
+    });
+  });
+
+  it('is absent when /usage refuses (not signed in, an API key)', async () => {
+    installCli('agy');
+    outputs = [JSON.stringify({ status: 'ERROR' })];
+    expect(await reader()()).toBeNull();
+  });
+
+  it('runs at most every interval, and keeps the numbers through a failed run', async () => {
+    installCli('agy');
+    outputs = [AGY_USAGE, null];
+    const read = reader();
+    const first = await read();
+    now += 60_000;
+    expect(await read()).toBe(first);
+    expect(runs).toHaveLength(1);
+    now += 5 * 60_000;
+    const failed = await read();
+    expect(runs).toHaveLength(2);
+    expect(failed?.windows).toEqual(first?.windows);
+    expect(failed?.readAt).toBe(first?.readAt);
+    expect(failed?.note).toMatch(/failed/);
+  });
+
+  it('says so when signed in with no limit listed', async () => {
+    installCli('agy');
+    const none = JSON.parse(AGY_USAGE);
+    none.command.data.groups = [];
+    outputs = [JSON.stringify(none)];
+    expect(await reader()()).toEqual({
+      id: 'antigravity',
+      name: 'Antigravity',
+      readAt: now,
+      note: 'Signed in; /usage lists no limit',
+    });
   });
 });

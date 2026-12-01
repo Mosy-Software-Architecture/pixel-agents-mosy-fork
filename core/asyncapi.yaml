@@ -960,10 +960,11 @@ components:
     CliUsage:
       description: |
         The plan usage of the other coding CLIs on this machine (Codex,
-        Antigravity), read from what each CLI leaves on disk: no credentials
-        are read, no request leaves the machine. A CLI is listed only while it
-        is installed (on the PATH) AND signed in (its session file exists);
-        an empty list hides them all. The whole state each time: sent on
+        Antigravity), from the CLIs themselves and never their credentials:
+        Codex's session logs, Antigravity's own `agy -p /usage`. A CLI is
+        listed only while it is installed (on the PATH) AND signed in (Codex:
+        its session file exists; Antigravity: `/usage` succeeds); an empty
+        list hides them all. The whole state each time: sent on
         connect, and again whenever it changes (read every minute while a
         privileged office is connected). Privileged connections only, like
         `usageLimits`: it is the operator's account data.

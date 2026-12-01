@@ -3,7 +3,7 @@
  * machine (its executable on the PATH or in the usual install folders, for a
  * server started without the user's shell PATH), does a file exist, and the
  * end of a log.
- * Nothing is run; a session file is only ever stat-ed, never read.
+ * A session file is only ever stat-ed, never read.
  */
 
 import * as fs from 'fs';
@@ -28,6 +28,25 @@ function isExecutableFile(file: string): boolean {
   }
 }
 
+/** The path of executable `name` on `envPath` or in the usual install
+ *  folders under `home`, or null when there is none. */
+export function findExecutable(
+  name: string,
+  envPath: string | undefined = process.env.PATH,
+  home: string = os.homedir(),
+): string | null {
+  const dirs = [...(envPath ?? '').split(path.delimiter).filter(Boolean), ...fallbackDirs(home)];
+  const names =
+    process.platform === 'win32' ? [name, `${name}.cmd`, `${name}.exe`, `${name}.ps1`] : [name];
+  for (const dir of dirs) {
+    for (const n of names) {
+      const file = path.join(dir, n);
+      if (isExecutableFile(file)) return file;
+    }
+  }
+  return null;
+}
+
 /** Whether `name` is an executable on `envPath` or in the usual install
  *  folders under `home`. */
 export function hasExecutable(
@@ -35,10 +54,7 @@ export function hasExecutable(
   envPath: string | undefined = process.env.PATH,
   home: string = os.homedir(),
 ): boolean {
-  const dirs = [...(envPath ?? '').split(path.delimiter).filter(Boolean), ...fallbackDirs(home)];
-  const names =
-    process.platform === 'win32' ? [name, `${name}.cmd`, `${name}.exe`, `${name}.ps1`] : [name];
-  return dirs.some((dir) => names.some((n) => isExecutableFile(path.join(dir, n))));
+  return findExecutable(name, envPath, home) !== null;
 }
 
 /** Whether a file exists, without opening it (a CLI's session file: its
