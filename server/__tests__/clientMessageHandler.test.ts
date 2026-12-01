@@ -1461,6 +1461,53 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
       expect(store.has(id)).toBe(true);
     });
 
+    /** The transcript, filed where the sidebar looks: the host Directory (the server's cwd). */
+    function fileUnderHostDirectory(): void {
+      const cwdSessions = claudeProvider.getSessionDirs!(process.cwd())[0];
+      fs.mkdirSync(cwdSessions, { recursive: true });
+      fs.copyFileSync(
+        path.join(claudeProvider.getSessionDirs!(workDir)[0], `${sessionId}.jsonl`),
+        path.join(cwdSessions, `${sessionId}.jsonl`),
+      );
+    }
+
+    it('pressing the card of an agent with no terminal attaches to its session, once', async () => {
+      const { manager, spawnArgs } = workingPtyManager();
+      fileUnderHostDirectory();
+      store.set(9, { ...makeAgent(9), sessionId, isExternal: true });
+
+      dispatch({ type: 'openAgentSession', id: 9 }, ctx({ runtime, ptyManager: manager }));
+      await flush();
+
+      expect(spawnArgs).toEqual([['attach', '7fdcf719']]);
+      // The same agent got the terminal: no second character.
+      expect([...store.keys()]).toEqual([9]);
+      expect(manager.has(9)).toBe(true);
+
+      // It has a terminal now: its card is its tab, nothing more opens.
+      dispatch({ type: 'openAgentSession', id: 9 }, ctx({ runtime, ptyManager: manager }));
+      await flush();
+      expect(spawnArgs).toHaveLength(1);
+    });
+
+    it('openAgentSession opens nothing for a session no Directory lists, an unknown agent or an untokened client', async () => {
+      const { manager, spawnArgs } = workingPtyManager();
+      store.set(9, { ...makeAgent(9), sessionId, isExternal: true });
+
+      // Filed under workDir only, which is no Directory of this office.
+      dispatch({ type: 'openAgentSession', id: 9 }, ctx({ runtime, ptyManager: manager }));
+      dispatch({ type: 'openAgentSession', id: 404 }, ctx({ runtime, ptyManager: manager }));
+      fileUnderHostDirectory();
+      dispatch(
+        { type: 'openAgentSession', id: 9 },
+        ctx({ runtime, ptyManager: manager, privileged: false }),
+      );
+      await flush();
+
+      expect(spawnArgs).toEqual([]);
+      expect(manager.has(9)).toBe(false);
+    });
+
     it('its conversation row says it runs in the background, once the CLI has answered', async () => {
       const { manager } = workingPtyManager();
       // The sidebar lists the host Directory (the server's cwd).

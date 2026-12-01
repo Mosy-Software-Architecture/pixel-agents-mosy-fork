@@ -111,6 +111,7 @@ test("helpers stay around their lead's seat while the lead wanders off", () => {
     assigned: true,
   });
   lead.seatId = 'chair';
+  lead.homeSeatId = 'chair'; // idle, it gives the seat up: the helpers stay by it
   lead.isActive = false;
   const seat = { tileCol: 5, tileRow: 5 } as Character;
 

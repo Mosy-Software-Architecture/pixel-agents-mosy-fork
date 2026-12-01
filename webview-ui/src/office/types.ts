@@ -209,8 +209,16 @@ export interface Character extends Blinker {
   wanderLimit: number;
   /** Whether the agent is actively working */
   isActive: boolean;
-  /** Assigned seat uid, or null if no seat */
+  /** The seat it holds now, or null. A seat is held while working (walking to
+   *  it or sitting at it) and while resting in it; an idle character that
+   *  wanders holds none. */
   seatId: string | null;
+  /** The last seat it held: the one it asks for first when it works again or
+   *  goes back to rest, and the one that is persisted. */
+  homeSeatId: string | null;
+  /** When it last started working (OfficeState's counter): who has waited
+   *  longest gets the next free seat. */
+  activeSince: number;
   /** Active speech bubble type, or null if none showing */
   bubbleType: 'permission' | 'waiting' | null;
   /** Only meaningful while bubbleType === 'waiting': true when the agent went

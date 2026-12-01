@@ -167,6 +167,13 @@ export class OfficeState {
    *  overlay's per-frame updates stop re-centering. Reset on spawn/despawn. */
   private greeterCameraCancelled = false;
 
+  /** Counts turns as they start: `Character.activeSince`. */
+  private activeSeq = 0;
+
+  /** Told when a character takes a seat other than the last one it held, so
+   *  the host can persist the seats (useExtensionMessages: saveAgentSeats). */
+  onHomeSeatChange: (() => void) | null = null;
+
   setAreaMappings(mappings: Record<string, string[]>): void {
     this.areaMappings = mappings;
   }
@@ -244,13 +251,15 @@ export class OfficeState {
       ch.seatId = null; // will be reassigned below
     }
 
-    // Second pass: assign remaining characters to free seats
+    // Second pass: seat the working characters left without one. An idle one
+    // holds no seat (see seatCharacters).
     for (const ch of this.characters.values()) {
-      if (ch.seatId || !takesSeat(ch)) continue;
+      if (ch.seatId || !takesSeat(ch) || !ch.isActive) continue;
       const seatId = this.findFreeSeat(ch.directoryName);
       if (seatId) {
         this.seats.get(seatId)!.assigned = true;
         ch.seatId = seatId;
+        ch.homeSeatId = seatId;
         const seat = this.seats.get(seatId)!;
         ch.tileCol = seat.seatCol;
         ch.tileRow = seat.seatRow;
@@ -348,8 +357,11 @@ export class OfficeState {
   }
 
   /**
-   * Random-pick a seat from a candidate list, biased toward seats that have a
-   * PC of their own (see workstations.ts). Returns null when the list is empty.
+   * The first seat of a candidate list (the list's order, which is the
+   * layout's), a seat with a PC of its own before any other (see
+   * workstations.ts). Returns null when the list is empty. Not a random pick:
+   * a character takes a seat every time it starts working and every office
+   * showing it chooses on its own, so the same seats must give the same pick.
    */
   private pickFromSeats(seatUids: string[]): string | null {
     if (seatUids.length === 0) return null;
@@ -364,9 +376,7 @@ export class OfficeState {
         otherSeats.push(uid);
       }
     }
-    if (pcSeats.length > 0) return pcSeats[Math.floor(Math.random() * pcSeats.length)];
-    if (otherSeats.length > 0) return otherSeats[Math.floor(Math.random() * otherSeats.length)];
-    return null;
+    return pcSeats[0] ?? otherSeats[0] ?? null;
   }
 
   /**
@@ -375,7 +385,8 @@ export class OfficeState {
    *   Stage 1: If `directoryName` is given and `areaMappings[directoryName]` lists
    *            Area labels, prefer free seats whose tile is labeled with one
    *            of those areas.
-   *   Stage 2: Prefer free seats whose tile has NO area label (unzoned).
+   *   Stage 2: Prefer free seats whose tile has NO area label (unzoned), or
+   *            the label of an Area no Directory is mapped to.
    *   Stage 3: Any free seat.
    *
    * Each stage routes through `pickFromSeats` for the PC-bias rule. Returns
@@ -383,11 +394,17 @@ export class OfficeState {
    * preserves pre-Areas single-stage behavior (skips Stage 1; Stage 2 picks
    * unzoned seats from a layout without `areaTiles`, which is every seat).
    */
-  private findFreeSeat(directoryName?: string): string | null {
+  private findFreeSeat(directoryName?: string, alsoOpen?: (uid: string) => boolean): string | null {
+    // `alsoOpen`: taken seats the caller may have too (one an idle character
+    // rests in, for a character that works). They come after the free ones, so
+    // nobody is stood up while a free seat as good is left.
     const freeSeats: string[] = [];
+    const openSeats: string[] = [];
     for (const [uid, seat] of this.seats) {
       if (!seat.assigned) freeSeats.push(uid);
+      else if (alsoOpen?.(uid)) openSeats.push(uid);
     }
+    freeSeats.push(...openSeats);
     if (freeSeats.length === 0) return null;
 
     const areaLabels = directoryName ? this.areaMappings[directoryName] : undefined;
@@ -403,8 +420,16 @@ export class OfficeState {
       if (pick) return pick;
     }
 
-    // Stage 2 — unzoned seats (no area label, or layout has no areas at all).
-    const unzoned = freeSeats.filter((uid) => this.seatZone(uid) === null);
+    // Stage 2 — unzoned seats (no area label, or layout has no areas at all),
+    // and seats in an Area no Directory is mapped to: an Area keeps its seats
+    // for its Directories' agents, and one with none keeps them for nobody
+    // (painted Areas with no mapping used to leave their desks empty while
+    // every agent went to the unpainted seats).
+    const claimed = new Set(Object.values(this.areaMappings).flat());
+    const unzoned = freeSeats.filter((uid) => {
+      const label = this.seatZone(uid);
+      return label === null || !claimed.has(label);
+    });
     const pick2 = this.pickFromSeats(unzoned);
     if (pick2) return pick2;
 
@@ -417,7 +442,8 @@ export class OfficeState {
    *  its helpers would spin with every step. */
   private helperFacing(lead: Character | undefined): Direction | null {
     if (!lead) return null;
-    const seat = lead.seatId ? this.seats.get(lead.seatId) : undefined;
+    const seatId = lead.seatId ?? lead.homeSeatId;
+    const seat = seatId ? this.seats.get(seatId) : undefined;
     return seat ? seat.facingDir : lead.dir;
   }
 
@@ -526,6 +552,8 @@ export class OfficeState {
             : { col: 1, row: 1 };
       }
       ch = createCharacter(id, palette, null, null, repeat);
+      // Taken for now: still the seat it asks for first once it works.
+      if (preferredSeatId && this.seats.has(preferredSeatId)) ch.homeSeatId = preferredSeatId;
       ch.x = spawn.col * TILE_SIZE + TILE_SIZE / 2;
       ch.y = spawn.row * TILE_SIZE + TILE_SIZE / 2;
       ch.tileCol = spawn.col;
@@ -656,7 +684,8 @@ export class OfficeState {
   }
 
   /** Give an agent the server's look and seat (a reconnect's snapshot). The
-   *  seat is taken only when it exists and no one else sits there. */
+   *  seat becomes the one it asks for first; a character holding another one
+   *  moves there at once when it exists and no one else holds it. */
   syncAgent(agentId: number, palette?: number, repeat?: number, seatId?: string): void {
     const ch = this.characters.get(agentId);
     if (!ch) return;
@@ -665,9 +694,11 @@ export class OfficeState {
       ch.repeat = repeat ?? 0;
       this.lookChanged();
     }
-    if (seatId !== undefined && seatId !== ch.seatId) {
+    if (seatId !== undefined && seatId !== ch.homeSeatId) {
       const seat = this.seats.get(seatId);
-      if (seat && !seat.assigned) this.reassignSeat(agentId, seatId);
+      if (!seat) return;
+      ch.homeSeatId = seatId;
+      if (ch.seatId && !seat.assigned) this.reassignSeat(agentId, seatId);
     }
   }
 
@@ -697,6 +728,7 @@ export class OfficeState {
     if (!seat || seat.assigned) return;
     seat.assigned = true;
     ch.seatId = seatId;
+    ch.homeSeatId = seatId;
     // Pathfind to new seat (unblock own seat tile for this query)
     const path = this.withOwnSeatUnblocked(ch, () =>
       findPath(ch.tileCol, ch.tileRow, seat.seatCol, seat.seatRow, this.tileMap, this.blockedTiles),
@@ -747,10 +779,118 @@ export class OfficeState {
     }
   }
 
+  // ── Seats ─────────────────────────────────────────────────────
+  // A seat is held by whoever works (walking to it or sitting at it) and,
+  // while nobody working needs it, by an idle character resting in it. An
+  // idle character that wanders holds none, so the seat it left is free for
+  // the next one that starts working, new, resumed or long in the office.
+
+  private isSeatFree(seatId: string): boolean {
+    const seat = this.seats.get(seatId);
+    return seat !== undefined && !seat.assigned;
+  }
+
+  /** The idle character resting in (or walking back to) seat `seatId`. */
+  private resterAt(seatId: string): Character | undefined {
+    for (const ch of this.characters.values()) {
+      if (ch.seatId === seatId) return ch.isActive ? undefined : ch;
+    }
+    return undefined;
+  }
+
+  private takeSeat(ch: Character, seatId: string): void {
+    const seat = this.seats.get(seatId);
+    if (!seat) return;
+    seat.assigned = true;
+    ch.seatId = seatId;
+    if (ch.homeSeatId !== seatId) {
+      ch.homeSeatId = seatId;
+      this.onHomeSeatChange?.();
+    }
+  }
+
+  private releaseSeat(ch: Character): void {
+    if (!ch.seatId) return;
+    const seat = this.seats.get(ch.seatId);
+    if (seat) seat.assigned = false;
+    ch.seatId = null;
+  }
+
+  /** Stand a resting character up: someone who works takes its seat. */
+  private yieldSeat(rester: Character): void {
+    this.releaseSeat(rester);
+    rester.path = [];
+    rester.moveProgress = 0;
+    rester.seatTimer = 0;
+    rester.wanderCount = 0;
+    if (rester.state === CharacterState.TYPE) {
+      rester.state = CharacterState.IDLE;
+      rester.frame = 0;
+      rester.frameTimer = 0;
+      rester.wanderTimer = 0;
+    }
+  }
+
+  /**
+   * Who holds which seat, decided once per frame before the characters move.
+   * Idle: one that stood up gives its seat back; one due a rest takes its last
+   * seat again if it is free, and keeps wandering if it is not. Working with
+   * no seat: each asks for one, the one that has waited longest first.
+   */
+  private seatCharacters(): void {
+    const waiting: Character[] = [];
+    for (const ch of this.characters.values()) {
+      if (!takesSeat(ch)) continue;
+      if (ch.isActive) {
+        if (!ch.seatId) waiting.push(ch);
+        continue;
+      }
+      if (ch.state !== CharacterState.IDLE) continue;
+      const restDue = ch.wanderCount >= ch.wanderLimit;
+      if (ch.seatId && !restDue) {
+        this.releaseSeat(ch);
+      } else if (!ch.seatId && restDue) {
+        if (ch.homeSeatId && this.isSeatFree(ch.homeSeatId)) this.takeSeat(ch, ch.homeSeatId);
+        else ch.wanderCount = 0;
+      }
+    }
+    waiting.sort((a, b) => a.activeSince - b.activeSince);
+    for (const ch of waiting) this.seatWorker(ch);
+  }
+
+  /**
+   * Seat a character that works and holds no seat. Open to it: the free seats
+   * and those an idle character only rests in. Its last seat when that is open
+   * and has a PC; else the open seat findFreeSeat picks, when that one has a
+   * PC or it has no last seat to go back to; else its last seat. So it works
+   * at a PC while one is open, at its own when it can. With every seat held by
+   * someone working it stays without, standing where it is, and asks again
+   * next frame.
+   */
+  private seatWorker(ch: Character): void {
+    const open = (uid: string): boolean => this.isSeatFree(uid) || this.resterAt(uid) !== undefined;
+    const hasPc = (uid: string): boolean => this.seatWorkstations.has(uid);
+    const home = ch.homeSeatId && open(ch.homeSeatId) ? ch.homeSeatId : null;
+    let seatId = home && hasPc(home) ? home : null;
+    if (!seatId) {
+      const pick = this.findFreeSeat(ch.directoryName, (uid) => this.resterAt(uid) !== undefined);
+      seatId = pick && (hasPc(pick) || !home) ? pick : home;
+    }
+    if (!seatId) return;
+    const rester = this.resterAt(seatId);
+    if (rester) this.yieldSeat(rester);
+    this.takeSeat(ch, seatId);
+  }
+
   /** Send an agent back to their currently assigned seat */
   sendToSeat(agentId: number): void {
     const ch = this.characters.get(agentId);
-    if (!ch || !ch.seatId) return;
+    if (!ch) return;
+    // An idle character holds no seat: it goes back to its last one if free.
+    if (!ch.seatId && ch.homeSeatId && this.isSeatFree(ch.homeSeatId)) {
+      this.takeSeat(ch, ch.homeSeatId);
+    }
+    if (!ch.seatId) return;
     const seat = this.seats.get(ch.seatId);
     if (!seat) return;
     const path = this.withOwnSeatUnblocked(ch, () =>
@@ -933,6 +1073,7 @@ export class OfficeState {
     const ch = this.characters.get(id);
     if (ch) {
       const turnEnded = !active && ch.isActive;
+      if (active && !ch.isActive) ch.activeSince = ++this.activeSeq;
       ch.isActive = active;
       // Only a turn that just ended stands the agent up: one already at rest
       // (restored, or told again on a reconnect) keeps resting.
@@ -1234,6 +1375,8 @@ export class OfficeState {
       this.greeter = null;
     }
 
+    this.seatCharacters();
+
     const toDelete: number[] = [];
     for (const ch of this.characters.values()) {
       tickBlink(ch, dt, ch.state === CharacterState.TYPE);
@@ -1308,7 +1451,9 @@ export class OfficeState {
     const seats: Record<number, { palette: number; repeat: number; seatId: string | null }> = {};
     for (const ch of this.characters.values()) {
       if (ch.isSubagent) continue;
-      seats[ch.id] = { palette: ch.palette, repeat: ch.repeat, seatId: ch.seatId };
+      // The seat it last held: an idle character holds none, and it is the
+      // one it asks for first when it is restored or resumed.
+      seats[ch.id] = { palette: ch.palette, repeat: ch.repeat, seatId: ch.homeSeatId ?? ch.seatId };
     }
     return seats;
   }

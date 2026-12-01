@@ -101,7 +101,7 @@ test.describe('Standalone / background sessions', () => {
     await expect(page.locator('[data-testid="agent-card"]')).toHaveCount(1);
   });
 
-  test('an agent launched into the background outlives the server and comes back Headless @area:standalone', async ({
+  test('an agent launched into the background outlives the server, comes back Headless, and its card attaches a terminal again @area:standalone', async ({
     page,
     standalone,
   }) => {
@@ -153,6 +153,16 @@ test.describe('Standalone / background sessions', () => {
         .filter({ hasText: 'Work in the background' })
         .getByTestId('conversation-live-elsewhere'),
     ).toHaveText('Background · idle', { timeout: 15_000 });
+
+    // Its card opens the session as its row in the list would: a terminal
+    // attaches to it, on the same agent.
+    await agentCard(page, before.id).click();
+    await expect(page.locator('.xterm').first()).toContainText(
+      'mock claude attached to background session',
+      { timeout: 15_000 },
+    );
+    await expectOverlayCount(page, 1);
+    await expect(page.locator('[data-testid="agent-card"]')).toHaveCount(1);
   });
 
   test('the wheel scrolls an attached session: on its alternate screen it is sent as mouse wheel reports @area:standalone', async ({

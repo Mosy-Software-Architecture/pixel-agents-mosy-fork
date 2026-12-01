@@ -338,6 +338,11 @@ export function useExtensionMessages(
       }
     };
 
+    // A character that sits somewhere new when it starts working (its last
+    // seat was taken): persist it, as a seat picked by hand is.
+    const seatedOffice = getOfficeState();
+    seatedOffice.onHomeSeatChange = () => saveAgentSeats(seatedOffice);
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const handler = (msg: any) => {
       const os = getOfficeState();
@@ -966,6 +971,7 @@ export function useExtensionMessages(
       transport.send({ type: 'webviewReady' });
     });
     return () => {
+      seatedOffice.onHomeSeatChange = null;
       unsubscribe();
       unsubscribeReconnect();
     };

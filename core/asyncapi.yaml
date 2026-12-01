@@ -153,6 +153,7 @@ components:
         - $ref: '#/components/schemas/FocusAgent'
         - $ref: '#/components/schemas/CloseAgent'
         - $ref: '#/components/schemas/StopAgentSession'
+        - $ref: '#/components/schemas/OpenAgentSession'
         - $ref: '#/components/schemas/SaveAgentSeats'
         - $ref: '#/components/schemas/SaveLayout'
         - $ref: '#/components/schemas/SaveCharacterProfiles'
@@ -1708,6 +1709,26 @@ components:
       properties:
         type:
           const: stopAgentSession
+        id:
+          type: integer
+
+    OpenAgentSession:
+      description: >-
+        Open a terminal on the session of an agent that has none in this
+        office (its card pressed: an agent adopted from another terminal or
+        from the CLI's background service, or restored after a restart). The
+        server opens it as resumeConversation opens that session's row in
+        the conversation list: attached to when it runs in the background,
+        resumed into the same agent otherwise. Nothing happens for an agent
+        that already has a terminal, a remote host's, or one whose
+        transcript no Directory lists. Standalone only; refused from a
+        read-only client like every other change.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: openAgentSession
         id:
           type: integer
 
