@@ -29,6 +29,7 @@ export function launchRemoteAgent(
   host: RemoteHost,
   session: RemoteSession,
   tailCommand = 'ssh',
+  look: { picked?: number } = {},
 ): number | null {
   const { store, runtime, ptyManager, provider } = deps;
   if (!ptyManager.isAvailable()) {
@@ -57,9 +58,12 @@ export function launchRemoteAgent(
   // The copy starts with the title records (and the title the list shows,
   // as a generated one: a later title replaces it, a rename wins over it).
   const file = mirrorPath(host.name, session.sessionId);
+  // A session just started has neither: its transcript is read whole.
   const seed = [
     ...session.labelLines,
-    JSON.stringify({ type: 'ai-title', aiTitle: session.title, sessionId: session.sessionId }),
+    ...(session.title
+      ? [JSON.stringify({ type: 'ai-title', aiTitle: session.title, sessionId: session.sessionId })]
+      : []),
   ];
   const mirror = mirrorTranscript(
     file,
@@ -82,7 +86,7 @@ export function launchRemoteAgent(
   });
   // Only what the session does from now on: its past is the seed's titles.
   agent.fileOffset = mirror.seedBytes;
-  assignPaletteIfNeeded(agent, store);
+  assignPaletteIfNeeded(agent, store, look);
   admitTerminalAgent(deps, agent, terminal);
   runtime.activeAgentId.current = id;
   store.persist();

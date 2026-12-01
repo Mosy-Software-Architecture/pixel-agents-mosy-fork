@@ -109,6 +109,7 @@ components:
         - $ref: '#/components/schemas/CharacterProfilesLoaded'
         - $ref: '#/components/schemas/RecentCharactersLoaded'
         - $ref: '#/components/schemas/RoleAgentsLoaded'
+        - $ref: '#/components/schemas/RemoteLaunchHostsLoaded'
         - $ref: '#/components/schemas/CharacterSpritesLoaded'
         - $ref: '#/components/schemas/PetSpritesLoaded'
         - $ref: '#/components/schemas/FloorTilesLoaded'
@@ -186,6 +187,7 @@ components:
         - $ref: '#/components/schemas/SearchConversations'
         - $ref: '#/components/schemas/ResumeConversation'
         - $ref: '#/components/schemas/OpenRemoteConversation'
+        - $ref: '#/components/schemas/LaunchRemoteAgent'
         - $ref: '#/components/schemas/SetSessionDone'
         - $ref: '#/components/schemas/RequestDiagnostics'
       discriminator: type
@@ -1041,6 +1043,36 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RoleAgent'
+
+    RemoteLaunchHostsLoaded:
+      description: |
+        The remote hosts the + can start a session on, each with its folders
+        (config.json `remoteHosts[].directories`, written by hand): the
+        roster's host picker offers them beside this machine. Sent on
+        `webviewReady` by the standalone server; a host with no folders is
+        left out.
+      type: object
+      additionalProperties: false
+      required: [type, hosts]
+      properties:
+        type:
+          const: remoteLaunchHostsLoaded
+        hosts:
+          type: array
+          items:
+            $ref: '#/components/schemas/RemoteLaunchHost'
+
+    RemoteLaunchHost:
+      type: object
+      additionalProperties: false
+      required: [name, directories]
+      properties:
+        name:
+          type: string
+        directories:
+          type: array
+          items:
+            type: string
 
     RoleAgent:
       description: |
@@ -2238,6 +2270,34 @@ components:
           description: The remote host's name, as conversationsLoaded.remoteHosts names it.
         sessionId:
           type: string
+
+    LaunchRemoteAgent:
+      description: >-
+        Start a new session on a remote host in one of its folders (the +'s
+        host picker): in the host's background service (`claude --bg`, out
+        of the ssh session), then a terminal attached to it over ssh with a
+        character while it is open. Ignored unless the host and the folder
+        are in config.json (`remoteHosts[].directories`), and, with `agent`,
+        unless the role list names it. Standalone only.
+      type: object
+      additionalProperties: false
+      required: [type, host, directoryPath]
+      properties:
+        type:
+          const: launchRemoteAgent
+        host:
+          type: string
+          description: The remote host's name, as remoteLaunchHostsLoaded names it.
+        directoryPath:
+          type: string
+          description: One of that host's folders, as remoteLaunchHostsLoaded lists it.
+        palette:
+          type: integer
+          minimum: 0
+          description: The character the agent wears (a roster pick).
+        agent:
+          type: string
+          description: A role from roleAgentsLoaded (`--agent <agent>` on the host).
 
     SetShowAreas:
       description: Toggle the Areas overlay (translucent rendering on top of the office).

@@ -322,6 +322,17 @@ export const ICONS = {
     '........',
     '........',
   ],
+  // A laptop: this machine (the roster's host picker).
+  laptop: [
+    '........',
+    '.######.',
+    '.#....#.',
+    '.#....#.',
+    '.#....#.',
+    '.######.',
+    '########',
+    '........',
+  ],
   // A small house: a session on another machine (the sidebar's remote hosts).
   remote: [
     '...##...',

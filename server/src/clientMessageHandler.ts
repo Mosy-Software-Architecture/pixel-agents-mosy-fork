@@ -68,6 +68,7 @@ import {
   transcriptOfSession,
 } from './supersededSessions.js';
 import { launchRemoteAgent } from './terminal/remoteAgentLauncher.js';
+import { startRemoteSession } from './terminal/remoteLaunch.js';
 import { terminalSessionOpenedMessage } from './terminal/standaloneAgentLauncher.js';
 import {
   launchBackgroundAgent,
@@ -472,6 +473,30 @@ export function handleClientMessage(
         found.host,
         found.session,
       );
+      break;
+    }
+
+    case 'launchRemoteAgent': {
+      // A new session on a remote host (MOS-1043): only a configured host
+      // and one of its folders, and only a role the list names.
+      if (!runtime || !ctx.ptyManager) break;
+      const host = configuredRemoteHosts().find((h) => h.name === msg.host);
+      const directory = host?.directories?.find((d) => d === msg.directoryPath);
+      if (!host || !directory) break;
+      let agent: string | undefined;
+      if (msg.agent !== undefined) {
+        agent = configuredRoleAgents().find((role) => role.agent === msg.agent)?.agent;
+        if (agent === undefined) break;
+      }
+      const picked = rosterPick(msg.palette, getPaletteCount());
+      const deps = { store, runtime, ptyManager: ctx.ptyManager, provider: claudeProvider };
+      void startRemoteSession(host, directory, agent).then((session) => {
+        if (!session) return;
+        const id = launchRemoteAgent(deps, host, session, 'ssh', { picked });
+        if (id === null) return;
+        const recent = recordCharacterUse(picked);
+        if (recent) store.broadcast(recent);
+      });
       break;
     }
 
@@ -1017,6 +1042,13 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     // 4d. The agents with a role the launch roster offers first, read anew
     // on every connect (the list is written by hand).
     send({ type: 'roleAgentsLoaded', agents: configuredRoleAgents() });
+    // 4e. The remote hosts the + can start a session on, with their folders.
+    send({
+      type: 'remoteLaunchHostsLoaded',
+      hosts: configuredRemoteHosts().flatMap((host) =>
+        host.directories ? [{ name: host.name, directories: host.directories }] : [],
+      ),
+    });
   }
 
   // Sync runtime refs with the persisted settings so scanners behave correctly

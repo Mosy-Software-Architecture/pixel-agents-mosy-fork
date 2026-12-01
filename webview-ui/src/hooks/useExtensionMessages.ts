@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Directory, HooksConsentRequest } from '../../../core/src/messages.js';
+import type { RemoteLaunchHost } from '../../../core/src/messages.js';
 import { parseRoleAgents } from '../../../core/src/roleAgents.js';
 import { handleCastMessage } from '../characters/castMessages.js';
 import { castStore } from '../characters/castStore.js';
@@ -40,6 +41,7 @@ import { isBrowserRuntime, isE2E } from '../runtime.js';
 import { transport } from '../transport/index.js';
 import { onReconnect } from '../transport/onReconnect.js';
 import { handleUsageMessage } from '../usage/usageStore.js';
+import { setLaunchHosts } from './launchHosts.js';
 
 /**
  * A Headless agent is one the office adopted from outside (`claude -p`, a session
@@ -809,6 +811,8 @@ export function useExtensionMessages(
         setCarpetSprites(sets);
       } else if (msg.type === 'cardOrderLoaded') {
         setCardOrder(msg.order);
+      } else if (msg.type === 'remoteLaunchHostsLoaded') {
+        setLaunchHosts((msg.hosts ?? []) as RemoteLaunchHost[]);
       } else if (msg.type === 'roleAgentsLoaded') {
         setRoleAgents(parseRoleAgents(msg.agents));
       } else if (msg.type === 'areaMappingsLoaded') {

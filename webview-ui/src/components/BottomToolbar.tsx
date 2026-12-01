@@ -6,6 +6,7 @@ import { useRosterLaunch } from '../hooks/useRosterLaunch.js';
 import { isBrowserRuntime } from '../runtime.js';
 import { CharacterRow, type RosterDress } from './CharacterPicker.js';
 import { LaunchDrawer } from './LaunchDrawer.js';
+import { LaunchHostPicker } from './LaunchHostPicker.js';
 import { Button } from './ui/Button.js';
 import { PixelIcon } from './ui/PixelIcon.js';
 
@@ -138,6 +139,7 @@ export function BottomToolbar({
               mirrorClassName: 'quiet-scrollbar-x pt-4',
             }}
           />
+          <LaunchHostPicker className="pt-4 px-2" />
         </div>
       )}
       <div className="pointer-events-auto flex items-center gap-4 pixel-panel p-4">

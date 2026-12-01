@@ -1,7 +1,14 @@
 import type { ReactNode } from 'react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { LAUNCH_DRAWER_PENCIL_GAP_PX } from '../constants.js';
+import {
+  chosenLaunchHost,
+  launchHosts,
+  remoteDirectories,
+  remoteHostOf,
+  subscribeLaunchHosts,
+} from '../hooks/launchHosts.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
 import { useLongPress } from '../hooks/useLongPress.js';
 import { DirectoryCharacterStrip } from './DirectoryCharacterStrip.js';
@@ -122,6 +129,13 @@ export function LaunchDrawer({
   const select = (directory: Directory, palette?: number) =>
     onSelect(directory, pick ? pick.palette : palette, pick?.agent);
 
+  // A remote host chosen in the roster's host picker: its folders instead of
+  // this machine's Directories, nothing to add or edit, no default characters.
+  const hosts = useSyncExternalStore(subscribeLaunchHosts, launchHosts);
+  const hostName = useSyncExternalStore(subscribeLaunchHosts, chosenLaunchHost);
+  const remoteHost = hostName === null ? undefined : hosts.find((h) => h.name === hostName);
+  const rows: Directory[] = remoteHost ? remoteDirectories(remoteHost) : directories;
+
   return (
     // Open even with no Directories: `+ Directory` is always worth showing, and
     // an office with an empty list is exactly where it's needed most.
@@ -134,26 +148,36 @@ export function LaunchDrawer({
         {pick && (
           <div className="shrink-0 px-12 pt-2 pb-4 text-sm text-text-muted">{pick.heading}</div>
         )}
-        {/* DropdownItem hard-resets to border-none, so the separator lives on
-            this wrapper. Pinned: it never scrolls away with the rows. */}
-        <div
-          className="shrink-0 border-b-2 border-border menu-item menu-item-last"
-          onMouseEnter={() => setPencilRow(null)}
-        >
-          <DropdownItem onClick={onAddDirectory} className="text-base text-accent-bright">
-            + Directory
-          </DropdownItem>
-        </div>
+        {remoteHost ? (
+          <div
+            data-testid="launch-drawer-host"
+            className="shrink-0 flex items-center gap-4 px-12 pb-4 border-b-2 border-border text-sm text-text-muted"
+          >
+            <PixelIcon name="remote" />
+            on {remoteHost.name}
+          </div>
+        ) : (
+          // DropdownItem hard-resets to border-none, so the separator lives on
+          // this wrapper. Pinned: it never scrolls away with the rows.
+          <div
+            className="shrink-0 border-b-2 border-border menu-item menu-item-last"
+            onMouseEnter={() => setPencilRow(null)}
+          >
+            <DropdownItem onClick={onAddDirectory} className="text-base text-accent-bright">
+              + Directory
+            </DropdownItem>
+          </div>
+        )}
         <div
           className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pixel-scrollbar menu-stagger-up"
           onScroll={() => setPencilRow(null)}
         >
-          {directories.map((directory) => (
+          {rows.map((directory) => (
             <DirectoryRow
               key={directory.path}
               directory={directory}
               isPencilRow={pencil?.directory.path === directory.path}
-              showCharacters={!pick}
+              showCharacters={!pick && !remoteHost}
               onSelect={select}
               onEditDirectory={onEditDirectory}
               onHover={showPencil}
@@ -242,7 +266,7 @@ function DirectoryRow({
           <span className="overflow-hidden text-ellipsis" title={directory.path}>
             {directory.name}
           </span>
-          {directory.source === 'host' && (
+          {directory.source === 'host' && remoteHostOf(directory) === undefined && (
             <span
               aria-hidden="true"
               className="shrink-0 text-2xs text-text-muted border-2 border-border pl-4 pr-2 leading-none"

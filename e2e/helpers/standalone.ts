@@ -14,6 +14,7 @@ const MOCK_CLAUDE_PATH = path.join(REPO_ROOT, 'e2e/fixtures/mock-claude');
 const MOCK_CLAUDE_CMD_PATH = path.join(REPO_ROOT, 'e2e/fixtures/mock-claude.cmd');
 const MOCK_CLAUDE_RUNNER_PATH = path.join(REPO_ROOT, 'e2e/fixtures/mock-claude-runner.cjs');
 const TAIL_FOLLOW_PATH = path.join(REPO_ROOT, 'e2e/fixtures/tail-follow.cjs');
+const MOCK_SSH_PATH = path.join(REPO_ROOT, 'e2e/fixtures/mock-ssh');
 
 export interface RecordedServerMessage {
   type: string;
@@ -134,6 +135,12 @@ function installMockClaudeBin(homeDir: string): string {
   }
   fs.copyFileSync(MOCK_CLAUDE_RUNNER_PATH, path.join(binDir, 'mock-claude-runner.cjs'));
   fs.copyFileSync(TAIL_FOLLOW_PATH, path.join(binDir, 'tail-follow.cjs'));
+  // A remote host's commands run here (mock-ssh): no spec reaches a real host.
+  if (process.platform !== 'win32') {
+    const sshPath = path.join(binDir, 'ssh');
+    fs.copyFileSync(MOCK_SSH_PATH, sshPath);
+    fs.chmodSync(sshPath, 0o755);
+  }
   return binDir;
 }
 

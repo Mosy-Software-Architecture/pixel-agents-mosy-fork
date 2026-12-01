@@ -53,6 +53,9 @@ export interface RemoteSession {
   live?: { name?: string; status?: string };
   /** The tmux session it runs in, when it runs in one. */
   tmux?: string;
+  /** It runs in the host's background service (`claude --bg`) under this
+   *  short id: opening it attaches (`claude attach <id>`), never resumes. */
+  background?: string;
   /** A service (`claude --name svc-<service>`): opening it attaches to its
    *  tmux and never resumes it. Only running services are listed. */
   service?: true;
@@ -85,7 +88,7 @@ for f in glob.glob(os.path.join(HOME, 'sessions', '*.json')):
         with open(f) as fh:
             d = json.load(fh)
         if isinstance(d, dict) and isinstance(d.get('pid'), int) and alive(d['pid']):
-            live.append({k: d.get(k) for k in ('sessionId', 'name', 'status', 'tmux', 'cwd', 'entrypoint', 'startedAt')})
+            live.append({k: d.get(k) for k in ('sessionId', 'name', 'status', 'tmux', 'cwd', 'entrypoint', 'startedAt', 'kind', 'jobId')})
     except Exception:
         pass
 live_ids = set(s.get('sessionId') for s in live)
@@ -204,6 +207,12 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 }
 
+/** A background session's short id as the host's CLI prints it (8 hex), or
+ *  undefined: it becomes a command-line argument there. */
+export function backgroundIdOf(value: string | undefined): string | undefined {
+  return value !== undefined && /^[0-9a-f]{8}$/.test(value) ? value : undefined;
+}
+
 /** The tmux session a live registry entry runs in: its `tmux` field
  *  (`session:@window.%pane`), else a tmux session named like it; only one
  *  the host lists. */
@@ -257,6 +266,8 @@ export function parseRemoteListing(text: string): RemoteSession[] | null {
     const running = live.get(sessionId);
     const name = running && str(running.name);
     const tmux = running && tmuxSessionOf(running, tmuxListed);
+    const background =
+      running && running.kind === 'bg' ? backgroundIdOf(str(running.jobId)) : undefined;
     const labelLines = strings(t.labels);
     const label = labelFromChunk(labelLines.join('\n'));
     const title = label.title ?? name;
@@ -282,6 +293,7 @@ export function parseRemoteListing(text: string): RemoteSession[] | null {
           }
         : {}),
       ...(tmux ? { tmux } : {}),
+      ...(background ? { background } : {}),
       ...(service ? { service: true as const } : {}),
       ...(done ? { done: true as const } : {}),
     });

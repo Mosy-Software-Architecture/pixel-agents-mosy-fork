@@ -1,0 +1,17 @@
+#!/bin/sh
+# A stand-in for ssh in the standalone e2e (MOS-1043): the "remote host" is
+# this machine, so the remote command runs here, under the isolated HOME and
+# with the mock `claude` on the PATH. Options are skipped; every call is
+# logged to ~/.claude-mock/ssh.log as "<host> <command>".
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o | -p | -l | -i) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+host="$1"
+shift
+mkdir -p "$HOME/.claude-mock"
+printf '%s %s\n' "$host" "$*" >> "$HOME/.claude-mock/ssh.log"
+exec /bin/sh -c "$*"

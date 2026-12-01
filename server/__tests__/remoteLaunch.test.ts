@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest';
+
+import { parseRemoteHosts, type RemoteHost } from '../src/configPersistence.js';
+import { parseRemoteListing } from '../src/providers/hook/claude/remoteListing.js';
+import { remoteAttachArgs } from '../src/remoteHosts.js';
+import {
+  parseRemoteStart,
+  type RemoteRunner,
+  remoteStartScript,
+  remoteTranscriptPath,
+  startRemoteSession,
+} from '../src/terminal/remoteLaunch.js';
+
+/**
+ * A new session on a remote host from the office's + (MOS-1043): started in
+ * the host's background service out of the ssh session, found by its short
+ * id, attached to over ssh. The ssh runs are stand-ins.
+ */
+
+const casita: RemoteHost = { name: 'casita', ssh: 'minipc', directories: ['~/charalanda'] };
+const SID = '1f40a2d1-6b8c-4d0e-9f3a-2b5c7d9e1f00';
+
+describe('the folders a host can launch into', () => {
+  it('keeps absolute and home folders, and drops the rest', () => {
+    expect(
+      parseRemoteHosts([
+        {
+          name: 'casita',
+          ssh: 'minipc',
+          directories: [
+            '~/charalanda',
+            '/srv/app',
+            '~',
+            'relative',
+            '-rf',
+            '~/x\ny',
+            '/srv/app',
+            3,
+          ],
+        },
+        { name: 'other', ssh: 'other' },
+      ]),
+    ).toEqual([
+      { name: 'casita', ssh: 'minipc', directories: ['~/charalanda', '/srv/app', '~'] },
+      { name: 'other', ssh: 'other' },
+    ]);
+  });
+});
+
+describe('the start script', () => {
+  it('goes into the folder, says where it is, and starts out of the ssh session', () => {
+    const script = remoteStartScript('~/char landa', 'charalanda-finanzas:finanzas');
+    expect(script).toContain(`cd "$HOME"/'char landa' || exit 3`);
+    expect(script).toContain(
+      `systemd-run --user --scope --quiet -- claude --bg --agent 'charalanda-finanzas:finanzas'`,
+    );
+    expect(remoteStartScript("/srv/a'b")).toContain(`cd '/srv/a'\\''b'`);
+    expect(remoteStartScript('/srv/app')).not.toContain('--agent');
+  });
+
+  it('refuses an agent the remote CLI could read as an option', () => {
+    expect(() => remoteStartScript('/srv/app', '--dangerously-skip-permissions')).toThrow();
+  });
+
+  it('reads where the session runs and its short id, and nothing when the CLI refused', () => {
+    const out = [
+      'pixel-agents-cwd=/home/moises/charalanda',
+      'pixel-agents-config=/home/moises/.claude',
+      'Starting background service…',
+      'backgrounded · 1f40a2d1 (idle — send a prompt to start)',
+    ].join('\n');
+    expect(parseRemoteStart(out)).toEqual({
+      cwd: '/home/moises/charalanda',
+      configDir: '/home/moises/.claude',
+      backgroundId: '1f40a2d1',
+    });
+    expect(
+      parseRemoteStart('pixel-agents-cwd=/x\npixel-agents-config=/y\nWorkspace not trusted'),
+    ).toBeNull();
+    expect(remoteTranscriptPath('/home/m/.claude', '/home/m/char_landa', SID)).toBe(
+      `/home/m/.claude/projects/-home-m-char-landa/${SID}.jsonl`,
+    );
+  });
+});
+
+describe('starting a session on a host', () => {
+  it('starts it, finds its id in the host list and opens it by attaching', async () => {
+    const runs: string[] = [];
+    let lists = 0;
+    const run: RemoteRunner = async (_host, _command, stdin) => {
+      runs.push(stdin);
+      if (stdin.startsWith('cd ')) {
+        return 'pixel-agents-cwd=/home/moises/charalanda\npixel-agents-config=/home/moises/.claude\nbackgrounded · 1f40a2d1 (idle)\n';
+      }
+      // Not listed on the first ask: it is asked again.
+      lists++;
+      return lists < 2
+        ? '[]'
+        : JSON.stringify([{ id: '1f40a2d1', kind: 'background', sessionId: SID, status: 'idle' }]);
+    };
+    const session = await startRemoteSession(casita, '~/charalanda', 'lead', run, async () => {});
+    expect(session).toMatchObject({
+      sessionId: SID,
+      cwd: '/home/moises/charalanda',
+      transcript: `/home/moises/.claude/projects/-home-moises-charalanda/${SID}.jsonl`,
+      background: '1f40a2d1',
+    });
+    expect(runs[0]).toContain(`--agent 'lead'`);
+    expect(remoteAttachArgs(casita, session!)).toEqual([
+      '-t',
+      'minipc',
+      'exec "${SHELL:-/bin/sh}" -lc "claude attach 1f40a2d1"',
+    ]);
+  });
+
+  it('gives up when the host refuses or never lists the session', async () => {
+    expect(
+      await startRemoteSession(casita, '~/charalanda', undefined, async () => null),
+    ).toBeNull();
+    const never: RemoteRunner = async (_h, _c, stdin) =>
+      stdin.startsWith('cd ')
+        ? 'pixel-agents-cwd=/a\npixel-agents-config=/b\nbackgrounded · 1f40a2d1\n'
+        : '[]';
+    expect(
+      await startRemoteSession(casita, '~/charalanda', undefined, never, async () => {}),
+    ).toBeNull();
+  });
+});
+
+describe('a background session in the host listing', () => {
+  it('is attached to, never resumed, and its row does not ask first', () => {
+    const listing = JSON.stringify({
+      live: [
+        {
+          sessionId: SID,
+          name: '1f40a2d1',
+          status: 'idle',
+          cwd: '/home/m/c',
+          kind: 'bg',
+          jobId: '1f40a2d1',
+        },
+      ],
+      transcripts: [
+        {
+          sessionId: SID,
+          path: `/home/m/.claude/projects/x/${SID}.jsonl`,
+          mtime: 5,
+          cwd: '/home/m/c',
+          labels: [],
+        },
+      ],
+      tmux: [],
+    });
+    const [session] = parseRemoteListing(listing)!;
+    expect(session.background).toBe('1f40a2d1');
+    expect(remoteAttachArgs(casita, session)[2]).toContain('claude attach 1f40a2d1');
+  });
+});
