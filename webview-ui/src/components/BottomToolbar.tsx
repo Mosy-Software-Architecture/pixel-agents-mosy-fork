@@ -1,10 +1,12 @@
 import { ROSTER_ARROW_WIDTH_PX, ROSTER_HOVER_CLOSE_DELAY_MS } from '../constants.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
 import { useHoverPin } from '../hooks/useHoverPin.js';
+import { useLaunchTarget } from '../hooks/useLaunchTarget.js';
 import { popClass, usePresence } from '../hooks/usePresence.js';
 import { useRosterLaunch } from '../hooks/useRosterLaunch.js';
 import { isBrowserRuntime } from '../runtime.js';
 import { CharacterRow, type RosterDress } from './CharacterPicker.js';
+import { LaunchDirectoryPicker } from './LaunchDirectoryPicker.js';
 import { LaunchDrawer } from './LaunchDrawer.js';
 import { LaunchHostPicker } from './LaunchHostPicker.js';
 import { Button } from './ui/Button.js';
@@ -70,10 +72,14 @@ export function BottomToolbar({
   // The + opens its Directory drawer; the arrow beside it opens the roster
   // above the toolbar, and a pick opens the + button's drawer for that
   // character (the phone's flow, minus the slide).
+  // A folder marked under the host picker: a pick launches there at once.
+  const launchTarget = useLaunchTarget(directories).marked;
   const menus = useRosterLaunch({
     canLaunch,
     onOpenCharacters,
     escapeClosesDrawer: true,
+    launchTarget,
+    onLaunch,
   });
   const { isDrawerOpen, closeDrawer } = menus;
 
@@ -140,6 +146,7 @@ export function BottomToolbar({
             }}
           />
           <LaunchHostPicker className="pt-4 px-2" />
+          <LaunchDirectoryPicker directories={directories} className="pt-4 px-2" />
         </div>
       )}
       <div className="pointer-events-auto flex items-center gap-4 pixel-panel p-4">

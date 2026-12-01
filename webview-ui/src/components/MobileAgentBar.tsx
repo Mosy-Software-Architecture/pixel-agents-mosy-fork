@@ -1,5 +1,6 @@
 import { AGENT_CARD_HEIGHT_PX, ROSTER_ARROW_WIDTH_PX } from '../constants.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
+import { useLaunchTarget } from '../hooks/useLaunchTarget.js';
 import { useRosterLaunch } from '../hooks/useRosterLaunch.js';
 import { isTypingInTerminal } from '../terminal/terminalDom.js';
 import type { AgentAppearance, TabStatus } from './AgentCard.js';
@@ -86,10 +87,14 @@ export function MobileAgentBar({
   // drawer (dropping any pick), and the launch happens from a Directory row
   // (the mobile counterpart of desktop's + click). A press anywhere outside
   // the launch card closes the drawer; Escape doesn't.
+  // A folder marked under the host picker: a pick launches there at once.
+  const launchTarget = useLaunchTarget(directories).marked;
   const menus = useRosterLaunch({
     canLaunch,
     onOpenCharacters,
     escapeClosesDrawer: false,
+    launchTarget,
+    onLaunch: onLaunchDirectory,
   });
   const { closeDrawer } = menus;
 
@@ -116,6 +121,7 @@ export function MobileAgentBar({
       <PhoneCharacterPicker
         isOpen={menus.isRosterOpen}
         containerRef={menus.rosterRef}
+        directories={directories}
         onPick={menus.pick}
         onPickRole={menus.pickRole}
         onEdit={menus.edit}

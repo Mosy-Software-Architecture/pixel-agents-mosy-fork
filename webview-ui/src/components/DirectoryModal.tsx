@@ -24,6 +24,10 @@ interface DirectoryModalProps {
   /** Why the last save was refused, shown inline. Cleared by the surface when
    *  the modal opens or a new save is sent. */
   error: string | null;
+  /** A save is on its way (a remote host's path is checked over ssh first). */
+  saving?: boolean;
+  /** The remote host the Directory is on (MOS-1057); absent for this machine. */
+  host?: string;
   /** Paths recovered from past sessions; tapping one fills the path field. Empty
    *  (a fresh machine, or everything already a Directory) renders no section. */
   suggestions: string[];
@@ -54,6 +58,8 @@ export function DirectoryModal({
   isOpen,
   editing,
   error,
+  saving = false,
+  host,
   suggestions,
   areas,
   assignedAreas,
@@ -85,6 +91,7 @@ export function DirectoryModal({
   if (!isOpen) return null;
 
   const submit = () => {
+    if (saving) return;
     onSubmit({
       name: name.trim(),
       path: path.trim(),
@@ -123,7 +130,7 @@ export function DirectoryModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={editing ? 'Edit Directory' : 'Add Directory'}
+      title={`${editing ? 'Edit Directory' : 'Add Directory'}${host ? ` on ${host}` : ''}`}
       // Wider minimum than Modal's so path suggestions get room, still
       // yielding via min() on narrow screens — a phone gets the full width
       // (minus Modal's margin padding), a desktop only this floor.
@@ -150,7 +157,7 @@ export function DirectoryModal({
           <input
             type="text"
             value={path}
-            placeholder="~/code/my-project"
+            placeholder={host ? `~/code/my-project (on ${host})` : '~/code/my-project'}
             onChange={(e) => setPath(e.target.value)}
             className="text-sm py-2 px-4 bg-bg border-2 border-border rounded-none text-text"
           />
@@ -229,8 +236,13 @@ export function DirectoryModal({
             <Button variant="default" size="sm" onClick={onClose}>
               Cancel
             </Button>
-            <Button variant="accent" size="sm" onClick={submit}>
-              Save
+            <Button
+              variant={saving ? 'disabled' : 'accent'}
+              size="sm"
+              onClick={submit}
+              disabled={saving}
+            >
+              {saving && host ? `Checking on ${host}…` : 'Save'}
             </Button>
           </span>
         </div>

@@ -2,7 +2,7 @@ import * as path from 'path';
 
 import { createAgentState } from '../agentState.js';
 import type { RemoteHost } from '../configPersistence.js';
-import { assignPaletteIfNeeded } from '../paletteAssigner.js';
+import { assignPaletteIfNeeded, type LaunchLook } from '../paletteAssigner.js';
 import type { RemoteSession } from '../providers/hook/claude/remoteListing.js';
 import {
   mirrorPath,
@@ -29,7 +29,7 @@ export function launchRemoteAgent(
   host: RemoteHost,
   session: RemoteSession,
   tailCommand = 'ssh',
-  look: { picked?: number } = {},
+  look: LaunchLook = {},
 ): number | null {
   const { store, runtime, ptyManager, provider } = deps;
   if (!ptyManager.isAvailable()) {
@@ -79,7 +79,9 @@ export function launchRemoteAgent(
     isExternal: false,
     projectDir: path.dirname(file),
     jsonlFile: file,
-    directoryName: path.basename(session.cwd),
+    // A launch into one of the host's Directories wears its name (Areas are
+    // keyed by it); an opened past session, its folder's.
+    directoryName: look.directory?.name ?? path.basename(session.cwd),
     providerId: provider.id,
     remoteHost: host.name,
     ...(session.service ? { remoteService: true } : {}),
