@@ -124,6 +124,7 @@ components:
         # Usage bars (the account's plan limits)
         - $ref: '#/components/schemas/UsageBridgeStatus'
         - $ref: '#/components/schemas/UsageLimits'
+        - $ref: '#/components/schemas/CliUsage'
         - $ref: '#/components/schemas/ExternalAssetDirectoriesUpdated'
         - $ref: '#/components/schemas/AreaMappingsLoaded'
         - $ref: '#/components/schemas/CardOrderLoaded'
@@ -955,6 +956,28 @@ components:
           description: When the usage endpoint last answered (epoch milliseconds).
         endpointStatus:
           $ref: '#/components/schemas/UsageEndpointStatus'
+
+    CliUsage:
+      description: |
+        The plan usage of the other coding CLIs on this machine (Codex,
+        Antigravity), from the CLIs themselves and never their credentials:
+        Codex's session logs, Antigravity's own `agy -p /usage`. A CLI is
+        listed only while it is installed (on the PATH) AND signed in (Codex:
+        its session file exists; Antigravity: `/usage` succeeds); an empty
+        list hides them all. The whole state each time: sent on
+        connect, and again whenever it changes (read every minute while a
+        privileged office is connected). Privileged connections only, like
+        `usageLimits`: it is the operator's account data.
+      type: object
+      additionalProperties: false
+      required: [type, clis]
+      properties:
+        type:
+          const: cliUsage
+        clis:
+          type: array
+          items:
+            $ref: '#/components/schemas/CliUsageEntry'
 
     HooksConsentRequest:
       description: |
@@ -2408,6 +2431,34 @@ components:
         used:
           type: number
           description: Share of the window used that day, in percentage points.
+
+    CliUsageEntry:
+      description: |
+        One coding CLI's plan usage as it last recorded it. `windows` are its
+        rate-limit windows (`session` = the 5-hour one, `weekly`), absent when
+        the CLI leaves no number on disk, and then `note` says why. `readAt`
+        is when the CLI recorded the numbers, which can be long ago when the
+        CLI has not run since.
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          description: Stable id of the CLI (`codex`, `antigravity`).
+        name:
+          type: string
+          description: Its name for people ("Codex", "Antigravity").
+        windows:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsagePlanWindow'
+        readAt:
+          type: number
+          description: When the CLI recorded the numbers (epoch milliseconds).
+        note:
+          type: string
+          description: What else is known, or why there is no number.
 
     UsagePlanWindowGroup:
       description: What kind of window a UsagePlanWindow is.

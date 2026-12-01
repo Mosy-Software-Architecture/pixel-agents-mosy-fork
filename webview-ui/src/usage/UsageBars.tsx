@@ -1,6 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 
-import type { UsageLimits } from '../../../core/src/messages.js';
+import type { CliUsageEntry, UsageLimits } from '../../../core/src/messages.js';
 import { GLYPH_HEIGHT, glyphRects } from '../components/ui/pixelFont.js';
 import { PixelText } from '../components/ui/PixelText.js';
 import {
@@ -11,9 +11,12 @@ import {
   USAGE_BAR_WIDTH_PX,
   USAGE_BARS_LEFT_PX,
   USAGE_BARS_SINGLE_COLUMN_MAX,
+  USAGE_CLI_STALE_MS,
 } from '../constants.js';
+import { timeAgo } from '../conversations/timeAgo.js';
 import { PixelHeart } from './PixelHeart.js';
 import {
+  cliUsageBarSpecs,
   endpointNote,
   freshnessLabel,
   heartBeatPeriodSec,
@@ -55,6 +58,8 @@ const PACE_COLORS = {
 };
 /** How strongly the ahead-of-pace gap is tinted (a flat colour, no gradient). */
 const PACE_GAP_OPACITY = 0.4;
+/** Extra room before the other CLIs' column when it stands beside Claude's. */
+const CLI_COLUMN_GAP_PX = 8;
 /** Left padding before the share-left number inside a bar (`pl-4`). */
 const BAR_TEXT_LEFT_PX = 4;
 
@@ -64,10 +69,12 @@ interface Bar extends UsageBarSpec {
 }
 
 interface UsageBarsProps {
-  /** The last usageLimits for the provider; undefined until the server sends it. */
-  limits: UsageLimits | undefined;
-  /** Whose plan it is, for people (usageBridgeStatus.providerName). */
-  providerName: string;
+  /** Claude Code's plan, while Usage Bars is on: its last usageLimits
+   *  (undefined until the server sends it) and whose plan it is, for people
+   *  (usageBridgeStatus.providerName). Absent = no Claude bars. */
+  claude?: { limits: UsageLimits | undefined; providerName: string };
+  /** The other CLIs' usage (`cliUsage`): one labelled group of bars each. */
+  clis: CliUsageEntry[];
   /** Phone: below the safe area, beside the menu button. */
   mobile: boolean;
 }
@@ -83,15 +90,31 @@ function useNow(intervalMs: number): number {
 }
 
 /** What hovering a bar says: "Weekly · resets in 3d 11h",
- *  "Fable · 22% of the weekly budget used, 50% allowed · resets in 1d 5h". */
-function hoverText({ name, view, pace }: Bar): string {
-  return [name, view.detail, view.reset, pace?.paceText].filter(Boolean).join(' · ');
+ *  "Fable · 22% of the weekly budget used, 50% allowed · resets in 1d 5h",
+ *  "Codex 5-hour · resets in 4h · read 14:20, 2h ago". */
+function hoverText({ name, view, pace, readAt }: Bar): string {
+  return [name, view.detail, view.reset, pace?.paceText, readAt].filter(Boolean).join(' · ');
 }
 
-/** A bar's tooltip: what else is known, then its pace and days. */
-function barTitle({ view, pace }: Bar): string | undefined {
-  const lines = [view.detail, pace?.summary, ...(pace?.dayLines ?? [])].filter(Boolean);
+/** A bar's tooltip: what else is known, then its pace and days (another
+ *  CLI's: its note, and when it recorded the numbers). */
+function barTitle({ view, pace, note, readAt }: Bar): string | undefined {
+  const lines = [
+    view.detail,
+    pace?.summary,
+    ...(pace?.dayLines ?? []),
+    note,
+    readAt ? `Numbers ${readAt}` : undefined,
+  ].filter(Boolean);
   return lines.length > 0 ? lines.join('\n') : undefined;
+}
+
+/** Another CLI's bars, and how its label reads. */
+interface CliGroup {
+  entry: CliUsageEntry;
+  bars: Bar[];
+  /** The numbers' age when they are old enough to say so beside the name. */
+  staleAge?: string;
 }
 
 /**
@@ -218,7 +241,7 @@ function BarRow({ bar, showReset, style }: { bar: Bar; showReset: boolean; style
  * row, or on a phone, where a tap does it and a tap elsewhere undoes it)
  * listed below the bars.
  */
-export function UsageBars({ limits, providerName, mobile }: UsageBarsProps) {
+export function UsageBars({ claude, clis, mobile }: UsageBarsProps) {
   const now = useNow(USAGE_BAR_TICK_MS);
   const [active, setActive] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -232,19 +255,48 @@ export function UsageBars({ limits, providerName, mobile }: UsageBarsProps) {
     return () => document.removeEventListener('pointerdown', close, true);
   }, [mobile, active]);
 
-  const all: Bar[] = usageBarSpecs(limits, now).map((spec) => ({
+  const withFill = (spec: UsageBarSpec): Bar => ({
     ...spec,
     fill: spec.kind === 'fiveHour' ? FIVE_HOUR_FILL : WEEKLY_FILL,
-  }));
+  });
+  const all: Bar[] = claude ? usageBarSpecs(claude.limits, now).map(withFill) : [];
   const main = all.filter((bar) => bar.kind !== 'extra');
   const extras = all.filter((bar) => bar.kind === 'extra');
   const weekly = all.find((bar) => bar.kind === 'weekly');
   const perRow = all.length > USAGE_BARS_SINGLE_COLUMN_MAX ? 2 : 1;
+  const groups: CliGroup[] = clis.map((entry) => ({
+    entry,
+    bars: cliUsageBarSpecs(entry, now).map(withFill),
+    ...(entry.readAt !== undefined && now - entry.readAt >= USAGE_CLI_STALE_MS
+      ? { staleAge: timeAgo(entry.readAt, now) }
+      : {}),
+  }));
+  const everyBar = [...all, ...groups.flatMap((group) => group.bars)];
   // Reset times right of each bar on a desktop with one column, else below.
-  const showResetBeside = active && !mobile && perRow === 1;
+  const cliBarCount = groups.reduce((n, group) => n + group.bars.length, 0);
+  // Many bars on a desktop: the other CLIs stand in a column of their own
+  // right of Claude's, and the reset times go below.
+  const cliBeside =
+    !mobile &&
+    all.length > 0 &&
+    cliBarCount > 0 &&
+    all.length + cliBarCount > USAGE_BARS_SINGLE_COLUMN_MAX;
+  const cliColumn = cliBeside ? 2 * perRow + 1 : 1;
+  const showResetBeside = active && !mobile && perRow === 1 && !cliBeside;
   const showResetBelow = active && !showResetBeside;
-  const note = endpointNote(limits, providerName);
-  const title = freshnessLabel(limits?.updatedAt, now, providerName) + (note ? `. ${note}` : '');
+  const note = claude ? endpointNote(claude.limits, claude.providerName) : undefined;
+  const title = claude
+    ? freshnessLabel(claude.limits?.updatedAt, now, claude.providerName) + (note ? `. ${note}` : '')
+    : undefined;
+  const claudeRows =
+    all.length === 0 ? 0 : Math.max(1, main.length) + Math.ceil(extras.length / perRow);
+  // Each CLI's rows start where the previous group ended.
+  let nextRow = cliBeside ? 1 : claudeRows + 1;
+  const placed = groups.map((group) => {
+    const row = nextRow;
+    nextRow += group.bars.length;
+    return { ...group, row };
+  });
 
   return (
     <div
@@ -252,7 +304,9 @@ export function UsageBars({ limits, providerName, mobile }: UsageBarsProps) {
       className={`absolute z-10 cursor-default ${mobile ? 'mobile-safe-top' : 'top-8'}`}
       style={{ left: USAGE_BARS_LEFT_PX }}
       title={title}
-      aria-label={`${providerName} usage. ${all
+      aria-label={`${[claude?.providerName, ...clis.map((c) => c.name)]
+        .filter(Boolean)
+        .join(', ')} usage. ${everyBar
         .map((bar) => `${bar.name}: ${bar.view.percent} left. ${hoverText(bar)}.`)
         .join(' ')}`}
       // A phone's tap also fires the emulated mouseenter, which would cancel
@@ -262,14 +316,16 @@ export function UsageBars({ limits, providerName, mobile }: UsageBarsProps) {
       onClick={mobile ? () => setActive((a) => !a) : undefined}
     >
       <div className="grid items-center gap-x-8 gap-y-2">
-        <div
-          className="flex justify-end"
-          style={{ gridColumn: 1, gridRow: `1 / span ${Math.max(1, main.length)}` }}
-        >
-          <PixelHeart
-            periodSec={active ? heartBeatPeriodSec(weekly?.view.remaining ?? null) : null}
-          />
-        </div>
+        {claude && (
+          <div
+            className="flex justify-end"
+            style={{ gridColumn: 1, gridRow: `1 / span ${Math.max(1, main.length)}` }}
+          >
+            <PixelHeart
+              periodSec={active ? heartBeatPeriodSec(weekly?.view.remaining ?? null) : null}
+            />
+          </div>
+        )}
         {main.map((bar, i) => (
           <BarRow
             key={bar.key}
@@ -297,10 +353,40 @@ export function UsageBars({ limits, providerName, mobile }: UsageBarsProps) {
             />,
           ];
         })}
+        {placed.map(({ entry, bars, staleAge, row }) => [
+          <div
+            key={`${entry.id}-label`}
+            className="flex flex-col items-end justify-center justify-self-end"
+            style={{
+              gridColumn: cliColumn,
+              gridRow: `${row} / span ${bars.length}`,
+              ...(cliBeside ? { marginLeft: CLI_COLUMN_GAP_PX } : {}),
+            }}
+            data-testid="usage-cli-label"
+            data-cli={entry.id}
+          >
+            <PixelText text={entry.name} shadow className="text-2xs text-text" />
+            {staleAge && (
+              <PixelText
+                text={staleAge === 'NOW' ? staleAge : `${staleAge} ago`}
+                shadow
+                className="text-2xs text-text-muted"
+              />
+            )}
+          </div>,
+          ...bars.map((bar, i) => (
+            <BarRow
+              key={bar.key}
+              bar={bar}
+              showReset={showResetBeside}
+              style={{ gridColumn: cliColumn + 1, gridRow: row + i }}
+            />
+          )),
+        ])}
       </div>
       {showResetBelow && (
         <div className="absolute top-full left-0 mt-6 flex flex-col gap-4 pointer-events-none">
-          {all.map((bar) => (
+          {everyBar.map((bar) => (
             <ResetLabel key={bar.key} bar={bar} />
           ))}
         </div>

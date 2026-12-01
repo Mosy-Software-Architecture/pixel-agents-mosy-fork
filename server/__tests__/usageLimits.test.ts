@@ -23,8 +23,14 @@ const {
 const { normalizeClaudeUsageReport, normalizeClaudeContextReport } =
   await import('../src/providers/hook/claude/claudeUsageBridge.js');
 const { claudeProvider } = await import('../src/providers/index.js');
+const { resetCliUsageForTests } = await import('../src/cliUsage/index.js');
 const { USAGE_ENDPOINT_FRESH_MS, USAGE_POLL_INTERVAL_MS, USAGE_UNCHANGED_REFRESH_MS } =
   await import('../src/constants.js');
+
+// The other CLIs' usage is read from this machine's files: none in these tests
+// unless one says so.
+beforeEach(() => resetCliUsageForTests([]));
+afterEach(() => resetCliUsageForTests());
 
 const report = (fiveHour?: number, sevenDay?: number) => ({
   rate_limits: {
@@ -155,7 +161,105 @@ describe('recordUsageReport', () => {
         disclosure: claudeProvider.usageBridge!.disclosure,
       },
       usageLimitsMessage('claude'),
+      { type: 'cliUsage', clis: [] },
     ]);
+  });
+});
+
+describe('the other CLIs in the usage poller', () => {
+  const codex = {
+    id: 'codex',
+    name: 'Codex',
+    windows: [
+      {
+        key: 'primary',
+        label: '5-hour',
+        group: 'session' as const,
+        usedPercentage: 12,
+        resetsAt: 1_900_000_000,
+      },
+    ],
+    readAt: 1_000,
+  };
+  let entries: Array<typeof codex>;
+
+  beforeEach(() => {
+    tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-cli-usage-'));
+    resetUsageLimitsCacheForTests();
+    entries = [codex];
+    resetCliUsageForTests([() => entries[0] ?? null]);
+  });
+
+  afterEach(() => {
+    resetUsageLimitsCacheForTests();
+    fs.rmSync(tmpBase, { recursive: true, force: true });
+  });
+
+  it('sends cliUsage when the list changes, and only then', async () => {
+    const sent: unknown[] = [];
+    const stop = startUsagePolling((m) => sent.push(m));
+    await pollUsageEndpointsForTests();
+    expect(sent).toEqual([{ type: 'cliUsage', clis: [codex] }]);
+
+    await pollUsageEndpointsForTests();
+    expect(sent).toHaveLength(1);
+
+    entries = [];
+    await pollUsageEndpointsForTests();
+    expect(sent).toEqual([
+      { type: 'cliUsage', clis: [codex] },
+      { type: 'cliUsage', clis: [] },
+    ]);
+    stop();
+  });
+
+  it('records a CLI weekly window per day, at the time the CLI read it', async () => {
+    const weekly = {
+      key: 'secondary',
+      label: 'Weekly',
+      group: 'weekly' as const,
+      usedPercentage: 40,
+      resetsAt: 1_900_500_000,
+    };
+    const readAt = (1_900_500_000 - 3 * 86_400) * 1000;
+    entries = [{ ...codex, windows: [weekly], readAt } as unknown as typeof codex];
+    const sent: Array<{ clis: Array<{ windows?: Array<{ daily?: unknown }> }> }> = [];
+    const stop = startUsagePolling((m) => sent.push(m as (typeof sent)[number]));
+    await pollUsageEndpointsForTests();
+    expect(sent.at(-1)?.clis[0].windows?.[0].daily).toEqual({
+      since: readAt,
+      usedBefore: 40,
+      days: expect.any(Array),
+    });
+    const saved = JSON.parse(
+      fs.readFileSync(path.join(tmpBase, '.pixel-agents', 'usage-limits.json'), 'utf-8'),
+    );
+    expect(saved.codex.history.secondary.samples).toEqual([{ t: readAt, usedPercentage: 40 }]);
+    expect(usageSnapshotMessages().at(-1)).toEqual(sent.at(-1));
+    stop();
+  });
+
+  it('is part of the connect snapshot once read', async () => {
+    expect(usageSnapshotMessages().at(-1)).toEqual({ type: 'cliUsage', clis: [] });
+    const stop = startUsagePolling(() => {});
+    await pollUsageEndpointsForTests();
+    expect(usageSnapshotMessages().at(-1)).toEqual({ type: 'cliUsage', clis: [codex] });
+    stop();
+  });
+
+  it('leaves out a CLI whose reader fails', async () => {
+    resetCliUsageForTests([
+      () => {
+        throw new Error('EACCES');
+      },
+      async () => codex,
+    ]);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const stop = startUsagePolling(() => {});
+    await pollUsageEndpointsForTests();
+    expect(usageSnapshotMessages().at(-1)).toEqual({ type: 'cliUsage', clis: [codex] });
+    error.mockRestore();
+    stop();
   });
 });
 

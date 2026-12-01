@@ -19,6 +19,9 @@
  * samples the weekly and scoped windows into their `history` (usageHistory.ts),
  * which the office gets as each window's consumption per day (`daily`).
  *
+ * The same poller reads the other coding CLIs' usage (cliUsage/: Codex,
+ * Antigravity) from their own files, and sends `cliUsage` when it changes.
+ *
  * Usage is the operator's account data, so it goes to privileged clients only:
  * the handshake sends it only to them and httpServer drops these broadcasts on
  * read-only sockets (PRIVILEGED_BROADCAST_TYPES).
@@ -30,6 +33,8 @@ import * as path from 'path';
 import { isDeepStrictEqual } from 'util';
 
 import type {
+  CliUsage,
+  CliUsageEntry,
   UsageBridgeStatus,
   UsageEndpointStatus,
   UsageLimits,
@@ -37,6 +42,7 @@ import type {
   UsageWindow,
 } from '../../core/src/messages.js';
 import type { HookProvider, PolledUsage, ReportedUsage } from '../../core/src/provider.js';
+import { cliUsageMessage, refreshCliUsage } from './cliUsage/index.js';
 import {
   PIXEL_AGENTS_DIR,
   USAGE_ENDPOINT_FRESH_MS,
@@ -71,6 +77,7 @@ interface StoredUsage extends ReportedUsage {
 export const PRIVILEGED_BROADCAST_TYPES: ReadonlySet<string> = new Set([
   'usageLimits',
   'usageBridgeStatus',
+  'cliUsage',
 ]);
 
 let cache: Record<string, StoredUsage> | null = null;
@@ -268,23 +275,70 @@ export function recordPolledUsage(
   );
 }
 
-/** The `usageLimits` message for a provider (no windows when none is known):
- *  the stored usage, each weekly or scoped window carrying its days (`daily`)
- *  when its history is of the same window, and no raw samples. */
-export function usageLimitsMessage(providerId: string): UsageLimits {
-  const { history, windows, ...entry } = stored()[providerId] ?? {};
-  const withDays = windows?.map((window) => {
+/** Each weekly or scoped window with its days (`daily`) when `history` holds
+ *  samples of that same window. */
+function withDays(
+  windows: UsagePlanWindow[],
+  history: Record<string, UsageWindowHistory> | undefined,
+): UsagePlanWindow[] {
+  return windows.map((window) => {
     const own = history?.[window.key];
     if (!own || window.resetsAt === undefined || !keepsHistory(window)) return window;
     if (!isSameUsageWindow(own, window.resetsAt)) return window;
     const daily = dailyUsage(own);
     return daily ? { ...window, daily } : window;
   });
+}
+
+/** The `usageLimits` message for a provider (no windows when none is known):
+ *  the stored usage, each weekly or scoped window carrying its days (`daily`)
+ *  when its history is of the same window, and no raw samples. */
+export function usageLimitsMessage(providerId: string): UsageLimits {
+  const { history, windows, ...entry } = stored()[providerId] ?? {};
   return {
     type: 'usageLimits',
     providerId,
     ...entry,
-    ...(withDays ? { windows: withDays } : {}),
+    ...(windows ? { windows: withDays(windows, history) } : {}),
+  };
+}
+
+// ── The other CLIs' days ───────────────────────────────────────
+
+/** Sample each CLI's weekly windows into its `history` in usage-limits.json
+ *  (under the CLI's id), at the time the CLI recorded the numbers, by the
+ *  same rules as Claude's (usageHistory.ts). Saved only when a sample was
+ *  added or an expired history dropped. */
+function sampleCliHistories(entries: CliUsageEntry[], now: number): void {
+  const all = stored();
+  let changed = false;
+  for (const entry of entries) {
+    if (!entry.windows?.some(keepsHistory)) continue;
+    const prev = all[entry.id]?.history;
+    const next = nextHistories(prev, entry.windows, entry.readAt ?? now);
+    if (isDeepStrictEqual(prev, next)) continue;
+    all[entry.id] = { ...all[entry.id], ...(next ? { history: next } : {}) };
+    if (!next) delete all[entry.id].history;
+    changed = true;
+  }
+  if (!changed) return;
+  try {
+    writeJsonAtomic(usageFilePath(), all);
+  } catch (err) {
+    console.error('[Pixel Agents] Could not save usage limits:', err);
+  }
+}
+
+/** The `cliUsage` message with each weekly window's days (`daily`). */
+function cliUsageMessageWithDays(): CliUsage {
+  const message = cliUsageMessage();
+  return {
+    ...message,
+    clis: message.clis.map((entry) =>
+      entry.windows
+        ? { ...entry, windows: withDays(entry.windows, stored()[entry.id]?.history) }
+        : entry,
+    ),
   };
 }
 
@@ -305,11 +359,15 @@ export function usageBridgeStatusMessage(
 
 /** What a privileged office is told about usage when it connects: for each
  *  provider with a usage bridge, in registration order, its install state and
- *  then its last known usage. Both surfaces' handshakes send exactly this. */
-export function usageSnapshotMessages(): Array<UsageBridgeStatus | UsageLimits> {
-  return hookProviders
-    .filter((provider) => provider.usageBridge)
-    .flatMap((provider) => [usageBridgeStatusMessage(provider), usageLimitsMessage(provider.id)]);
+ *  then its last known usage; then the other CLIs' usage. Both surfaces'
+ *  handshakes send exactly this. */
+export function usageSnapshotMessages(): Array<UsageBridgeStatus | UsageLimits | CliUsage> {
+  return [
+    ...hookProviders
+      .filter((provider) => provider.usageBridge)
+      .flatMap((provider) => [usageBridgeStatusMessage(provider), usageLimitsMessage(provider.id)]),
+    cliUsageMessageWithDays(),
+  ];
 }
 
 /**
@@ -343,7 +401,7 @@ export async function applyUsageBridgeChoice(
 
 // ── Polling the usage endpoint ─────────────────────────────────
 
-type UsageBroadcast = (message: UsageLimits) => void;
+type UsageBroadcast = (message: UsageLimits | CliUsage) => void;
 
 /** The process's poller: who hears the answers, how many privileged offices
  *  are connected, the timer while there are any, and the last read per provider. */
@@ -356,10 +414,16 @@ const polling = {
 };
 
 /** Read each provider's usage endpoint whose bridge is installed (Usage Bars
- *  on), unless it was read less than USAGE_POLL_INTERVAL_MS ago. */
+ *  on), unless it was read less than USAGE_POLL_INTERVAL_MS ago, and the
+ *  other CLIs' usage (each reader keeps its own pace). */
 async function pollUsageEndpoints(now: number = Date.now()): Promise<void> {
   const broadcast = polling.broadcast;
   if (!broadcast) return;
+  const cliRead = refreshCliUsage().then((changed) => {
+    if (!changed) return;
+    sampleCliHistories(cliUsageMessage().clis, now);
+    broadcast(cliUsageMessageWithDays());
+  });
   await Promise.all(
     hookProviders.map(async (provider) => {
       const bridge = provider.usageBridge;
@@ -379,6 +443,7 @@ async function pollUsageEndpoints(now: number = Date.now()): Promise<void> {
       }
     }),
   );
+  await cliRead;
 }
 
 /**

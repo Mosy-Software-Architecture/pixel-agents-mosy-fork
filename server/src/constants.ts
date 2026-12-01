@@ -232,6 +232,19 @@ export const USAGE_HISTORY_MAX_SAMPLES = 2500;
  *  starts a fresh history). */
 export const USAGE_HISTORY_SAME_WINDOW_MS = 60 * 60_000;
 
+// ── Usage bars: the other coding CLIs (Codex, Antigravity) ──
+/** How much of the end of a Codex session log is read for its last rate
+ *  limits (Codex writes them after every reply, so they sit near the end). */
+export const CODEX_USAGE_TAIL_BYTES = 512 * 1024;
+/** At most this many of Codex's newest session logs are looked at. */
+export const CODEX_USAGE_MAX_FILES = 30;
+/** How often `agy -p /usage` is run while a privileged office is connected:
+ *  each run is a request to Google, and the weekly quota moves slowly. */
+export const ANTIGRAVITY_USAGE_INTERVAL_MS = 5 * 60_000;
+/** A `/usage` run that takes longer than this is abandoned (a normal one
+ *  takes about 3 s). */
+export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 20_000;
+
 // ── Avatar Customization ────────────────────────────────────
 /** The character profiles agents are drawn from, in the persistence dir (shared by both surfaces). */
 export const CHARACTER_PROFILES_FILE_NAME = 'characters.json';

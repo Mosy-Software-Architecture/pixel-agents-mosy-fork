@@ -7,7 +7,13 @@
  * (full bar, whatever was last reported), and the age of the numbers is shown.
  */
 
-import type { UsageLimits, UsagePlanWindow, UsageWindow } from '../../../core/src/messages.js';
+import type {
+  CliUsageEntry,
+  UsageLimits,
+  UsagePlanWindow,
+  UsageWindow,
+} from '../../../core/src/messages.js';
+import { MONTHS } from '../components/ui/pixelFont.js';
 import {
   USAGE_BAR_LOW_FRACTION,
   USAGE_BAR_WARN_FRACTION,
@@ -85,6 +91,12 @@ export interface UsageBarSpec {
    *  (weekPace.ts). Absent for the 5-hour and extra-usage bars, and once the
    *  window has reset. */
   pace?: WeekPace;
+  /** Another CLI's bar: when its numbers were recorded, said on hover
+   *  ("read 14:20, 2h ago"). */
+  readAt?: string;
+  /** Another CLI's bar: what else it says, or why there is no number (the
+   *  bar's tooltip). */
+  note?: string;
 }
 
 /** The pace of a weekly or scoped window, with its recorded days. */
@@ -200,4 +212,70 @@ export function endpointNote(
   }
   if (limits?.endpointStatus === 'offline') return 'Account usage unreachable';
   return undefined;
+}
+
+/** A time of day as "14:20", and before today "NOV 28 14:20". */
+function clockTime(atMs: number, nowMs: number): string {
+  const at = new Date(atMs);
+  const now = new Date(nowMs);
+  const hhmm = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`;
+  const sameDay =
+    at.getFullYear() === now.getFullYear() &&
+    at.getMonth() === now.getMonth() &&
+    at.getDate() === now.getDate();
+  return sameDay ? hhmm : `${MONTHS[at.getMonth()]} ${at.getDate()} ${hhmm}`;
+}
+
+/** "read 14:20, 2h ago" / "read 14:20, just now": when a CLI recorded its numbers. */
+export function readAtLabel(readAtMs: number, nowMs: number): string {
+  const age = nowMs - readAtMs;
+  const ago = age < 60_000 ? 'just now' : `${formatDuration(age)} ago`;
+  return `read ${clockTime(readAtMs, nowMs)}, ${ago}`;
+}
+
+/**
+ * Another CLI's bars (Codex, Antigravity): the weekly window over the 5-hour
+ * one, like Claude's, then any other window it lists; each named after the CLI
+ * ("Codex weekly"), with when the CLI recorded it. A CLI that records no
+ * number gets one empty bar ("--") whose hover text says why (its note).
+ * Weekly bars carry their pace (days and marker), counted from their own reset
+ * like Claude's: each CLI's week ends at its own time.
+ */
+export function cliUsageBarSpecs(entry: CliUsageEntry, nowMs: number): UsageBarSpec[] {
+  const readAt = entry.readAt !== undefined ? readAtLabel(entry.readAt, nowMs) : undefined;
+  const extras = {
+    ...(readAt ? { readAt } : {}),
+    ...(entry.note ? { note: entry.note } : {}),
+  };
+  const windows = entry.windows ?? [];
+  if (windows.length === 0) {
+    return [
+      {
+        key: `${entry.id}:none`,
+        name: entry.name,
+        kind: 'weekly',
+        view: {
+          remaining: null,
+          level: 'unknown',
+          percent: '--',
+          reset: entry.note ?? 'no number',
+        },
+        ...extras,
+      },
+    ];
+  }
+  const order = (w: UsagePlanWindow) => (w.group === 'weekly' ? 0 : w.group === 'session' ? 1 : 2);
+  return [...windows]
+    .sort((a, b) => order(a) - order(b))
+    .map((w): UsageBarSpec => {
+      const pace = w.group === 'weekly' ? paceOf(w, w, nowMs) : undefined;
+      return {
+        key: `${entry.id}:${w.key}`,
+        name: `${entry.name} ${w.label === 'Weekly' ? 'weekly' : w.label}`,
+        kind: w.group === 'session' ? 'fiveHour' : 'weekly',
+        view: planWindowView(w, nowMs),
+        ...(pace ? { pace } : {}),
+        ...extras,
+      };
+    });
 }

@@ -12,6 +12,7 @@ import { beforeEach, test } from 'vitest';
 
 import {
   awaitingAnswer,
+  cliUsageEntries,
   handleUsageMessage,
   resetUsageStoreForTests,
   usageEntry,
@@ -69,4 +70,17 @@ test('a request is pending until the next status arrives, even an equal one', ()
   assert.equal(awaitingAnswer(usageEntry('claude'), sentAt), true);
   handleUsageMessage(status(false, 'nope'));
   assert.equal(awaitingAnswer(usageEntry('claude'), sentAt), false);
+});
+
+test("cliUsage replaces the other CLIs' list, dropping malformed entries", () => {
+  assert.deepEqual(cliUsageEntries(), []);
+  const codex = { id: 'codex', name: 'Codex', note: 'plus plan' };
+  assert.equal(handleUsageMessage({ type: 'cliUsage', clis: [codex, { id: 3 }, null, 'x'] }), true);
+  assert.deepEqual(cliUsageEntries(), [codex]);
+  const held = cliUsageEntries();
+  assert.equal(cliUsageEntries(), held, 'the same array until a message changes it');
+  handleUsageMessage({ type: 'cliUsage', clis: [] });
+  assert.deepEqual(cliUsageEntries(), []);
+  assert.equal(handleUsageMessage({ type: 'cliUsage' }), true, 'consumed, changes nothing');
+  assert.deepEqual(cliUsageEntries(), []);
 });

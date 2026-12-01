@@ -9,7 +9,7 @@
  * the seq it saw, and the request is answered once seq moves on.
  */
 
-import type { UsageBridgeStatus, UsageLimits } from '../../../core/src/messages.js';
+import type { CliUsageEntry, UsageBridgeStatus, UsageLimits } from '../../../core/src/messages.js';
 
 export interface UsageEntry {
   status?: UsageBridgeStatus;
@@ -20,6 +20,9 @@ export interface UsageEntry {
 
 const EMPTY: UsageEntry = { seq: 0 };
 const entries = new Map<string, UsageEntry>();
+const NO_CLIS: CliUsageEntry[] = [];
+/** The other CLIs' usage (`cliUsage`, the whole list each time). */
+let clis: CliUsageEntry[] = NO_CLIS;
 const listeners = new Set<() => void>();
 
 /** Take a usage message (useExtensionMessages). Returns whether it was one,
@@ -31,6 +34,19 @@ export function handleUsageMessage(msg: { type?: unknown; [key: string]: unknown
       const status = msg as unknown as UsageBridgeStatus;
       const prev = usageEntry(status.providerId);
       update(status.providerId, { ...prev, status, seq: prev.seq + 1 });
+    }
+    return true;
+  }
+  if (msg.type === 'cliUsage') {
+    if (Array.isArray(msg.clis)) {
+      clis = (msg.clis as unknown[]).filter(
+        (c): c is CliUsageEntry =>
+          typeof c === 'object' &&
+          c !== null &&
+          typeof (c as CliUsageEntry).id === 'string' &&
+          typeof (c as CliUsageEntry).name === 'string',
+      );
+      for (const l of listeners) l();
     }
     return true;
   }
@@ -57,6 +73,12 @@ export function usageProviderId(): string | undefined {
   return undefined;
 }
 
+/** The other CLIs' usage (Codex, Antigravity): the installed and signed-in
+ *  ones, as the server last sent them; the same array until a message changes it. */
+export function cliUsageEntries(): CliUsageEntry[] {
+  return clis;
+}
+
 /** Whether a request sent at `sentAtSeq` (null = none) still awaits its answer. */
 export function awaitingAnswer(entry: UsageEntry, sentAtSeq: number | null): boolean {
   return sentAtSeq !== null && entry.seq === sentAtSeq;
@@ -75,4 +97,5 @@ function update(providerId: string, entry: UsageEntry): void {
 /** Tests only: forget every entry. */
 export function resetUsageStoreForTests(): void {
   entries.clear();
+  clis = NO_CLIS;
 }
