@@ -31,7 +31,7 @@ interface BottomToolbarProps {
   terminalUnavailableReason: string | null;
   /** A Directory picked from the + drawer: launch into it (wearing `palette`
    *  when a character was picked first). */
-  onLaunch: (directory: Directory, palette?: number) => void;
+  onLaunch: (directory: Directory, palette?: number, agent?: string) => void;
   /** The agent selected in the office, which the roster's Wear buttons dress. */
   dress?: RosterDress;
 }
@@ -100,9 +100,9 @@ export function BottomToolbar({
     closeDelayMs: ROSTER_HOVER_CLOSE_DELAY_MS,
   });
 
-  const handleDirectorySelect = (directory: Directory, palette?: number) => {
+  const handleDirectorySelect = (directory: Directory, palette?: number, agent?: string) => {
     closeDrawer();
-    onLaunch(directory, palette);
+    onLaunch(directory, palette, agent);
   };
 
   const rosterPanel = usePresence(menus.isRosterOpen);
@@ -125,6 +125,7 @@ export function BottomToolbar({
         >
           <CharacterRow
             onPick={menus.pick}
+            onPickRole={menus.pickRole}
             onEdit={menus.edit}
             onNew={menus.addNew}
             dress={dress}

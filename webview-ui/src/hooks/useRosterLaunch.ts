@@ -1,7 +1,8 @@
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useReducer, useRef, useSyncExternalStore } from 'react';
 
 import { castStore, useCast } from '../characters/castStore.js';
 import { characterLabel, newProfile } from '../characters/profiles.js';
+import { roleAgents, subscribeRoleAgents } from '../characters/roleAgents.js';
 import type { RosterPick } from '../components/LaunchDrawer.js';
 import { LAUNCH_MENUS_CLOSED, launchMenusReducer } from './launchMenus.js';
 
@@ -34,11 +35,15 @@ export function useRosterLaunch({
   escapeClosesDrawer,
 }: RosterLaunchInputs) {
   const cast = useCast();
-  const [{ menu, pick }, dispatch] = useReducer(launchMenusReducer, LAUNCH_MENUS_CLOSED);
+  const [{ menu, pick, agent }, dispatch] = useReducer(launchMenusReducer, LAUNCH_MENUS_CLOSED);
+  const roles = useSyncExternalStore(subscribeRoleAgents, roleAgents);
+  // A role pick names its role in the drawer's heading; one gone from the
+  // list launches nothing (the server would refuse it).
+  const pickedRole = agent === null ? undefined : roles.find((role) => role.agent === agent);
   // The pick is a profile id; its index is read from the cast as it is now,
   // so a save from another office that renumbers the cast keeps the character.
   const palette = pick === null ? -1 : cast.profiles.findIndex((p) => p.id === pick);
-  const pickGone = pick !== null && palette < 0;
+  const pickGone = pick !== null && (palette < 0 || (agent !== null && !pickedRole));
 
   // The picked character was deleted: cancel the pick rather than launch another.
   useEffect(() => {
@@ -96,10 +101,11 @@ export function useRosterLaunch({
     /** The pick the drawer is asking a Directory for (or, while it pops
      *  shut, was asking), if any (LaunchDrawer's `pick`). */
     pendingPick:
-      palette >= 0
+      palette >= 0 && !pickGone
         ? ({
             palette,
-            heading: `Launch ${characterLabel(cast.profiles[palette], palette)} in`,
+            heading: `Launch ${pickedRole?.name ?? characterLabel(cast.profiles[palette], palette)} in`,
+            ...(pickedRole ? { agent: pickedRole.agent } : {}),
           } satisfies RosterPick)
         : undefined,
     /** The launch button (and desktop's hover over it): open the plain
@@ -121,6 +127,13 @@ export function useRosterLaunch({
       // roster (the server records it).
       const id = cast.profiles[index]?.id;
       if (id !== undefined) dispatch({ type: 'pick', id });
+    },
+    /** A role card: the drawer, asking where to launch that role (wearing
+     *  `palette`, its character). Nowhere to launch: nothing to edit either. */
+    pickRole: (palette: number, roleAgent: string) => {
+      if (!canLaunch) return;
+      const id = cast.profiles[palette]?.id;
+      if (id !== undefined) dispatch({ type: 'pick', id, agent: roleAgent });
     },
     edit,
     addNew: () => {

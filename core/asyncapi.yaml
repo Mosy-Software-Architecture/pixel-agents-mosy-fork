@@ -108,6 +108,7 @@ components:
         - $ref: '#/components/schemas/FurnitureAssetsLoaded'
         - $ref: '#/components/schemas/CharacterProfilesLoaded'
         - $ref: '#/components/schemas/RecentCharactersLoaded'
+        - $ref: '#/components/schemas/RoleAgentsLoaded'
         - $ref: '#/components/schemas/CharacterSpritesLoaded'
         - $ref: '#/components/schemas/PetSpritesLoaded'
         - $ref: '#/components/schemas/FloorTilesLoaded'
@@ -1023,6 +1024,41 @@ components:
           items:
             type: integer
 
+    RoleAgentsLoaded:
+      description: |
+        The agents with a role the launch roster offers first (config.json
+        `agents`, written by hand): each one launches a session with that
+        agent setting (Claude: `claude --agent <agent>`) wearing its
+        character. Sent on `webviewReady` by the standalone server; the list
+        is read anew on every connect.
+      type: object
+      additionalProperties: false
+      required: [type, agents]
+      properties:
+        type:
+          const: roleAgentsLoaded
+        agents:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleAgent'
+
+    RoleAgent:
+      description: |
+        One agent with a role: `agent` is what the CLI takes (Claude's
+        `--agent`, a plugin agent as `<plugin>:<agent>`), `name` what the
+        roster and the cards call it, `character` the character it wears (a
+        character profile's id, or its name).
+      type: object
+      additionalProperties: false
+      required: [agent, name, character]
+      properties:
+        agent:
+          type: string
+        name:
+          type: string
+        character:
+          type: string
+
     RecentCharactersLoaded:
       description: |
         The characters launched most recently, most recent first (indices into
@@ -1626,6 +1662,12 @@ components:
             Character the agent wears, as an index into the character profiles
             (picked from the roster). Absent, the Directory's default characters
             apply, else the server picks one at random.
+        agent:
+          type: string
+          description: >-
+            Launch the session with this agent setting (a roster entry from
+            `roleAgentsLoaded`; Claude: `claude --agent <agent>`). Only an
+            agent the server's list names is launched; any other is refused.
 
     SetAgentCharacter:
       description: >-

@@ -226,3 +226,69 @@ test.describe('Standalone / Characters roster in a narrow window', () => {
     await expect(roster.locator('> div')).toHaveCSS('scrollbar-width', 'thin');
   });
 });
+
+test.describe('Standalone / roles in the roster', () => {
+  test.skip(process.platform === 'win32', 'PTY spawn of the .cmd mock shim is untested on Windows');
+  test.use({
+    standaloneOptions: {
+      mockClaude: true,
+      seedConfig: {
+        agents: [
+          { agent: 'mosy-orchestration:lead', name: 'Lead', character: 'Aura' },
+          { agent: 'ghost', name: 'Ghost', character: 'nobody' },
+        ],
+      },
+    },
+  });
+
+  test('a role card comes first, launches as that agent in its character, and its copy is told apart @area:standalone', async ({
+    page,
+    standalone,
+  }) => {
+    for (const name of ['role launch 1', 'role launch 2']) {
+      await arrangeNextClaudeInvocation(
+        standalone.tmpHome,
+        claudeScenario(name).holdOpenFor(60_000).build(),
+      );
+    }
+    const roster = page.getByTestId('character-picker');
+    const launchLead = async () => {
+      await page.getByRole('button', { name: 'Roster', exact: true }).click();
+      // The role whose character is in the cast comes first; the one whose
+      // character is not is left out.
+      await expect(roster.getByTestId('roster-role')).toHaveCount(1);
+      await expect(roster.getByRole('button').first()).toHaveAccessibleName('Launch Lead');
+      await roster.getByRole('button', { name: 'Launch Lead', exact: true }).click();
+      const drawer = getLaunchDrawer(page);
+      await expect(drawer).toContainText('Launch Lead in');
+      await drawer
+        .getByRole('button', { name: path.basename(standalone.workspaceDir), exact: true })
+        .click();
+    };
+
+    await launchLead();
+    const looks = () =>
+      page.evaluate(() =>
+        (window.__pixelAgentsTestHooks?.getCharacters?.() ?? [])
+          .filter((ch) => ch.id > 0 && !ch.isGreeter)
+          .map(({ palette, repeat }) => ({ palette, repeat })),
+      );
+    // Aura is the fourth character of the default cast.
+    await expect.poll(looks).toEqual([{ palette: 3, repeat: 0 }]);
+    const invocations = path.join(standalone.tmpHome, '.claude-mock', 'invocations.log');
+    await expect
+      .poll(() => (fs.existsSync(invocations) ? fs.readFileSync(invocations, 'utf8') : ''))
+      .toContain('--agent mosy-orchestration:lead');
+    // The card names the role (the session's agent setting).
+    await expect(page.locator('[data-testid="agent-card"]').first()).toContainText('Lead', {
+      timeout: 15_000,
+    });
+
+    // A second one wears the same character, as its next copy.
+    await launchLead();
+    await expect.poll(looks).toEqual([
+      { palette: 3, repeat: 0 },
+      { palette: 3, repeat: 1 },
+    ]);
+  });
+});

@@ -14,8 +14,9 @@ interface LaunchDrawerProps {
   /** Launch into the tapped Directory: as `palette` (the roster pick, or one
    *  of the row's mug shots pressed), else as the Directory's defaults (in
    *  its order) decide. The surface owns the send, because what else a launch
-   *  does differs per surface (mobile also slides to the new terminal). */
-  onSelect: (directory: Directory, palette?: number) => void;
+   *  does differs per surface (mobile also slides to the new terminal).
+   *  `agent`: the role the roster pick launches as (`launchAgent.agent`). */
+  onSelect: (directory: Directory, palette?: number, agent?: string) => void;
   /** Open the Directory modal empty (the pinned `+ Directory` row). */
   onAddDirectory: () => void;
   /** Open the Directory modal pre-filled with this entry (user-defined rows). */
@@ -31,6 +32,8 @@ interface LaunchDrawerProps {
 export interface RosterPick {
   palette: number;
   heading: ReactNode;
+  /** A role picked from the roster's role cards: the session runs as it. */
+  agent?: string;
 }
 
 /**
@@ -117,7 +120,7 @@ export function LaunchDrawer({
 
   // With a roster pick there are no mug shots: the launch wears the pick.
   const select = (directory: Directory, palette?: number) =>
-    onSelect(directory, pick ? pick.palette : palette);
+    onSelect(directory, pick ? pick.palette : palette, pick?.agent);
 
   return (
     // Open even with no Directories: `+ Directory` is always worth showing, and

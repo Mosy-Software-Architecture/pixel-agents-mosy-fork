@@ -807,6 +807,16 @@ async function main() {
   );
 
   const context = buildContext(homeDir, scenario, sessionId, cwd);
+  // `--agent <name>`: Claude Code records the session's agent setting first.
+  const agentAt = argv.indexOf('--agent');
+  if (agentAt >= 0 && argv[agentAt + 1]) {
+    appendJsonl(context.transcriptPath, {
+      type: 'agent-setting',
+      agentSetting: argv[agentAt + 1],
+      sessionId: context.sessionId,
+    });
+    logAction(homeDir, `appendJsonl self agent-setting ${argv[agentAt + 1]}`);
+  }
   await playScenario(homeDir, scenario, context);
 }
 

@@ -15,7 +15,8 @@ import { adjustSprite } from '../office/colorize.js';
 import { setCharacterTemplates } from '../office/sprites/spriteData.js';
 import type { CastState } from './cast.js';
 import type { CharacterRenderer } from './renderer.js';
-import { repeatHueTurn, withRepeatClothes } from './repeatClothes.js';
+import { repeatHueTurn, withRepeatClothes, withRepeatHat } from './repeatClothes.js';
+import { roleAgents, roleCharacterIds, subscribeRoleAgents } from './roleAgents.js';
 import { SHEET_W } from './sheet.js';
 import { canBlink } from './slots.js';
 
@@ -90,11 +91,17 @@ function sync(): void {
   const { renderer, profiles } = source.getState();
   if (!renderer || !profiles.length) return;
   const sprites = profiles.map((p) => officeSpritesOf(renderer.sheet(p)));
+  // A role's character: its copies change only the hat (withRepeatHat).
+  const hatOnly = roleCharacterIds(roleAgents(), profiles);
   // The repeats are drawn from this same cast, so they never fall out of step.
   setCharacterTemplates([...sprites, ...external], (palette, repeat, blink) => {
     const profile = profiles[palette];
     if (profile) {
-      const worn = repeat ? withRepeatClothes(profile, repeat) : profile;
+      const worn = !repeat
+        ? profile
+        : profile.id !== undefined && hatOnly.has(profile.id)
+          ? withRepeatHat(profile, repeat)
+          : withRepeatClothes(profile, repeat);
       return blink ? blinkSprites(renderer, profile, worn) : officeSpritesOf(renderer.sheet(worn));
     }
     // External char_N.png sprites have no eyes to shut.
@@ -124,7 +131,10 @@ export function startOfficeSync(cast: CastSource): () => void {
     ({ renderer, profiles } = state);
     schedule(synced ? CAST_OFFICE_SYNC_MS : 0);
   });
+  // Which characters dress their copies by the hat comes with the role list.
+  const unsubscribeRoles = subscribeRoleAgents(() => schedule(0));
   return () => {
+    unsubscribeRoles();
     unsubscribe();
     if (timer) clearTimeout(timer);
     timer = null;

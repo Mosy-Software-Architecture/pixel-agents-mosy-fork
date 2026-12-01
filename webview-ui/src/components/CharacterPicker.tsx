@@ -1,5 +1,5 @@
 import type { RefObject, WheelEvent } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { CharacterProfile } from '../../../core/src/characterProfiles.js';
 import { MAX_CHARACTER_PROFILES } from '../../../core/src/characterProfiles.js';
@@ -8,6 +8,7 @@ import { dressLabel, type DressTarget } from '../characters/dress.js';
 import { characterLabel } from '../characters/profiles.js';
 import { rosterOrder } from '../characters/recent.js';
 import type { CharacterRenderer } from '../characters/renderer.js';
+import { roleAgents, rosterRoles, subscribeRoleAgents } from '../characters/roleAgents.js';
 import { SpriteCanvas } from '../characters/ui/SpriteCanvas.js';
 import { CHARACTER_ANIM_MS, CHARACTER_PICKER_SPRITE_SCALE } from '../constants.js';
 import { useDevicePixelRatio } from '../hooks/useDevicePixelRatio.js';
@@ -40,6 +41,9 @@ export interface RosterDress extends DressTarget {
 interface CharacterRowProps {
   /** A tap or click: launch an agent wearing this character. */
   onPick: (index: number) => void;
+  /** A role card's tap or click: launch that role (`agent`) wearing its
+   *  character (`palette`). Absent, the roster shows no role cards. */
+  onPickRole?: (palette: number, agent: string) => void;
   /** A long press (touch) or the card's pencil (hover): edit this character. */
   onEdit: (index: number) => void;
   /** The leading `+ New` slot: add a character and edit it. */
@@ -69,6 +73,7 @@ interface CharacterRowProps {
  */
 export function CharacterRow({
   onPick,
+  onPickRole,
   onEdit,
   onNew,
   dress,
@@ -109,6 +114,7 @@ export function CharacterRow({
               recent={recent}
               dpr={dpr}
               onPick={onPick}
+              onPickRole={onPickRole}
               onEdit={onEdit}
               onNew={onNew}
               dress={dress}
@@ -130,6 +136,7 @@ export function CharacterRow({
         recent={recent}
         dpr={dpr}
         onPick={onPick}
+        onPickRole={onPickRole}
         onEdit={onEdit}
         onNew={onNew}
         dress={dress}
@@ -206,21 +213,38 @@ function MirrorScrollbar({
   );
 }
 
-/** The `+ New` slot while there is room, then the roster's cards, most recent first. */
+/** The role cards first (config.json `agents`, whose character is in the
+ *  cast), then the `+ New` slot while there is room, then the roster's
+ *  cards, most recent first. */
 function RosterCards({
   recent,
   dpr,
   onPick,
+  onPickRole,
   onEdit,
   onNew,
   dress,
-}: Pick<CharacterRowProps, 'onPick' | 'onEdit' | 'onNew' | 'dress'> & {
+}: Pick<CharacterRowProps, 'onPick' | 'onPickRole' | 'onEdit' | 'onNew' | 'dress'> & {
   recent: readonly number[];
   dpr: number;
 }) {
   const cast = useCast();
+  const roles = useSyncExternalStore(subscribeRoleAgents, roleAgents);
   return (
     <>
+      {onPickRole &&
+        rosterRoles(roles, cast.profiles).map(({ role, palette }) => (
+          <RoleCard
+            key={`role:${role.agent}`}
+            agent={role.agent}
+            name={role.name}
+            palette={palette}
+            profile={cast.profiles[palette]}
+            renderer={cast.renderer}
+            dpr={dpr}
+            onPick={onPickRole}
+          />
+        ))}
       {cast.profiles.length < MAX_CHARACTER_PROFILES && (
         <button
           type="button"
@@ -288,6 +312,55 @@ export function PhoneCharacterPicker({ isOpen, containerRef, ...row }: PhoneChar
         />
       </div>
     </div>
+  );
+}
+
+/**
+ * A role's card: its name under the character it wears, a tap launching a
+ * session that runs as that role (`claude --agent`). No pencil and no Wear:
+ * the character is edited and worn from its own card.
+ */
+function RoleCard({
+  agent,
+  name,
+  palette,
+  profile,
+  renderer,
+  dpr,
+  onPick,
+}: {
+  agent: string;
+  name: string;
+  palette: number;
+  profile: CharacterProfile;
+  renderer: CharacterRenderer | null;
+  dpr: number;
+  onPick: (palette: number, agent: string) => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const frame = useWalkFrame(hovered);
+  return (
+    <button
+      type="button"
+      aria-label={`Launch ${name}`}
+      title={`${name} · claude --agent ${agent}`}
+      data-testid="roster-role"
+      data-agent={agent}
+      onClick={() => onPick(palette, agent)}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      className="shrink-0 w-56 flex flex-col items-center justify-end gap-2 py-4 px-2 bg-bg-thumb border-2 border-border rounded-none cursor-pointer hover:border-accent active:border-accent-bright select-none [-webkit-touch-callout:none]"
+    >
+      <SpriteCanvas
+        sheet={renderer?.sheet(profile) ?? null}
+        view={{ kind: 'frame', facing: 'down', frame }}
+        scale={CHARACTER_PICKER_SPRITE_SCALE}
+        dpr={dpr}
+      />
+      <span className="max-w-[7ch] overflow-hidden text-ellipsis whitespace-nowrap text-sm text-text">
+        {name}
+      </span>
+    </button>
   );
 }
 

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 
+import { roleAgents, roleLabel } from '../../characters/roleAgents.js';
 import { Button } from '../../components/ui/Button.js';
 import { PixelIcon } from '../../components/ui/PixelIcon.js';
 import type { PixelIconName } from '../../components/ui/pixelIcons.js';
@@ -198,7 +199,8 @@ export function ToolOverlay({
           else spokenText = (isSelected ? runningTool(state.tools)?.status : undefined) ?? subLabel;
         } else {
           const session = agentSessionInfo(id);
-          const who = showName ? [] : [session?.title, teamRoleOf(ch)];
+          const role = roleLabel(roleAgents(), session?.agentSetting);
+          const who = showName ? [] : [role, session?.title, teamRoleOf(ch)];
           const where = showName ? [] : [directoryName, remoteHostLabel(session)];
           spokenText = [...who, activityText(state), ...where].filter(Boolean).join(', ');
         }
@@ -338,7 +340,7 @@ function AgentNamePanel({
         data-testid="agent-session-title"
         data-session-color={session?.color}
       >
-        {sessionName(id, session?.title)}
+        {sessionName(id, session?.title, roleLabel(roleAgents(), session?.agentSetting))}
       </span>
       {teamRole && (
         <span

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { useCast } from '../characters/castStore.js';
 import { characterLabel } from '../characters/profiles.js';
+import { roleAgents, roleLabel, subscribeRoleAgents } from '../characters/roleAgents.js';
 import {
   AGENT_CARD_LABEL_WIDTH_PX,
   CARD_CONTEXT_BAR_HEIGHT_PX,
@@ -123,7 +124,9 @@ export function AgentCard({
 }: AgentCardProps) {
   const contextUsed = useAgentContextUsed(agentId);
   const session = useSyncExternalStore(subscribeAgentSessionInfo, () => agentSessionInfo(agentId));
-  const title = [...useCardTitle(agentId, appearance.palette, session), activity].join('\n');
+  const roles = useSyncExternalStore(subscribeRoleAgents, roleAgents);
+  const role = roleLabel(roles, session?.agentSetting);
+  const title = [...useCardTitle(agentId, appearance.palette, session, role), activity].join('\n');
   // The agent rang and nobody has looked yet (office/pendingAck.ts).
   const pending = useSyncExternalStore(subscribePendingAck, () => pendingAckOf(agentId));
   // Its session runs in the background: the skull can stop it.
@@ -146,13 +149,13 @@ export function AgentCard({
       onClick={() => onSelect(agentId)}
       title={title}
       role="group"
-      aria-label={`${sessionName(agentId, session?.title)}, ${activity}`}
+      aria-label={`${sessionName(agentId, session?.title, role)}, ${activity}`}
       data-testid="agent-card"
       data-agent-id={agentId}
     >
       {showLabel && (
         <AgentCardLabel
-          name={sessionName(agentId, session?.title)}
+          name={sessionName(agentId, session?.title, role)}
           color={sessionColor(session?.color)}
           host={remoteHostLabel(session)}
           activity={stopActivity(stopState?.phase) ?? activity}
@@ -283,6 +286,7 @@ function useCardTitle(
   agentId: number,
   palette: number,
   session: AgentSessionInfo | undefined,
+  role: string | undefined,
 ): string[] {
   const cast = useCast();
   const profile = cast.profiles[palette];
@@ -291,6 +295,7 @@ function useCardTitle(
     // the roster card's name for it
     characterName: profile ? characterLabel(profile, palette) : undefined,
     sessionTitle: session?.title,
+    role,
     host: session?.host,
     service: session?.service,
   });
