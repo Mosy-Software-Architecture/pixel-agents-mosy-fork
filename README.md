@@ -158,6 +158,8 @@ Use **Settings → Add Asset Directory** to load external characters, pets, and 
 
 A Directory is a folder you launch agents into. Click **+** to open the drawer, then **+ Directory** to add one: a name, a path (suggested from your past Claude Code sessions), and optionally the Areas its agents should sit in and the characters they wear by default. The pencil on a row you added edits or deletes it; on a phone, long-press the row.
 
+**The last folder, already chosen.** The roster (the arrow beside **+**) shows a row of buttons with the chosen machine's Directories under the characters, the last one you launched into marked. With one marked, pressing a character or a role launches it there straight away, without the drawer. Press another folder to move the mark; press the marked one to take it off, and a pick asks again. The mark is remembered per machine and per browser, like the machine. If the marked Directory is removed, a pick asks as before.
+
 Your workspace folders (VS Code) or the directory the CLI started in (standalone) are listed too once you turn on **Settings → Show Workspace Folders** or **Show Start Directory**. That setting is about the launch drawer: the recent conversations always include the sessions of the start directory. When every session lives in one Directory, turn off **Settings → Show Directory Names** to drop its name from the conversation rows and from the label over each character.
 
 ### Remote hosts
@@ -170,13 +172,19 @@ The standalone office can also list the Claude Code sessions of another machine.
 
 `ssh` is what you would type after `ssh`, best an alias from `~/.ssh/config`, and it must log in without a password (the office runs it with `BatchMode=yes`). The remote host needs `python3` and, to keep sessions alive, `tmux`.
 
-**Starting sessions there.** List the folders a host can launch into:
+**Starting sessions there.** The roster (the arrow beside **+**) shows a button per machine under the characters: **This machine** and **casita**. With **casita** pressed, the drawer lists casita's Directories instead of yours, and **+ Directory** and the pencil add and edit casita's, with the same fields as this machine's: a name, a path, Areas and default characters. The path is casita's own, absolute or under its home (`~/…`), is checked over ssh before it is saved, and is suggested from casita's past Claude Code sessions. They are stored in casita's entry, where a hand-written path works too:
 
 ```json
-"remoteHosts": [{ "name": "casita", "ssh": "minipc", "directories": ["~/charalanda", "/srv/app"] }]
+"remoteHosts": [
+  {
+    "name": "casita",
+    "ssh": "minipc",
+    "directories": ["~/charalanda", { "name": "Workspace", "path": "~/dev/workspace", "characters": [2] }]
+  }
+]
 ```
 
-The roster (the arrow beside **+**) then shows two buttons under the characters: **This machine** and **casita**. With **casita** pressed, the drawer lists casita's folders instead of your Directories, and launching into one (a character, a role, or a plain **+**) starts the session in casita's background service (`claude --bg`, started with `systemd-run --user` so it outlives the ssh session) and attaches the terminal to it with `claude attach`. Closing the terminal only detaches; the session keeps running on casita and its row in the sidebar attaches again. A role launched on casita needs its agent installed there too; without it the session starts with no role. The choice of host is remembered per browser.
+A path under casita's home is saved as `~/…`, and a Directory with its folder's name and no characters is saved as the bare path. Launching into one (a character, a role, or a plain **+**) starts the session in casita's background service (`claude --bg`, started with `systemd-run --user` so it outlives the ssh session) and attaches the terminal to it with `claude attach`. Closing the terminal only detaches; the session keeps running on casita and its row in the sidebar attaches again. A role launched on casita needs its agent installed there too; without it the session starts with no role. The choice of host is remembered per browser, and so is the last folder used on each host (see [Directories](#directories)). **Show Workspace Folders** and **Show Start Directory** only apply to this machine.
 
 The sidebar then shows a section per host, under the Directories: its running sessions (a small house in their status colour) and the ones written in the last 7 days, without `claude -p` runs. A host that can't be reached shows **Offline**. Pressing a session opens a terminal that runs `ssh -t <ssh> tmux new-session -A -s <name>`: it attaches to the tmux session the session runs in, or starts one that resumes it. While that terminal is open the session has a character, its label ending in `@casita`. Closing the terminal closes only ssh: the remote tmux and the session in it keep running.
 
@@ -195,7 +203,7 @@ The standalone office can launch Claude Code agents (`claude --agent <name>`) fr
 
 `agent` is what `claude --agent` takes (a plugin's agent as `<plugin>:<agent>`), `name` what the roster and the cards call it (the agent's own name when left out), and `character` the character it wears, by name or by id. An entry whose character is not in the cast is left out, and so is one whose agent could read as a command-line option. The list is read again whenever an office connects: edit it and reload the page.
 
-Their cards come first in the roster: pressing one asks for a Directory and starts a background session there with that agent, wearing its character. Every card of an agent with a role names the role before the session's title (`Lead · Fix the seats`), also for one started outside the office (`claude --agent`). A second copy of a role keeps the role's clothes except the piece worn on top (the jacket, else the outfit, else the top), which takes a colour of its own, far from the original's and from the other copies'. The oldest agent of a role still in the office always wears the character as designed: when it closes, the next oldest takes its look, so a session that is the only one of its role never looks like a copy. Copies of any other character change all their clothes, as before.
+Their cards come first in the roster: pressing one asks for a Directory (or, with a folder marked under the characters, goes straight there) and starts a background session with that agent, wearing its character. Every card of an agent with a role names the role before the session's title (`Lead · Fix the seats`), also for one started outside the office (`claude --agent`). A second copy of a role keeps the role's clothes except the piece worn on top (the jacket, else the outfit, else the top), which takes a colour of its own, far from the original's and from the other copies'. The oldest agent of a role still in the office always wears the character as designed: when it closes, the next oldest takes its look, so a session that is the only one of its role never looks like a copy. Copies of any other character change all their clothes, as before.
 
 ### Characters
 

@@ -17,7 +17,11 @@ import {
  * id, attached to over ssh. The ssh runs are stand-ins.
  */
 
-const casita: RemoteHost = { name: 'casita', ssh: 'minipc', directories: ['~/charalanda'] };
+const casita: RemoteHost = {
+  name: 'casita',
+  ssh: 'minipc',
+  directories: [{ name: 'charalanda', path: '~/charalanda' }],
+};
 const SID = '1f40a2d1-6b8c-4d0e-9f3a-2b5c7d9e1f00';
 
 describe('the folders a host can launch into', () => {
@@ -41,8 +45,45 @@ describe('the folders a host can launch into', () => {
         { name: 'other', ssh: 'other' },
       ]),
     ).toEqual([
-      { name: 'casita', ssh: 'minipc', directories: ['~/charalanda', '/srv/app', '~'] },
+      {
+        name: 'casita',
+        ssh: 'minipc',
+        directories: [
+          { name: 'charalanda', path: '~/charalanda' },
+          { name: 'app', path: '/srv/app' },
+          { name: '~', path: '~' },
+        ],
+      },
       { name: 'other', ssh: 'other' },
+    ]);
+  });
+
+  it('reads a Directory object beside a bare path (MOS-1057)', () => {
+    expect(
+      parseRemoteHosts([
+        {
+          name: 'casita',
+          ssh: 'minipc',
+          directories: [
+            '~/dev/workspace/',
+            { name: ' Charalanda ', path: '~/charalanda', characters: [2, 0, 2] },
+            { name: '', path: '/srv/app', characterOrder: 'random' },
+            { name: 'dup', path: '~/dev/workspace' },
+            { name: 'bad', path: 'relative' },
+            { name: 'no path' },
+          ],
+        },
+      ]),
+    ).toEqual([
+      {
+        name: 'casita',
+        ssh: 'minipc',
+        directories: [
+          { name: 'workspace', path: '~/dev/workspace' },
+          { name: 'Charalanda', path: '~/charalanda', characters: [2, 0] },
+          { name: 'app', path: '/srv/app' },
+        ],
+      },
     ]);
   });
 });

@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 
 import { openRemoteConversation, resumeConversation } from '../conversations/useConversations.js';
 import { transport } from '../transport/index.js';
-import { remoteHostOf } from './launchHosts.js';
+import { markLaunchDirectory, remoteHostOf } from './launchHosts.js';
 import type { Directory } from './useExtensionMessages.js';
 
 /**
@@ -20,6 +20,9 @@ export function useLaunchActions(expectLaunch: () => void) {
       // A remote host's folder (the roster's host picker): the session starts
       // on that host.
       const host = remoteHostOf(directory);
+      // The last folder used on that machine: the roster's folder row marks
+      // it, and the next pick launches there without asking (MOS-1057).
+      markLaunchDirectory(host ?? null, directory.path);
       transport.send(
         host !== undefined
           ? {

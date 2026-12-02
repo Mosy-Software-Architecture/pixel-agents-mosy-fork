@@ -630,7 +630,8 @@ test.describe('Standalone / mobile shell', () => {
     await expect(page.locator('.chv-root')).toHaveCount(0);
     await expect(roster.getByRole('button').first()).toHaveText(/New/);
     // A touch screen scrolls it with the finger: no scrollbar.
-    await expect(roster.locator('> div')).toHaveCSS('scrollbar-width', 'none');
+    // The first child is the strip of cards (the host and folder rows follow).
+    await expect(roster.locator('> div').first()).toHaveCSS('scrollbar-width', 'none');
     // Polled: the strip slides up into place.
     await expect
       .poll(async () => {

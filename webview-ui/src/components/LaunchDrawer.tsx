@@ -1,15 +1,10 @@
 import type { ReactNode } from 'react';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { LAUNCH_DRAWER_PENCIL_GAP_PX } from '../constants.js';
-import {
-  chosenLaunchHost,
-  launchHosts,
-  remoteDirectories,
-  remoteHostOf,
-  subscribeLaunchHosts,
-} from '../hooks/launchHosts.js';
+import { remoteHostOf } from '../hooks/launchHosts.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
+import { useLaunchTarget } from '../hooks/useLaunchTarget.js';
 import { useLongPress } from '../hooks/useLongPress.js';
 import { DirectoryCharacterStrip } from './DirectoryCharacterStrip.js';
 import { Dropdown, DropdownItem } from './ui/Dropdown.js';
@@ -129,12 +124,9 @@ export function LaunchDrawer({
   const select = (directory: Directory, palette?: number) =>
     onSelect(directory, pick ? pick.palette : palette, pick?.agent);
 
-  // A remote host chosen in the roster's host picker: its folders instead of
-  // this machine's Directories, nothing to add or edit, no default characters.
-  const hosts = useSyncExternalStore(subscribeLaunchHosts, launchHosts);
-  const hostName = useSyncExternalStore(subscribeLaunchHosts, chosenLaunchHost);
-  const remoteHost = hostName === null ? undefined : hosts.find((h) => h.name === hostName);
-  const rows: Directory[] = remoteHost ? remoteDirectories(remoteHost) : directories;
+  // A remote host chosen in the roster's host picker: its Directories instead
+  // of this machine's, added and edited the same way (MOS-1057).
+  const { host: remoteHost, rows } = useLaunchTarget(directories);
 
   return (
     // Open even with no Directories: `+ Directory` is always worth showing, and
@@ -148,26 +140,26 @@ export function LaunchDrawer({
         {pick && (
           <div className="shrink-0 px-12 pt-2 pb-4 text-sm text-text-muted">{pick.heading}</div>
         )}
-        {remoteHost ? (
+        {remoteHost !== null && (
           <div
             data-testid="launch-drawer-host"
-            className="shrink-0 flex items-center gap-4 px-12 pb-4 border-b-2 border-border text-sm text-text-muted"
+            className="shrink-0 flex items-center gap-4 px-12 pb-4 text-sm text-text-muted"
           >
             <PixelIcon name="remote" />
-            on {remoteHost.name}
-          </div>
-        ) : (
-          // DropdownItem hard-resets to border-none, so the separator lives on
-          // this wrapper. Pinned: it never scrolls away with the rows.
-          <div
-            className="shrink-0 border-b-2 border-border menu-item menu-item-last"
-            onMouseEnter={() => setPencilRow(null)}
-          >
-            <DropdownItem onClick={onAddDirectory} className="text-base text-accent-bright">
-              + Directory
-            </DropdownItem>
+            on {remoteHost}
           </div>
         )}
+        {/* DropdownItem hard-resets to border-none, so the separator lives on
+            this wrapper. Pinned: it never scrolls away with the rows. On a
+            remote host it adds one of that host's Directories. */}
+        <div
+          className="shrink-0 border-b-2 border-border menu-item menu-item-last"
+          onMouseEnter={() => setPencilRow(null)}
+        >
+          <DropdownItem onClick={onAddDirectory} className="text-base text-accent-bright">
+            + Directory
+          </DropdownItem>
+        </div>
         <div
           className="min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain pixel-scrollbar menu-stagger-up"
           onScroll={() => setPencilRow(null)}
@@ -177,7 +169,7 @@ export function LaunchDrawer({
               key={directory.path}
               directory={directory}
               isPencilRow={pencil?.directory.path === directory.path}
-              showCharacters={!pick && !remoteHost}
+              showCharacters={!pick}
               onSelect={select}
               onEditDirectory={onEditDirectory}
               onHover={showPencil}

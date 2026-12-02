@@ -54,6 +54,10 @@ import { hooksConsentRequest } from './providers/hook/consentGate.js';
 import { claudeProvider, hookProviderById, hookProviders } from './providers/index.js';
 import { recentCharactersMessage, recordCharacterUse } from './recentCharacters.js';
 import {
+  handleRemoteDirectoryClientMessage,
+  remoteLaunchHostsMessage,
+} from './remoteDirectories.js';
+import {
   configuredRemoteHosts,
   refreshRemoteHosts,
   remoteHostConversations,
@@ -481,7 +485,7 @@ export function handleClientMessage(
       // and one of its folders, and only a role the list names.
       if (!runtime || !ctx.ptyManager) break;
       const host = configuredRemoteHosts().find((h) => h.name === msg.host);
-      const directory = host?.directories?.find((d) => d === msg.directoryPath);
+      const directory = host?.directories?.find((d) => d.path === msg.directoryPath);
       if (!host || !directory) break;
       let agent: string | undefined;
       if (msg.agent !== undefined) {
@@ -490,9 +494,14 @@ export function handleClientMessage(
       }
       const picked = rosterPick(msg.palette, getPaletteCount());
       const deps = { store, runtime, ptyManager: ctx.ptyManager, provider: claudeProvider };
-      void startRemoteSession(host, directory, agent).then((session) => {
+      void startRemoteSession(host, directory.path, agent).then((session) => {
         if (!session) return;
-        const id = launchRemoteAgent(deps, host, session, 'ssh', { picked });
+        // The Directory's name labels the agent (and keys its Areas); its
+        // default characters dress it when nothing was picked.
+        const id = launchRemoteAgent(deps, host, session, 'ssh', {
+          picked,
+          directory: { ...directory, source: 'user' },
+        });
         if (id === null) return;
         const recent = recordCharacterUse(picked);
         if (recent) store.broadcast(recent);
@@ -618,6 +627,7 @@ export function handleClientMessage(
         store,
         sharedRefsChanged: () => {
           store.broadcast(directoriesMessage(ctx));
+          if (ctx.ptyManager) store.broadcast(remoteLaunchHostsMessage());
           store.broadcast(recentCharactersMessage());
         },
       });
@@ -810,6 +820,17 @@ export function handleClientMessage(
       // machine-wide config. Success rebroadcasts to every connected office
       // (store.broadcast fans out to all sockets); a rejection — and the
       // suggestion list — answers only the client that asked.
+      // With `host`, a remote host's Directory (standalone only): checked
+      // over ssh, stored in its remoteHosts entry (MOS-1057).
+      if (
+        ctx.ptyManager &&
+        handleRemoteDirectoryClientMessage(msg, {
+          broadcast: (message) => store.broadcast(message),
+          reply: send,
+        })
+      ) {
+        break;
+      }
       handleDirectoryClientMessage(msg, {
         hostDirectories: () => shownHostDirectoriesFor(ctx),
         broadcast: (message) => store.broadcast(message),
@@ -1043,12 +1064,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     // on every connect (the list is written by hand).
     send({ type: 'roleAgentsLoaded', agents: configuredRoleAgents() });
     // 4e. The remote hosts the + can start a session on, with their folders.
-    send({
-      type: 'remoteLaunchHostsLoaded',
-      hosts: configuredRemoteHosts().flatMap((host) =>
-        host.directories ? [{ name: host.name, directories: host.directories }] : [],
-      ),
-    });
+    send(remoteLaunchHostsMessage());
   }
 
   // Sync runtime refs with the persisted settings so scanners behave correctly
