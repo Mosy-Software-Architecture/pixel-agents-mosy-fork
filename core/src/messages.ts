@@ -45,6 +45,7 @@ export type ServerMessage =
   | UsageBridgeStatus
   | UsageLimits
   | CliUsage
+  | GoalsLoaded
   | ExternalAssetDirectoriesUpdated
   | AreaMappingsLoaded
   | CardOrderLoaded
@@ -524,6 +525,57 @@ export interface CliUsageEntry {
   windows?: UsagePlanWindow[];
   readAt?: number;
   note?: string;
+}
+
+export interface GoalsLoaded {
+  type: 'goalsLoaded';
+  goals?: Goals;
+}
+
+export interface Goals {
+  title: string;
+  period?: GoalsPeriod;
+  source?: GoalsSource;
+  updatedAt: string;
+  week?: GoalsWeek;
+  objectives: GoalObjective[];
+}
+
+export interface GoalsPeriod {
+  label: string;
+  start?: string;
+  end?: string;
+}
+
+export interface GoalsSource {
+  label?: string;
+  url: string;
+}
+
+export interface GoalsWeek {
+  label: string;
+  done?: number;
+  total?: number;
+  url?: string;
+}
+
+export interface GoalObjective {
+  id: string;
+  title: string;
+  lever?: string;
+  progress?: number;
+  currentText?: string;
+  keyResults?: GoalKeyResult[];
+}
+
+export interface GoalKeyResult {
+  id: string;
+  title: string;
+  progress?: number;
+  current?: number;
+  target?: number;
+  unit?: string;
+  currentText?: string;
 }
 
 export interface ExternalAssetDirectoriesUpdated {

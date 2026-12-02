@@ -27,6 +27,7 @@ import type { ConversationSearchScope } from './conversations/ConversationList.j
 import { ConversationSearch } from './conversations/ConversationSearch.js';
 import { ConversationSidebar } from './conversations/ConversationSidebar.js';
 import { useConversationSidebar } from './conversations/useConversationSidebar.js';
+import { GoalsColumn, GoalsMobile } from './goals/GoalsPanel.js';
 import { useDirectoryEditor } from './hooks/useDirectoryEditor.js';
 import { useEditorActions } from './hooks/useEditorActions.js';
 import { useEditorKeyboard } from './hooks/useEditorKeyboard.js';
@@ -671,6 +672,9 @@ function App() {
             />
           )}
 
+          {/* The goals panel's tab on the phone (the desktop's is a column beside the office). */}
+          {isMobile && <GoalsMobile />}
+
           {/* Vignette overlay */}
           <div
             className="absolute inset-0 pointer-events-none"
@@ -924,6 +928,9 @@ function App() {
               onSearch={setConversationSearch}
             />
           )}
+
+          {/* The month's goals, left of the office (goals.json; nothing without it). */}
+          <GoalsColumn />
 
           {officeRegion}
 

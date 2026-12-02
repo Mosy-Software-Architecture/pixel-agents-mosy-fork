@@ -73,11 +73,12 @@ interface StoredUsage extends ReportedUsage {
   history?: Record<string, UsageWindowHistory>;
 }
 
-/** Wire message types only privileged sockets receive. */
+/** Wire message types only privileged sockets receive: the operator's own data. */
 export const PRIVILEGED_BROADCAST_TYPES: ReadonlySet<string> = new Set([
   'usageLimits',
   'usageBridgeStatus',
   'cliUsage',
+  'goalsLoaded',
 ]);
 
 let cache: Record<string, StoredUsage> | null = null;

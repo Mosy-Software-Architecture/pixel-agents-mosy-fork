@@ -245,6 +245,11 @@ export const ANTIGRAVITY_USAGE_INTERVAL_MS = 5 * 60_000;
  *  takes about 3 s). */
 export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 20_000;
 
+// ── Goals panel ─────────────────────────────────────────────
+/** The objectives the goals panel shows, in the persistence dir: written by another
+ *  tool (the toolkit's goals skill), only read and watched by the office. */
+export const GOALS_FILE_NAME = 'goals.json';
+
 // ── Avatar Customization ────────────────────────────────────
 /** The character profiles agents are drawn from, in the persistence dir (shared by both surfaces). */
 export const CHARACTER_PROFILES_FILE_NAME = 'characters.json';
