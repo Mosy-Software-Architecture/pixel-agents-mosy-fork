@@ -54,6 +54,7 @@ import {
 } from '../../server/src/directories.js';
 import { collectDirectorySuggestions } from '../../server/src/directorySuggestions.js';
 import { setDirectoryNameResolver, setTerminalAdapter } from '../../server/src/fileWatcher.js';
+import { goalsLoadedMessage, watchGoals } from '../../server/src/goals.js';
 import type { JsonFileWatcher } from '../../server/src/jsonFileWatcher.js';
 import {
   readLayoutFromFile,
@@ -138,6 +139,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   // Cross-window layout sync
   layoutWatcher: JsonFileWatcher | null = null;
   private characterProfilesWatcher: { dispose(): void }; // characters.json, shared cross-process
+  private goalsWatcher: { dispose(): void }; // goals.json, written by another tool
   /** Stops this process's usage endpoint poller (usageLimits.startUsagePolling). */
   private readonly stopUsagePolling: () => void;
   private readonly stopRoleCopies: () => void;
@@ -164,6 +166,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       (m) => this.store.broadcast(m),
       this.store,
     );
+    this.goalsWatcher = watchGoals((m) => this.store.broadcast({ ...m }));
     // Workspace folders are this host's Directory contribution, so a folder
     // added to or removed from the workspace changes the union the drawer
     // shows. Registered once here (not per resolveWebviewView) and buffered
@@ -818,6 +821,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
         // Usage bars: install state and the last known account usage.
         for (const message of usageSnapshotMessages()) this.webview?.postMessage(message);
+        // Goals panel: goals.json as last read (none = no panel).
+        this.webview?.postMessage(goalsLoadedMessage());
 
         // Directory→Area mappings (must arrive before any agentCreated/existingAgents
         // so OfficeState.findFreeSeat has the dict when characters are placed).
@@ -1251,6 +1256,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     this.layoutWatcher?.dispose();
     this.layoutWatcher = null;
     this.characterProfilesWatcher.dispose();
+    this.goalsWatcher.dispose();
     this.store.dispose();
   }
 }

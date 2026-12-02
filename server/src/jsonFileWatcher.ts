@@ -54,13 +54,22 @@ export function writeJsonAtomic(
  *
  * `onExternalChange` gets the parsed JSON; validating it is the caller's job. A file
  * that does not parse is logged and skipped (a half-finished hand edit), and so is a
- * missing one. Writes made through writeJsonAtomic are not reported.
+ * missing one, unless the caller asks to hear of them (`onUnparseable`, `onRemoved`: a
+ * file that was there and is gone; it is reported again once it comes back). Writes made
+ * through writeJsonAtomic are not reported.
+ *
+ * A file replaced by rename (another program's atomic write) leaves fs.watch on the old
+ * inode, so a 'rename' event re-arms it on the new file.
  */
 export function watchJsonFile(
   filePath: string,
   label: string,
   onExternalChange: (value: unknown) => void,
   pollIntervalMs = JSON_FILE_POLL_INTERVAL_MS,
+  {
+    onRemoved,
+    onUnparseable,
+  }: { onRemoved?: () => void; onUnparseable?: (err: unknown) => void } = {},
 ): JsonFileWatcher {
   let lastMtime = 0;
   let fsWatcher: fs.FSWatcher | null = null;
@@ -81,10 +90,24 @@ export function watchJsonFile(
     if (disposed) return;
     try {
       const mtime = currentMtime();
-      if (mtime === null || mtime <= lastMtime) return;
+      if (mtime === null) {
+        if (lastMtime === 0) return;
+        lastMtime = 0;
+        console.log(`[Pixel Agents] ${label} file removed`);
+        onRemoved?.();
+        return;
+      }
+      if (mtime <= lastMtime) return;
       lastMtime = mtime;
 
-      const value: unknown = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      let value: unknown;
+      try {
+        value = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+      } catch (err) {
+        if (!onUnparseable) throw err;
+        onUnparseable(err);
+        return;
+      }
       console.log(`[Pixel Agents] External ${label} change detected`);
       onExternalChange(value);
     } catch (err) {
@@ -96,7 +119,13 @@ export function watchJsonFile(
     if (disposed || fsWatcher) return;
     try {
       if (!fs.existsSync(filePath)) return;
-      fsWatcher = fs.watch(filePath, () => {
+      fsWatcher = fs.watch(filePath, (eventType) => {
+        if (eventType === 'rename') {
+          // replaced or removed: this watcher follows the old inode, so re-arm on the path
+          fsWatcher?.close();
+          fsWatcher = null;
+          startFsWatch();
+        }
         checkForChange();
       });
       fsWatcher.on('error', (err) => {

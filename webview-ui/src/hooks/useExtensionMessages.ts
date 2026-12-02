@@ -8,6 +8,7 @@ import { castStore } from '../characters/castStore.js';
 import { startOfficeSync } from '../characters/officeSprites.js';
 import { setRoleAgents } from '../characters/roleAgents.js';
 import { cardOrderOf } from '../components/cardBar.js';
+import { handleGoalsMessage } from '../goals/goalsStore.js';
 import { playDoneSound, playPermissionSound, setSoundEnabled } from '../notificationSound.js';
 import { clearAgentRecency, setAgentRecency } from '../office/agentRecency.js';
 import { applyAgentStatus } from '../office/agentStatusMessage.js';
@@ -388,6 +389,8 @@ export function useExtensionMessages(
       applyPendingAckMessage(msg);
       // Usage bars (usage/usageStore.ts): the bridge's state and the plan usage.
       if (handleUsageMessage(msg)) return;
+      // Goals panel (goals/goalsStore.ts): goals.json as the server last read it.
+      if (handleGoalsMessage(msg)) return;
       // The cast (characters/castMessages.ts): profiles, items, looks, external sprites.
       if (handleCastMessage(msg, os)) return;
 
