@@ -1,16 +1,18 @@
 /**
  * When the user last prompted each agent and when the agent last did
  * something (`agentRecency`, read by the server off the transcript), outside
- * React for useSyncExternalStore. The card's recency ring and the age after
- * its "Idle" are read from them at render time; the card list already
- * re-renders every CARD_ACTIVITY_REFRESH_MS, so nothing here keeps a timer.
- * The readings (recencyLevel, idleAgeText, withIdleAge) are pure.
+ * React for useSyncExternalStore. An idle card's status dot opacity and the
+ * age after its "Idle" are read from them at render time; the card list
+ * already re-renders every CARD_ACTIVITY_REFRESH_MS, so nothing here keeps a
+ * timer. The readings (recencyLevel, idleDotOpacity, idleAgeText,
+ * withIdleAge) are pure.
  */
 
 import {
-  RECENCY_RING_HORIZON_MS,
-  RECENCY_RING_LEVELS,
-  RECENCY_RING_SCALE_MS,
+  RECENCY_DOT_MIN_OPACITY,
+  RECENCY_HORIZON_MS,
+  RECENCY_LEVELS,
+  RECENCY_SCALE_MS,
 } from '../constants.js';
 import { IDLE_TEXT } from './activityText.js';
 
@@ -65,21 +67,30 @@ function isTime(value: unknown): value is number {
 }
 
 /**
- * The recency ring's strength for the time since the user's last prompt, in
- * whole steps of 1/RECENCY_RING_LEVELS: 1 - ln(1 + t/scale) / ln(1 + horizon/scale),
- * rounded to the nearest step but never below the first one before the
- * horizon, 0 (no ring) at or past it, or with no prompt known. A time in the
- * future (another clock) reads as now.
+ * How recent the user's last prompt is, in whole steps of 1/RECENCY_LEVELS:
+ * 1 - ln(1 + t/scale) / ln(1 + horizon/scale), rounded to the nearest step
+ * but never below the first one before the horizon, 0 at or past it, or with
+ * no prompt known. A time in the future (another clock) reads as now.
  */
 export function recencyLevel(sincePromptMs: number | undefined): number {
   if (sincePromptMs === undefined || !Number.isFinite(sincePromptMs)) return 0;
   const t = Math.max(0, sincePromptMs);
-  if (t >= RECENCY_RING_HORIZON_MS) return 0;
+  if (t >= RECENCY_HORIZON_MS) return 0;
   const strength =
-    1 -
-    Math.log1p(t / RECENCY_RING_SCALE_MS) /
-      Math.log1p(RECENCY_RING_HORIZON_MS / RECENCY_RING_SCALE_MS);
-  return Math.max(1, Math.round(strength * RECENCY_RING_LEVELS));
+    1 - Math.log1p(t / RECENCY_SCALE_MS) / Math.log1p(RECENCY_HORIZON_MS / RECENCY_SCALE_MS);
+  return Math.max(1, Math.round(strength * RECENCY_LEVELS));
+}
+
+/**
+ * An idle card's status dot opacity for the time since the user's last
+ * prompt: recencyLevel's strength, never below RECENCY_DOT_MIN_OPACITY (the
+ * agent is still alive, however long ago it was spoken to). With no prompt
+ * known it is full, as the dot was before recency, so a card does not dim
+ * while its first agentRecency is on its way.
+ */
+export function idleDotOpacity(sincePromptMs: number | undefined): number {
+  if (sincePromptMs === undefined || !Number.isFinite(sincePromptMs)) return 1;
+  return Math.max(RECENCY_DOT_MIN_OPACITY, recencyLevel(sincePromptMs) / RECENCY_LEVELS);
 }
 
 const MINUTE_MS = 60_000;

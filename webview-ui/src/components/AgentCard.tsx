@@ -7,7 +7,6 @@ import {
   AGENT_CARD_LABEL_WIDTH_PX,
   CARD_CONTEXT_BAR_HEIGHT_PX,
   CARD_MUGSHOT_CROP_TOP_ROW,
-  RECENCY_RING_LEVELS,
 } from '../constants.js';
 import {
   backgroundSessionOf,
@@ -85,10 +84,10 @@ interface AgentCardProps {
   /** What the agent is doing (office/activityText.ts): the label's second
    *  line, and the tooltip's last. */
   activity: string;
-  /** How recently the user prompted the agent (office/agentRecency.ts
-   *  recencyLevel, 0 to RECENCY_RING_LEVELS): the ring round the mug shot,
-   *  still, at that strength; none at 0. The pending ring wins over it. */
-  recencyLevel?: number;
+  /** The status dot's opacity while the agent is idle, from how recently
+   *  the user prompted it (office/agentRecency.ts idleDotOpacity); any other
+   *  status draws the dot full. */
+  idleDotOpacity?: number;
   /** Draw the session's name and the activity left of the mug shot (the
    *  desktop column; the phone row has no room and keeps them in the tooltip). */
   showLabel?: boolean;
@@ -120,7 +119,7 @@ export function AgentCard({
   appearance,
   status,
   activity,
-  recencyLevel = 0,
+  idleDotOpacity = 1,
   showLabel = false,
   close = 'shown',
   onSelect,
@@ -177,25 +176,13 @@ export function AgentCard({
         />
         {/* A ring round the mug shot until the user acknowledges the agent,
             drawn over the context bar along the card's foot, which would
-            otherwise hide its bottom edge. Otherwise the same ring, still,
-            as strong as the user's last prompt to it is recent. */}
-        {pending ? (
+            otherwise hide its bottom edge. */}
+        {pending && (
           <span
             className="absolute inset-0 z-10 pointer-events-none border-2 border-status-permission pending-ack-pulse"
             data-testid="card-pending-ack"
             data-pending={pending}
           />
-        ) : (
-          recencyLevel > 0 && (
-            // The same ring, still, as strong as the user's last prompt is
-            // recent (no transition: it steps a few times a day).
-            <span
-              className="absolute inset-0 z-10 pointer-events-none border-2 border-status-permission"
-              style={{ opacity: recencyLevel / RECENCY_RING_LEVELS }}
-              data-testid="card-recency"
-              data-recency-level={recencyLevel}
-            />
-          )
         )}
         {/* The skull, over the mug shot's top-left corner (the × has the
             top-right): stops the session, which runs in the background. */}
@@ -272,10 +259,17 @@ export function AgentCard({
           <PixelIcon name="close" className="translate-x-1" />
         </Button>
         {/* Lifted clear of the context bar along the card's foot; with no
-            status it keeps its place, invisible. */}
+            status it keeps its place, invisible. An idle agent's dot fades
+            with the time since the user's last prompt (no transition: it
+            steps a few times a day). */}
         <span
           className={`flex shrink-0 ${status ? STATUS_DOT[status] : 'invisible'}`}
-          style={{ marginBottom: CARD_CONTEXT_BAR_HEIGHT_PX + 3 }}
+          style={{
+            marginBottom: CARD_CONTEXT_BAR_HEIGHT_PX + 3,
+            opacity: status === 'idle' ? idleDotOpacity : 1,
+          }}
+          data-testid="card-status-dot"
+          data-status={status ?? undefined}
         >
           <PixelIcon name="dot" scale={1} />
         </span>

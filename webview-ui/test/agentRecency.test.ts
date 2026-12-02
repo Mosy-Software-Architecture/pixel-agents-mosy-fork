@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { RECENCY_RING_LEVELS } from '../src/constants.js';
+import { RECENCY_LEVELS } from '../src/constants.js';
 import { IDLE_TEXT } from '../src/office/activityText.js';
 import {
   agentRecency,
   clearAgentRecency,
   idleAgeText,
+  idleDotOpacity,
   recencyLevel,
   setAgentRecency,
   withIdleAge,
@@ -15,24 +16,24 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 
-describe('recencyLevel: the ring falls with the log of the time since the prompt', () => {
+describe('recencyLevel: falls with the log of the time since the prompt', () => {
   it("matches the ticket's points, in eighths", () => {
-    const pct = (t: number) => Math.round((recencyLevel(t) / RECENCY_RING_LEVELS) * 100);
-    expect(recencyLevel(0)).toBe(RECENCY_RING_LEVELS);
+    const pct = (t: number) => Math.round((recencyLevel(t) / RECENCY_LEVELS) * 100);
+    expect(recencyLevel(0)).toBe(RECENCY_LEVELS);
     expect(pct(5 * MIN)).toBe(88); // 89 %
     expect(pct(HOUR)).toBe(63); // 60 %
     expect(pct(6 * HOUR)).toBe(38); // 33 %
     expect(pct(DAY)).toBe(13); // 11 %
   });
 
-  it('keeps a faint ring until 48 h, then none', () => {
+  it('keeps the first step until 48 h, then none', () => {
     expect(recencyLevel(47 * HOUR)).toBe(1);
     expect(recencyLevel(48 * HOUR)).toBe(0);
     expect(recencyLevel(30 * DAY)).toBe(0);
   });
 
   it('never rises as time passes', () => {
-    let last = RECENCY_RING_LEVELS;
+    let last = RECENCY_LEVELS;
     for (let t = 0; t < 48 * HOUR; t += 7 * MIN) {
       const level = recencyLevel(t);
       expect(level).toBeLessThanOrEqual(last);
@@ -40,10 +41,32 @@ describe('recencyLevel: the ring falls with the log of the time since the prompt
     }
   });
 
-  it('no prompt known, no ring; a prompt in the future reads as now', () => {
+  it('no prompt known reads as none; a prompt in the future reads as now', () => {
     expect(recencyLevel(undefined)).toBe(0);
     expect(recencyLevel(Number.NaN)).toBe(0);
-    expect(recencyLevel(-5000)).toBe(RECENCY_RING_LEVELS);
+    expect(recencyLevel(-5000)).toBe(RECENCY_LEVELS);
+  });
+});
+
+describe("idleDotOpacity: an idle card's dot fades with the prompt's age, never below 25 %", () => {
+  it('follows recencyLevel in eighths while above the floor', () => {
+    expect(idleDotOpacity(0)).toBe(1);
+    expect(idleDotOpacity(5 * MIN)).toBe(7 / 8); // 89 %
+    expect(idleDotOpacity(HOUR)).toBe(5 / 8); // 60 %
+    expect(idleDotOpacity(6 * HOUR)).toBe(3 / 8); // 33 %
+  });
+
+  it('stops at 25 % from a day on, past the 48 h horizon too', () => {
+    expect(idleDotOpacity(DAY)).toBe(0.25); // 11 %, floored
+    expect(idleDotOpacity(47 * HOUR)).toBe(0.25);
+    expect(idleDotOpacity(48 * HOUR)).toBe(0.25);
+    expect(idleDotOpacity(30 * DAY)).toBe(0.25);
+  });
+
+  it('is full with no prompt known, and for a prompt in the future', () => {
+    expect(idleDotOpacity(undefined)).toBe(1);
+    expect(idleDotOpacity(Number.NaN)).toBe(1);
+    expect(idleDotOpacity(-5000)).toBe(1);
   });
 });
 
