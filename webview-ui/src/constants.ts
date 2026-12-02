@@ -969,3 +969,24 @@ export const MUSIC_VERSION_GAP_PX = 6;
 export const VERSION_LABEL_BOTTOM_PX = 10;
 /** The update notice / changelog tooltip, this far above the label's spot. */
 export const VERSION_NOTICE_ABOVE_PX = 34;
+
+// ── Goals panel (goals/, MOS-1065) ──────────────────────────
+/** The desktop column's width, open; shut, a strip of mini bars. */
+export const GOALS_PANEL_WIDTH_PX = 240;
+export const GOALS_PANEL_SHUT_WIDTH_PX = 28;
+/** The phone's panel, opened over the office from its tab on the left edge. */
+export const GOALS_PANEL_MOBILE_WIDTH_PX = 280;
+/** Height of an objective's bar (a key result's is the small one). */
+export const GOALS_BAR_HEIGHT_PX = 14;
+export const GOALS_KR_BAR_HEIGHT_PX = 8;
+/** The shut strip's mini bar per objective. */
+export const GOALS_MINI_BAR_WIDTH_PX = 6;
+export const GOALS_MINI_BAR_HEIGHT_PX = 40;
+/** Numbers older than this say so ("Updated 5h ago"): the sync stopped. */
+export const GOALS_STALE_MS = 3 * 60 * 60_000;
+/** How often the panel re-reads the clock for that age. */
+export const GOALS_TICK_MS = 60_000;
+/** Desktop: the column shut (remembered per browser). The phone always starts shut. */
+export const GOALS_PANEL_SHUT_KEY = 'pixel-agents.goalsPanelShut';
+/** The objectives whose key results are shown (remembered per browser). */
+export const GOALS_EXPANDED_KEY = 'pixel-agents.goalsExpanded';

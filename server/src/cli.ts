@@ -37,6 +37,7 @@ import {
 import { directoryTranscripts } from './conversations.js';
 import { listDirectories } from './directories.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
+import { watchGoals } from './goals.js';
 import { hostDirectory } from './hostDirectory.js';
 import { enableClaudeAgentsList } from './providers/hook/claude/claude.js';
 import {
@@ -327,6 +328,8 @@ async function main(): Promise<void> {
     (message) => store.broadcast(message),
     store,
   );
+  // goals.json is written by another tool: follow it for the goals panel.
+  const goalsWatcher = watchGoals((message) => store.broadcast({ ...message }));
 
   // ── Create server ──
   const server = new PixelAgentsServer();
@@ -585,6 +588,7 @@ async function main(): Promise<void> {
       // host: just disconnect; the agents keep running.
       await ptyManager.shutdown();
       characterProfilesWatcher.dispose();
+      goalsWatcher.dispose();
       stopUsagePolling();
       stopBackgroundWatch();
       stopMarksWatch();

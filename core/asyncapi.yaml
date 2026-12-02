@@ -125,6 +125,8 @@ components:
         - $ref: '#/components/schemas/UsageBridgeStatus'
         - $ref: '#/components/schemas/UsageLimits'
         - $ref: '#/components/schemas/CliUsage'
+        # Goals panel (the month's objectives)
+        - $ref: '#/components/schemas/GoalsLoaded'
         - $ref: '#/components/schemas/ExternalAssetDirectoriesUpdated'
         - $ref: '#/components/schemas/AreaMappingsLoaded'
         - $ref: '#/components/schemas/CardOrderLoaded'
@@ -980,6 +982,133 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/CliUsageEntry'
+
+    GoalsLoaded:
+      description: |
+        The objectives the goals panel shows, read from
+        ~/.pixel-agents/goals.json (written by another tool, never by the
+        office). Without `goals` there is no panel: the file is absent or does
+        not validate. The whole state each time: sent on connect, and again
+        whenever the file changes. Privileged connections only, like
+        `usageLimits`: it is the operator's own data.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: goalsLoaded
+        goals:
+          $ref: '#/components/schemas/Goals'
+
+    Goals:
+      description: |
+        goals.json as validated (core/src/goals.ts `parseGoals`): unknown
+        fields dropped, an optional field of the wrong type left out,
+        `progress` clamped to 0..1 and absent when there is no number yet.
+      type: object
+      additionalProperties: false
+      required: [title, updatedAt, objectives]
+      properties:
+        title:
+          type: string
+        period:
+          $ref: '#/components/schemas/GoalsPeriod'
+        source:
+          $ref: '#/components/schemas/GoalsSource'
+        updatedAt:
+          type: string
+          description: When the file's numbers were read (ISO 8601 date-time).
+        week:
+          $ref: '#/components/schemas/GoalsWeek'
+        objectives:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoalObjective'
+
+    GoalsPeriod:
+      description: The period the objectives cover (`start`/`end` as YYYY-MM-DD).
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label:
+          type: string
+        start:
+          type: string
+        end:
+          type: string
+
+    GoalsSource:
+      description: Where the objectives live (an http(s) link), e.g. Linear.
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        label:
+          type: string
+        url:
+          type: string
+
+    GoalsWeek:
+      description: The current week's commitments, one line under the title.
+      type: object
+      additionalProperties: false
+      required: [label]
+      properties:
+        label:
+          type: string
+        done:
+          type: number
+        total:
+          type: number
+        url:
+          type: string
+
+    GoalObjective:
+      description: One objective, with its key results.
+      type: object
+      additionalProperties: false
+      required: [id, title]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        lever:
+          type: string
+        progress:
+          type: number
+          description: Share done, 0..1. Absent when there is no number yet.
+        currentText:
+          type: string
+          description: What to show instead of a number (e.g. "pending").
+        keyResults:
+          type: array
+          items:
+            $ref: '#/components/schemas/GoalKeyResult'
+
+    GoalKeyResult:
+      description: One key result of an objective.
+      type: object
+      additionalProperties: false
+      required: [id, title]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        progress:
+          type: number
+          description: Share done, 0..1. Absent when there is no number yet.
+        current:
+          type: number
+        target:
+          type: number
+        unit:
+          type: string
+        currentText:
+          type: string
+          description: What to show instead of a number (e.g. "pending").
 
     HooksConsentRequest:
       description: |

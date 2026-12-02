@@ -45,6 +45,7 @@ import {
   listDirectories,
 } from './directories.js';
 import { collectDirectorySuggestions } from './directorySuggestions.js';
+import { goalsLoadedMessage } from './goals.js';
 import { hostDirectory } from './hostDirectory.js';
 import { readLayoutFromFile, writeLayoutToFile } from './layoutPersistence.js';
 import { getPaletteCount } from './paletteAssigner.js';
@@ -1040,9 +1041,10 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
       });
   }
 
-  // 4a-ter. Usage bars: the operator's account usage, privileged clients only.
+  // 4a-ter. Usage bars and the goals panel: the operator's own data, privileged clients only.
   if (ctx.privileged) {
     for (const message of usageSnapshotMessages()) send({ ...message });
+    send({ ...goalsLoadedMessage() });
   }
 
   // 4b. Directory→Area mappings (must arrive before existingAgents so the

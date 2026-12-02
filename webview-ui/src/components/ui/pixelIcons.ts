@@ -221,6 +221,17 @@ export const ICONS = {
     '..##....',
     '........',
   ],
+  // A flag on its pole: the goals panel.
+  goals: [
+    '##......',
+    '######..',
+    '#######.',
+    '######..',
+    '##......',
+    '#.......',
+    '#.......',
+    '#.......',
+  ],
   // `down` turned to point right: the same true triangle.
   next: [
     '..#.....',
