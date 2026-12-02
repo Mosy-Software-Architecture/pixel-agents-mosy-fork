@@ -5,6 +5,7 @@ import type { AgentStateStore } from './agentStateStore.js';
 import { launchSpawn, readCompletionNotices } from './backgroundSpawns.js';
 import { TEXT_IDLE_DELAY_MS, TOOL_DONE_DELAY_MS } from './constants.js';
 import { updateContextUsage } from './contextUsage.js';
+import { updateRecency } from './recency.js';
 import { updateSessionInfo } from './sessionInfo.js';
 import { hasInlineTeammates, hasPromotedBackgroundAgent } from './teamUtils.js';
 import {
@@ -583,6 +584,9 @@ export function processTranscriptLine(
         }
       }
     }
+
+    // -- When the user last prompted it and it last did something (the card) --
+    updateRecency(agent, record, hookProvider);
   } catch {
     // Ignore malformed lines
   }

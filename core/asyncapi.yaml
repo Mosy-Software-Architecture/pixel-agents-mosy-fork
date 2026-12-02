@@ -144,6 +144,8 @@ components:
         - $ref: '#/components/schemas/ResumeRedirected'
         # Done marks (session-marks.json)
         - $ref: '#/components/schemas/AgentSessionMarks'
+        # Recency (the card's ring and idle age)
+        - $ref: '#/components/schemas/AgentRecency'
         # Diagnostics
         - $ref: '#/components/schemas/AgentDiagnostics'
       discriminator: type
@@ -1637,6 +1639,31 @@ components:
           description: Map of agent ID (string) to its session and mark.
           additionalProperties:
             $ref: '#/components/schemas/AgentSessionMark'
+
+    AgentRecency:
+      description: >-
+        When the user last prompted an agent's session and when the agent
+        last did something (model output, a tool's result or progress, a
+        turn's end), read from its transcript. The card rings its mug shot
+        brighter the more recently the user spoke to it, and puts the age of
+        the agent's last activity after its "Idle". Each message is the whole
+        state: an absent field is not known. Sent when the user prompts, when
+        the agent's activity moves (during a turn at most once a minute) and
+        on every connect; not sent while neither is known.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: agentRecency
+        id:
+          type: integer
+        promptAt:
+          type: number
+          description: The user's newest prompt, in ms since the epoch.
+        activityAt:
+          type: number
+          description: The agent's newest activity, in ms since the epoch.
 
     AgentSessionMark:
       type: object

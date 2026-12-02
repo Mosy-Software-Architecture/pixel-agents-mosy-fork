@@ -61,6 +61,7 @@ export type ServerMessage =
   | AgentSessionStopFailed
   | ResumeRedirected
   | AgentSessionMarks
+  | AgentRecency
   | AgentDiagnostics;
 
 export type ClientMessage =
@@ -678,6 +679,13 @@ export interface AgentSessionMark {
   sessionId: string;
   done?: boolean;
   remote?: boolean;
+}
+
+export interface AgentRecency {
+  type: 'agentRecency';
+  id: number;
+  promptAt?: number;
+  activityAt?: number;
 }
 
 export interface AgentDiagnostics {

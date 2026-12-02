@@ -1,4 +1,5 @@
 import type { AgentStateStore } from './agentStateStore.js';
+import { recencyMessage } from './recency.js';
 import { sessionInfoMessage } from './sessionInfo.js';
 import { hasPromotedBackgroundAgent } from './teamUtils.js';
 
@@ -12,6 +13,7 @@ import { hasPromotedBackgroundAgent } from './teamUtils.js';
  * 4. Waiting or active status
  * 5. Context usage
  * 6. Session name and colour
+ * 7. When the user last prompted it and it last did something
  */
 export function resendAgentActivity(
   send: (message: Record<string, unknown>) => void,
@@ -104,6 +106,11 @@ export function resendAgentActivity(
     const info = agent.sessionInfo;
     if ((info && (info.title || info.color || info.agentSetting)) || agent.remoteHost) {
       send(sessionInfoMessage(id, info ?? {}, agent));
+    }
+
+    // 7. Recency (the card's ring and idle age)
+    if (agent.recency && (agent.recency.promptAt || agent.recency.activityAt)) {
+      send(recencyMessage(id, agent.recency));
     }
   }
 }

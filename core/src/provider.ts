@@ -225,6 +225,17 @@ export interface TranscriptSpan {
   cleared?: boolean;
 }
 
+/** When the user last spoke to a session and when its agent last did
+ *  something (HookProvider.transcriptRecency, recencyFromRecord): the agent
+ *  card's ring and the age after its "Idle". Both in ms since the epoch. */
+export interface TranscriptRecency {
+  /** The newest prompt the user typed (Claude: isUserPrompt's rule). */
+  promptAt?: number;
+  /** The newest record the agent wrote: model output, a tool's result or
+   *  progress, a turn's end. Not the user's own text. */
+  activityAt?: number;
+}
+
 /** A session started in the CLI's background service
  *  (HookProvider.startBackgroundSession). */
 export interface BackgroundSessionStart {
@@ -416,6 +427,13 @@ export interface HookProvider {
    *  was not running to the one that continues it (supersededSessions.ts).
    *  Undefined = no such links are inferred. */
   transcriptSpan?(transcriptPath: string): TranscriptSpan;
+  /** When the user last prompted the session and when its agent last did
+   *  something, read backwards from the transcript's end (an agent adopted
+   *  or restored mid-session is watched from its end). Undefined = the cards
+   *  show neither. */
+  transcriptRecency?(transcriptPath: string): TranscriptRecency;
+  /** The same, from one freshly read record: what it moves, if anything. */
+  recencyFromRecord?(record: unknown): TranscriptRecency | null;
   /** Sessions the user marked done (Claude: $CLAUDE_CONFIG_DIR/session-marks.json,
    *  shared with other tools that mark sessions). Undefined = this CLI keeps
    *  no such marks. */

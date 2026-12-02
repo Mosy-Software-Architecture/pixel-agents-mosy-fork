@@ -38,6 +38,7 @@ import { conversationTitle, sessionInfo, sessionInfoFromRecord } from './convers
 import { liveSessions, mergeLiveSessions } from './liveSessions.js';
 import { startsNoTurn } from './localCommands.js';
 import { nestedSessionDirs, transcriptCwd } from './nestedSessions.js';
+import { recencyFromRecord, transcriptRecency } from './recency.js';
 import { isInheritedClaudeSessionEnv } from './sessionEnv.js';
 import { claudeSessionMarks } from './sessionMarks.js';
 import { transcriptSpan } from './transcriptSpan.js';
@@ -464,6 +465,8 @@ export const claudeProvider: HookProvider = {
   },
   stopBackgroundSession: (backgroundId) => stopBackgroundSession(backgroundId, cliRunner),
   transcriptSpan,
+  transcriptRecency: (transcriptPath) => transcriptRecency(transcriptPath),
+  recencyFromRecord,
   sessionMarks: claudeSessionMarks,
 
   team: claudeTeamProvider,

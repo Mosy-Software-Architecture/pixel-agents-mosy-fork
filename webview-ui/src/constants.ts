@@ -622,6 +622,15 @@ export const ROSTER_HOVER_CLOSE_DELAY_MS = 250;
 export const CARD_SCROLL_INTO_VIEW_MARGIN_PX = 8;
 /** How often the agent cards re-read their activity line. */
 export const CARD_ACTIVITY_REFRESH_MS = 500;
+/** The card's recency ring (office/agentRecency.ts): its strength falls with
+ *  the log of the time since the user's last prompt, from full at 0 to none
+ *  at RECENCY_RING_HORIZON_MS; RECENCY_RING_SCALE_MS sets how fast it drops
+ *  at first (5 min: 89 %, 1 h: 60 %, 6 h: 33 %, 24 h: 11 %). */
+export const RECENCY_RING_SCALE_MS = 5 * 60_000;
+export const RECENCY_RING_HORIZON_MS = 48 * 60 * 60_000;
+/** The strengths the ring takes (its opacity in steps of 1/8), so a card
+ *  restyles a handful of times a day, not every refresh. */
+export const RECENCY_RING_LEVELS = 8;
 /** How long a card's skull stays armed after its first press: a second press
  *  within it stops the session, after it the skull rests again. */
 export const STOP_SESSION_ARM_MS = 4_000;

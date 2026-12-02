@@ -308,6 +308,12 @@ export const BACKGROUND_SESSION_AGENTS_CHECK_MS = 10_000;
  *  it at once. */
 export const SESSION_MARKS_CHECK_MS = 10_000;
 
+// ── Recency (recency.ts) ──
+/** During a turn, the agent's newest activity time reaches the office at most
+ *  this often (the card shows the turn's activity then, not an idle age); a
+ *  new prompt, and any activity outside a turn, reach it at once. */
+export const RECENCY_SEND_MIN_GAP_MS = 60_000;
+
 // ── Superseded transcripts (supersededSessions.ts) ──
 /** How often the CLI's live processes are checked for one that switched
  *  session (a `/clear`, or a `/resume` in the same process). */
