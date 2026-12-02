@@ -9,6 +9,7 @@ import { startOfficeSync } from '../characters/officeSprites.js';
 import { setRoleAgents } from '../characters/roleAgents.js';
 import { cardOrderOf } from '../components/cardBar.js';
 import { playDoneSound, playPermissionSound, setSoundEnabled } from '../notificationSound.js';
+import { clearAgentRecency, setAgentRecency } from '../office/agentRecency.js';
 import { applyAgentStatus } from '../office/agentStatusMessage.js';
 import { clearStop, setBackgroundSessions, stopFailed } from '../office/backgroundSessions.js';
 import { clearAgentContextUsed, setAgentContextUsed } from '../office/contextGauge.js';
@@ -316,6 +317,7 @@ export function useExtensionMessages(
       os.removeAgent(id);
       clearAgentContextUsed(id);
       clearAgentSessionInfo(id);
+      clearAgentRecency(id);
       clearPendingAck(id);
       clearStop(id);
     };
@@ -954,6 +956,12 @@ export function useExtensionMessages(
           agentSetting: msg.agentSetting as string | undefined,
           host: msg.host as string | undefined,
           service: msg.remoteKind === 'service',
+        });
+      } else if (msg.type === 'agentRecency') {
+        // The card's recency ring and idle age (office/agentRecency.ts).
+        setAgentRecency(msg.id as number, {
+          promptAt: msg.promptAt as number | undefined,
+          activityAt: msg.activityAt as number | undefined,
         });
       } else if (msg.type === 'agentBackgroundSessions') {
         // Whose card can stop its session (office/backgroundSessions.ts).

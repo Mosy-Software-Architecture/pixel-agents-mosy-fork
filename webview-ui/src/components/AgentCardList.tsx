@@ -1,7 +1,14 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { CARD_ACTIVITY_REFRESH_MS, CARD_SCROLL_INTO_VIEW_MARGIN_PX } from '../constants.js';
+import {
+  agentRecency,
+  agentRecencyVersion,
+  recencyLevel,
+  subscribeAgentRecency,
+  withIdleAge,
+} from '../office/agentRecency.js';
 import type { AgentAppearance, TabStatus } from './AgentCard.js';
 import { AgentCard } from './AgentCard.js';
 import { cardVariant, closeMode } from './cardBar.js';
@@ -80,11 +87,13 @@ export function AgentCardList({
   const { container, cardElement } = reorder;
 
   // The activity line also follows what no message announces (a finished
-  // turn's bubble fading), so the cards re-read it on a timer.
-  const [, setTick] = useState(0);
+  // turn's bubble fading, the idle age, the recency ring fading), so the
+  // cards re-read it on a timer.
+  const [now, setNow] = useState(() => Date.now());
+  useSyncExternalStore(subscribeAgentRecency, agentRecencyVersion);
   useEffect(() => {
     if (agentIds.length === 0) return;
-    const timer = setInterval(() => setTick((n) => n + 1), CARD_ACTIVITY_REFRESH_MS);
+    const timer = setInterval(() => setNow(Date.now()), CARD_ACTIVITY_REFRESH_MS);
     return () => clearInterval(timer);
   }, [agentIds.length]);
 
@@ -106,6 +115,7 @@ export function AgentCardList({
           focusedId: focusedAgentId,
         });
         const lifted = reorder.draggingId === agentId;
+        const recency = agentRecency(agentId);
         return (
           <div
             key={agentId}
@@ -121,7 +131,10 @@ export function AgentCardList({
               variant={variant}
               appearance={getAppearance(agentId)}
               status={statusFor(agentId)}
-              activity={activityFor(agentId)}
+              activity={withIdleAge(activityFor(agentId), recency?.activityAt, now)}
+              recencyLevel={recencyLevel(
+                recency?.promptAt === undefined ? undefined : now - recency.promptAt,
+              )}
               showLabel={showLabels}
               close={closeMode(variant, closeOnlyWhenActive)}
               onSelect={onSelect}

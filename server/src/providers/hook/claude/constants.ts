@@ -198,6 +198,10 @@ export const CLAUDE_PROJECTS_DIR_NAME = 'projects';
 /** A marked session's transcript is read backwards from its end looking for a
  *  user prompt after the mark, at most this far (past it the mark holds). */
 export const SESSION_MARK_SCAN_MAX_BYTES = 8 * 1024 * 1024;
+/** An agent's transcript is read backwards from its end for its newest user
+ *  prompt and agent record (recency.ts, the card's ring and idle age), at
+ *  most this far. */
+export const RECENCY_SCAN_MAX_BYTES = 8 * 1024 * 1024;
 /** How old the session id → transcript index may get before a session it
  *  doesn't know makes it read the projects directory again. */
 export const SESSION_MARKS_INDEX_MAX_AGE_MS = 5_000;

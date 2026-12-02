@@ -8,7 +8,6 @@ import { watchJsonFile, writeJsonAtomic } from '../../../jsonFileWatcher.js';
 import {
   CLAUDE_CONFIG_DIR_ENV,
   CLAUDE_PROJECTS_DIR_NAME,
-  CONVERSATION_TITLE_SCAN_BYTES,
   NOT_A_PROMPT_ORIGINS,
   NOT_A_PROMPT_PREFIXES,
   SESSION_MARK_SCAN_MAX_BYTES,
@@ -17,6 +16,7 @@ import {
   SESSION_MARKS_INDEX_MAX_AGE_MS,
   SESSION_MARKS_VERSION,
 } from './constants.js';
+import { linesFromEnd } from './linesFromEnd.js';
 
 /**
  * Done marks: $CLAUDE_CONFIG_DIR/session-marks.json (else ~/.claude/), shared
@@ -123,7 +123,7 @@ export function isUserPrompt(record: unknown): boolean {
 }
 
 /** When a record was written (ms), if it says. */
-function recordTime(record: Record<string, unknown>): number | undefined {
+export function recordTime(record: Record<string, unknown>): number | undefined {
   if (typeof record.timestamp !== 'string') return undefined;
   const ms = Date.parse(record.timestamp);
   return Number.isFinite(ms) ? ms : undefined;
@@ -184,53 +184,13 @@ export function userPromptAfter(
   if (hit && hit.size === stat.size && hit.mtimeMs === stat.mtimeMs && hit.afterMs === afterMs) {
     return hit.found;
   }
-  const found = scanBackwards(transcript, stat.size, afterMs, maxBytes);
+  const found = scanBackwards(transcript, afterMs, maxBytes);
   promptCache.set(transcript, { size: stat.size, mtimeMs: stat.mtimeMs, afterMs, found });
   return found;
 }
 
-function scanBackwards(
-  transcript: string,
-  size: number,
-  afterMs: number,
-  maxBytes: number,
-): boolean {
-  let fd: number;
-  try {
-    fd = fs.openSync(transcript, 'r');
-  } catch {
-    return false;
-  }
-  try {
-    let end = size;
-    // The start of the earliest line read so far, cut by the chunk's edge.
-    let carry = Buffer.alloc(0);
-    while (end > 0 && size - end < maxBytes) {
-      const start = Math.max(0, end - CONVERSATION_TITLE_SCAN_BYTES);
-      const chunk = Buffer.alloc(end - start);
-      const read = fs.readSync(fd, chunk, 0, chunk.length, start);
-      let buf = Buffer.concat([chunk.subarray(0, read), carry]);
-      if (start > 0) {
-        const firstBreak = buf.indexOf(0x0a);
-        if (firstBreak === -1) {
-          carry = buf;
-          end = start;
-          continue;
-        }
-        carry = buf.subarray(0, firstBreak);
-        buf = buf.subarray(firstBreak + 1);
-      }
-      const lines = buf.toString('utf8').split('\n').reverse();
-      const answer = promptAfterIn(lines, afterMs);
-      if (answer !== undefined) return answer;
-      end = start;
-    }
-    return false;
-  } catch {
-    return false;
-  } finally {
-    fs.closeSync(fd);
-  }
+function scanBackwards(transcript: string, afterMs: number, maxBytes: number): boolean {
+  return promptAfterIn(linesFromEnd(transcript, maxBytes), afterMs) ?? false;
 }
 
 /** Every top-level transcript under <config>/projects, by session id. */

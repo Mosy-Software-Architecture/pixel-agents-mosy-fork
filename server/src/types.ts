@@ -1,6 +1,6 @@
 import type * as vscode from 'vscode';
 
-import type { SessionInfo } from '../../core/src/provider.js';
+import type { SessionInfo, TranscriptRecency } from '../../core/src/provider.js';
 import type { BackgroundSpawns } from './backgroundSpawns.js';
 
 export interface AgentState {
@@ -90,6 +90,14 @@ export interface AgentState {
   /** What the CLI records about the session: the name and colour the user
    *  gave it, its agent setting. Read from the transcript, never persisted. */
   sessionInfo?: SessionInfo;
+
+  // -- Recency (server/src/recency.ts) --
+  /** When the user last prompted the session and when the agent last did
+   *  something, from its transcript. Never persisted. */
+  recency?: TranscriptRecency;
+  /** What the office was last told (agentRecency) and when (ms), so a
+   *  working agent's every record is not a message. */
+  recencySent?: TranscriptRecency & { sentAt: number };
 
   // -- Agent Teams --
   teamName?: string;
