@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/standalone';
 import { arrangeNextClaudeInvocation, claudeScenario } from '../../helpers/mock-claude';
+import { agentCard } from '../../helpers/office';
 import { getLaunchDrawer } from '../../helpers/webview';
 
 // Profile edits reach characters.json only when the view's Save is pressed.
@@ -241,7 +242,7 @@ test.describe('Standalone / roles in the roster', () => {
     },
   });
 
-  test('a role card comes first, launches as that agent in its character, and its copy is told apart @area:standalone', async ({
+  test('a role card comes first, launches as that agent in its character, and its copy takes the original look when the original closes @area:standalone', async ({
     page,
     standalone,
   }) => {
@@ -290,5 +291,11 @@ test.describe('Standalone / roles in the roster', () => {
       { palette: 3, repeat: 0 },
       { palette: 3, repeat: 1 },
     ]);
+
+    // The original closes: the copy, now the only one of its role, wears the
+    // character as designed (MOS-1059).
+    await agentCard(page, 1).locator('button[title="Close agent"]').click();
+    await expect(agentCard(page, 1)).toHaveCount(0);
+    await expect.poll(looks).toEqual([{ palette: 3, repeat: 0 }]);
   });
 });

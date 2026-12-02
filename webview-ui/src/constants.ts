@@ -760,6 +760,16 @@ export const CAST_HISTORY = { mergeMs: 500, limit: 100 } as const;
 export const REPEAT_CLOTHES_HUES = [0, 220, 120, 55, 275, 185, 320, 28, 90, 245, 160, 340] as const;
 /** Saturation (0-100) a repeat's clothes are colorized at, keeping each piece's shading. */
 export const REPEAT_CLOTHES_SATURATION = 70;
+/** A role's copies (characters/repeatClothes.ts `withRepeatTop`) change only the piece worn
+ *  on top: to a REPEAT_CLOTHES_HUES colour at least this many degrees from the piece's own
+ *  hue, as a swatch of this saturation and lightness (0-1) fitted to the piece's shading. The
+ *  piece's own hue is read from its pixels within ROLE_COPY_TONE_RANGE (lightness 0-1: the
+ *  outline and the glints carry no colour); a mean saturation under
+ *  ROLE_COPY_ACHROMATIC_SATURATION reads as no colour, so every hue stands apart from it. */
+export const ROLE_COPY_MIN_HUE_GAP = 60;
+export const ROLE_COPY_SWATCH = { s: 0.7, l: 0.5 } as const;
+export const ROLE_COPY_TONE_RANGE = [0.08, 0.92] as const;
+export const ROLE_COPY_ACHROMATIC_SATURATION = 0.15;
 
 // ── Pixel icons ─────────────────────────────────────────────
 /** Screen pixels per icon pixel (whole number, so the icon stays crisp). */

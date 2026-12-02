@@ -44,7 +44,7 @@ for i, p in enumerate(json.load(open(os.path.expanduser('~/.pixel-agents/charact
     print(i, p.get('id'), p.get('name') or '(no name: use the id)')"
 ```
 
-A character with no name can only be named by its id. An entry whose character is not in the cast is not shown. Give each role its own character: copies of a role's character keep their clothes and are told apart by the hat (a cap when the character has none), and that applies to every copy of that character, whoever launched it.
+A character with no name can only be named by its id. An entry whose character is not in the cast is not shown. Give each role its own character: copies of a role's character keep their clothes but for the piece worn on top (the jacket, else the outfit, else the top), which each copy wears in its own colour, and that applies to every copy of that character, whoever launched it. The oldest agent wearing it is always the one drawn as designed.
 
 ## 3. Add the entry
 

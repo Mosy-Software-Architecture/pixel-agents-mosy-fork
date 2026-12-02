@@ -72,6 +72,7 @@ import {
   hookProviders,
 } from '../../server/src/providers/index.js';
 import { recentCharactersMessage, recordCharacterUse } from '../../server/src/recentCharacters.js';
+import { watchRoleCopies } from '../../server/src/roleCopies.js';
 import { PixelAgentsServer } from '../../server/src/server.js';
 import {
   applyUsageBridgeChoice,
@@ -139,6 +140,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   private characterProfilesWatcher: { dispose(): void }; // characters.json, shared cross-process
   /** Stops this process's usage endpoint poller (usageLimits.startUsagePolling). */
   private readonly stopUsagePolling: () => void;
+  private readonly stopRoleCopies: () => void;
   /** The panel's hold on that poller while it is open (the webview is privileged). */
   private releaseUsagePolling: (() => void) | null = null;
 
@@ -181,6 +183,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     // With Usage Bars on, the account usage endpoint is read now and then
     // every minute while the panel is open.
     this.stopUsagePolling = startUsagePolling((m) => this.store.broadcast({ ...m }));
+    // A role's oldest agent alive wears its character as designed; the rest are its copies.
+    this.stopRoleCopies = watchRoleCopies(this.store);
 
     setTerminalAdapter(new VscodeTerminalAdapter());
 
@@ -1238,6 +1242,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
 
   dispose() {
     this.stopUsagePolling();
+    this.stopRoleCopies();
     this.releaseUsagePolling?.();
     this.releaseUsagePolling = null;
     this.pixelAgentsServer?.stop();
