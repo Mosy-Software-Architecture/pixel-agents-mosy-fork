@@ -1,3 +1,4 @@
+import type { StateAdapter } from '../../core/src/adapter.js';
 import type { AgentLook } from '../../core/src/messages.js';
 import { rosterPick } from '../../core/src/paletteUtils.js';
 import type { AgentStateStore } from './agentStateStore.js';
@@ -48,6 +49,22 @@ export function dressAgent(
     changed.push(follower);
   }
 
+  const seats = persistAgentLooks(store, changed);
+  recordConversationLooks(
+    store,
+    Object.fromEntries(changed.map((a) => [String(a.id), { seatId: seats[String(a.id)]?.seatId }])),
+  );
+  return changed.map((a) => ({ id: a.id, palette: a.palette!, repeat: a.repeat ?? 0 }));
+}
+
+/**
+ * Persist the looks of `changed` where an agent's look lives besides the agent: the saved
+ * agents and their saved seats. Returns the seats as saved.
+ */
+export function persistAgentLooks(
+  store: AgentStateStore,
+  changed: readonly AgentState[],
+): ReturnType<StateAdapter['loadSeats']> {
   store.persist();
   const adapter = store.getAdapter();
   const seats = adapter?.loadSeats() ?? {};
@@ -60,11 +77,7 @@ export function dressAgent(
     seatsChanged = true;
   }
   if (seatsChanged) adapter?.saveSeats(seats);
-  recordConversationLooks(
-    store,
-    Object.fromEntries(changed.map((a) => [String(a.id), { seatId: seats[String(a.id)]?.seatId }])),
-  );
-  return changed.map((a) => ({ id: a.id, palette: a.palette!, repeat: a.repeat ?? 0 }));
+  return seats;
 }
 
 /** What a host must supply to dispatch `setAgentCharacter`. */
