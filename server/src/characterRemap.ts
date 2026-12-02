@@ -1,6 +1,11 @@
 import type { AgentLook } from '../../core/src/messages.js';
 import type { AgentStateStore } from './agentStateStore.js';
-import { readConfig, withDirectoryCharacters, writeConfig } from './configPersistence.js';
+import {
+  readConfig,
+  type UserDirectory,
+  withDirectoryCharacters,
+  writeConfig,
+} from './configPersistence.js';
 import { remapConversationLooks } from './conversations.js';
 import { assignPaletteIfNeeded } from './paletteAssigner.js';
 import type { AgentState } from './types.js';
@@ -90,13 +95,18 @@ export function remapSharedCharacterRefs(remap: PaletteRemap): boolean {
   // readConfig hands back canonical entries, so an entry changes exactly when
   // its list does (withDirectoryCharacters then drops an emptied list's order).
   let changed = false;
-  cfg.directories = cfg.directories.map((d) => {
+  const remapDirectory = (d: UserDirectory): UserDirectory => {
     if (!d.characters) return d;
     const characters = remapList(d.characters, remap);
     if (sameList(characters, d.characters)) return d;
     changed = true;
     return withDirectoryCharacters(d, { ...d, characters });
-  });
+  };
+  cfg.directories = cfg.directories.map(remapDirectory);
+  // A remote host's Directories hold defaults too (MOS-1057).
+  cfg.remoteHosts = cfg.remoteHosts.map((host) =>
+    host.directories ? { ...host, directories: host.directories.map(remapDirectory) } : host,
+  );
   const recent = remapList(cfg.recentCharacters, remap);
   if (!sameList(recent, cfg.recentCharacters)) changed = true;
   cfg.recentCharacters = recent;

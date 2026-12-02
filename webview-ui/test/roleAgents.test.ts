@@ -1,7 +1,7 @@
 /**
  * Agents with a role (config.json `agents`): the list's rules, the roster's
- * role cards, the card's label, and the copies of a role's character, told
- * apart by the hat alone.
+ * role cards and the card's label. How a role's copies look is in
+ * characterRenderer.test.ts (it needs the wardrobe).
  *
  * Run with: npm test
  */
@@ -11,17 +11,11 @@ import { describe, expect, it } from 'vitest';
 import type { CharacterProfile } from '../../core/src/characterProfiles.js';
 import { parseRoleAgents, roleAgentFor, sameAgent } from '../../core/src/roleAgents.js';
 import {
-  DEFAULT_REPEAT_HAT,
-  withRepeatClothes,
-  withRepeatHat,
-} from '../src/characters/repeatClothes.js';
-import {
   roleCharacterIds,
   roleCharacterIndex,
   roleLabel,
   rosterRoles,
 } from '../src/characters/roleAgents.js';
-import { REPEAT_CLOTHES_HUES } from '../src/constants.js';
 import { sessionName } from '../src/office/sessionLabel.js';
 
 const profile = (id: string, name: string, extra: Partial<CharacterProfile> = {}) =>
@@ -96,32 +90,5 @@ describe('the roster and the cards', () => {
     expect(sessionName(7, 'Fix the seats', 'Lead')).toBe('Lead · Fix the seats');
     expect(sessionName(7, undefined, 'Lead')).toBe('Lead');
     expect(sessionName(7, undefined)).toBe('Agent 7');
-  });
-});
-
-describe("a role's copies", () => {
-  const suit = profile('char-0', 'Suit', {
-    hat: 'badge_cap',
-    colors: { top: { h: 200, s: 40, b: 0, c: 0 }, hat: { h: 10, s: 20, b: -5, c: 3 } },
-  } as Partial<CharacterProfile>);
-
-  it('keep the clothes and wear the hat in the copy colour', () => {
-    const second = withRepeatHat(suit, 1);
-    expect(second.colors?.top).toEqual(suit.colors?.top);
-    expect(second.hat).toBe('badge_cap');
-    expect(second.colors?.hat).toMatchObject({ h: REPEAT_CLOTHES_HUES[0], b: -5, c: 3 });
-    expect(withRepeatHat(suit, 2).colors?.hat?.h).toBe(REPEAT_CLOTHES_HUES[1]);
-  });
-
-  it('put a hat on a character with none, and leave the first copy as designed', () => {
-    const bare = profile('char-1', 'Dress');
-    expect(withRepeatHat(bare, 0)).toBe(bare);
-    expect(withRepeatHat(bare, 1).hat).toBe(DEFAULT_REPEAT_HAT);
-    expect(bare.hat).toBeUndefined();
-  });
-
-  it('differ from a plain copy, whose clothes all change colour', () => {
-    expect(withRepeatClothes(suit, 1).colors?.top?.h).toBe(REPEAT_CLOTHES_HUES[0]);
-    expect(withRepeatHat(suit, 1).colors?.top?.h).toBe(200);
   });
 });

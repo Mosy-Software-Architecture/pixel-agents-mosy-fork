@@ -31,7 +31,7 @@ const CONFIG_MARK = 'pixel-agents-config=';
 
 /** `directory` as the remote shell's `cd` argument: quoted, with `~` read as
  *  the remote home (a quoted `~` is not expanded). */
-function remoteDirectoryWord(directory: string): string {
+export function remoteDirectoryWord(directory: string): string {
   if (directory === '~') return '"$HOME"';
   if (directory.startsWith('~/')) return `"$HOME"/${shellQuote(directory.slice(2))}`;
   return shellQuote(directory);

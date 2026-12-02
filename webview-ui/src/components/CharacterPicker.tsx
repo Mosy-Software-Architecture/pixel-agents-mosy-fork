@@ -12,7 +12,9 @@ import { roleAgents, rosterRoles, subscribeRoleAgents } from '../characters/role
 import { SpriteCanvas } from '../characters/ui/SpriteCanvas.js';
 import { CHARACTER_ANIM_MS, CHARACTER_PICKER_SPRITE_SCALE } from '../constants.js';
 import { useDevicePixelRatio } from '../hooks/useDevicePixelRatio.js';
+import type { Directory } from '../hooks/useExtensionMessages.js';
 import { useLongPress } from '../hooks/useLongPress.js';
+import { LaunchDirectoryPicker } from './LaunchDirectoryPicker.js';
 import { LaunchHostPicker } from './LaunchHostPicker.js';
 import { PixelIcon } from './ui/PixelIcon.js';
 
@@ -277,6 +279,8 @@ interface PhoneCharacterPickerProps extends Omit<CharacterRowProps, 'className'>
   isOpen: boolean;
   /** The strip's root, for the caller's outside-press check. */
   containerRef: RefObject<HTMLDivElement | null>;
+  /** This machine's Directories (the folder row under the host picker). */
+  directories: Directory[];
 }
 
 /**
@@ -286,7 +290,12 @@ interface PhoneCharacterPickerProps extends Omit<CharacterRowProps, 'className'>
  * stays visible) and the strip slides out of it, behind the bar. Closed, it
  * is inert and lets presses through to the office.
  */
-export function PhoneCharacterPicker({ isOpen, containerRef, ...row }: PhoneCharacterPickerProps) {
+export function PhoneCharacterPicker({
+  isOpen,
+  containerRef,
+  directories,
+  ...row
+}: PhoneCharacterPickerProps) {
   return (
     <div
       className={`absolute left-0 right-0 bottom-full mb-2 z-20 overflow-hidden ${
@@ -312,6 +321,7 @@ export function PhoneCharacterPicker({ isOpen, containerRef, ...row }: PhoneChar
           className={`px-8 py-6 pixel-scrollbar touch-no-scrollbar ${isOpen ? 'fade-stagger' : ''}`}
         />
         <LaunchHostPicker className="px-8 pb-6" />
+        <LaunchDirectoryPicker directories={directories} className="px-8 pb-6" />
       </div>
     </div>
   );

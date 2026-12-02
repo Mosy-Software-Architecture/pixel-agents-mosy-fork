@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/standalone';
 import { arrangeNextClaudeInvocation, claudeScenario } from '../../helpers/mock-claude';
+import { agentCard } from '../../helpers/office';
 import { getLaunchDrawer } from '../../helpers/webview';
 
 // Profile edits reach characters.json only when the view's Save is pressed.
@@ -223,7 +224,8 @@ test.describe('Standalone / Characters roster in a narrow window', () => {
     await page.getByRole('button', { name: 'Roster', exact: true }).click();
     const roster = page.getByTestId('character-picker');
     await expect(roster).toHaveAttribute('aria-hidden', 'false');
-    await expect(roster.locator('> div')).toHaveCSS('scrollbar-width', 'thin');
+    // The first child is the strip of cards (the host and folder rows follow).
+    await expect(roster.locator('> div').first()).toHaveCSS('scrollbar-width', 'thin');
   });
 });
 
@@ -241,7 +243,7 @@ test.describe('Standalone / roles in the roster', () => {
     },
   });
 
-  test('a role card comes first, launches as that agent in its character, and its copy is told apart @area:standalone', async ({
+  test('a role card comes first, launches as that agent in its character, and its copy takes the original look when the original closes @area:standalone', async ({
     page,
     standalone,
   }) => {
@@ -252,21 +254,26 @@ test.describe('Standalone / roles in the roster', () => {
       );
     }
     const roster = page.getByTestId('character-picker');
-    const launchLead = async () => {
+    const folder = path.basename(standalone.workspaceDir);
+    /** `ask`: no folder marked yet, so the drawer asks where. */
+    const launchLead = async (ask: boolean) => {
       await page.getByRole('button', { name: 'Roster', exact: true }).click();
       // The role whose character is in the cast comes first; the one whose
       // character is not is left out.
       await expect(roster.getByTestId('roster-role')).toHaveCount(1);
       await expect(roster.getByRole('button').first()).toHaveAccessibleName('Launch Lead');
+      // After a first launch its folder is marked (MOS-1057).
+      await expect(
+        page.getByTestId('launch-directory-picker').getByRole('button', { name: folder }),
+      ).toHaveAttribute('aria-pressed', ask ? 'false' : 'true');
       await roster.getByRole('button', { name: 'Launch Lead', exact: true }).click();
+      if (!ask) return;
       const drawer = getLaunchDrawer(page);
       await expect(drawer).toContainText('Launch Lead in');
-      await drawer
-        .getByRole('button', { name: path.basename(standalone.workspaceDir), exact: true })
-        .click();
+      await drawer.getByRole('button', { name: folder, exact: true }).click();
     };
 
-    await launchLead();
+    await launchLead(true);
     const looks = () =>
       page.evaluate(() =>
         (window.__pixelAgentsTestHooks?.getCharacters?.() ?? [])
@@ -284,11 +291,18 @@ test.describe('Standalone / roles in the roster', () => {
       timeout: 15_000,
     });
 
-    // A second one wears the same character, as its next copy.
-    await launchLead();
+    // A second one wears the same character, as its next copy. The folder
+    // the first went to is marked now: it launches there without asking.
+    await launchLead(false);
     await expect.poll(looks).toEqual([
       { palette: 3, repeat: 0 },
       { palette: 3, repeat: 1 },
     ]);
+
+    // The original closes: the copy, now the only one of its role, wears the
+    // character as designed (MOS-1059).
+    await agentCard(page, 1).locator('button[title="Close agent"]').click();
+    await expect(agentCard(page, 1)).toHaveCount(0);
+    await expect.poll(looks).toEqual([{ palette: 3, repeat: 0 }]);
   });
 });

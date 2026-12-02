@@ -5,6 +5,7 @@ import { characterLabel, newProfile } from '../characters/profiles.js';
 import { roleAgents, subscribeRoleAgents } from '../characters/roleAgents.js';
 import type { RosterPick } from '../components/LaunchDrawer.js';
 import { LAUNCH_MENUS_CLOSED, launchMenusReducer } from './launchMenus.js';
+import type { Directory } from './useExtensionMessages.js';
 
 interface RosterLaunchInputs {
   /** Whether agents can be launched here; when not, a pick edits instead. */
@@ -15,6 +16,10 @@ interface RosterLaunchInputs {
   /** Whether Escape closes the drawer (desktop yes; the phone's drawer has
    *  no Escape). Escape always closes the roster. */
   escapeClosesDrawer: boolean;
+  /** The folder marked in the roster's folder row (MOS-1057): a pick
+   *  launches there through `onLaunch` instead of asking in the drawer. */
+  launchTarget?: Directory;
+  onLaunch?: (directory: Directory, palette: number, agent?: string) => void;
 }
 
 /**
@@ -33,6 +38,8 @@ export function useRosterLaunch({
   canLaunch,
   onOpenCharacters,
   escapeClosesDrawer,
+  launchTarget,
+  onLaunch,
 }: RosterLaunchInputs) {
   const cast = useCast();
   const [{ menu, pick, agent }, dispatch] = useReducer(launchMenusReducer, LAUNCH_MENUS_CLOSED);
@@ -123,6 +130,12 @@ export function useRosterLaunch({
         edit(index);
         return;
       }
+      // A marked folder: launch there now, nothing to ask.
+      if (launchTarget && onLaunch) {
+        closeRoster();
+        onLaunch(launchTarget, index);
+        return;
+      }
       // The launch it leads to moves it to the front of every office's
       // roster (the server records it).
       const id = cast.profiles[index]?.id;
@@ -132,6 +145,11 @@ export function useRosterLaunch({
      *  `palette`, its character). Nowhere to launch: nothing to edit either. */
     pickRole: (palette: number, roleAgent: string) => {
       if (!canLaunch) return;
+      if (launchTarget && onLaunch) {
+        closeRoster();
+        onLaunch(launchTarget, palette, roleAgent);
+        return;
+      }
       const id = cast.profiles[palette]?.id;
       if (id !== undefined) dispatch({ type: 'pick', id, agent: roleAgent });
     },

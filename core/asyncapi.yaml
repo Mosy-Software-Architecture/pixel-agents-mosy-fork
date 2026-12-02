@@ -1071,11 +1071,14 @@ components:
 
     RemoteLaunchHostsLoaded:
       description: |
-        The remote hosts the + can start a session on, each with its folders
-        (config.json `remoteHosts[].directories`, written by hand): the
-        roster's host picker offers them beside this machine. Sent on
-        `webviewReady` by the standalone server; a host with no folders is
-        left out.
+        The remote hosts the + can start a session on, each with its
+        Directories (config.json `remoteHosts[].directories`: a bare path, or
+        a Directory with its name and default characters, written by hand or
+        by `saveDirectory` with `host`): the roster's host picker offers them
+        beside this machine. Every host is listed, with or without
+        Directories, so `+ Directory` can add its first one. Sent on
+        `webviewReady` by the standalone server, and to every office after a
+        host's Directories change.
       type: object
       additionalProperties: false
       required: [type, hosts]
@@ -1096,8 +1099,11 @@ components:
           type: string
         directories:
           type: array
+          description: >-
+            The host's Directories (`source: user`, editable). Paths are the
+            host's own: absolute or under its home (`~`, `~/…`).
           items:
-            type: string
+            $ref: '#/components/schemas/Directory'
 
     RoleAgent:
       description: |
@@ -1186,6 +1192,9 @@ components:
           const: directorySaved
         directory:
           $ref: '#/components/schemas/Directory'
+        host:
+          type: string
+          description: The remote host the Directory was saved on. Absent for this machine.
 
     DirectoryRejected:
       description: |
@@ -1216,13 +1225,18 @@ components:
         Sent point-to-point in reply to `requestDirectorySuggestions` (never
         broadcast). Already deduped, existence-checked and stripped of anything
         already in the Directory union, so the modal renders the list as-is; an
-        empty list means the modal shows no suggestions section.
+        empty list means the modal shows no suggestions section. With `host`,
+        the answer is that remote host's (read over ssh, paths under its home
+        written `~/…`).
       type: object
       additionalProperties: false
       required: [type, paths]
       properties:
         type:
           const: directorySuggestions
+        host:
+          type: string
+          description: The remote host the suggestions are for. Absent for this machine.
         paths:
           type: array
           description: Absolute directory paths, ordered for stable display.
@@ -2188,12 +2202,21 @@ components:
         The host expands a leading `~`, then requires the path to exist and to be
         a directory. On success it rebroadcasts `directoriesLoaded`; on failure it
         replies `directoryRejected` and persists nothing.
+
+        With `host` (standalone only), the Directory is a remote host's: the
+        path is absolute or under that host's home (`~`, `~/…`, kept as typed),
+        checked over ssh (`test -d`) and stored in that host's config.json
+        `remoteHosts[].directories`; success rebroadcasts
+        `remoteLaunchHostsLoaded`.
       type: object
       additionalProperties: false
       required: [type, name, path]
       properties:
         type:
           const: saveDirectory
+        host:
+          type: string
+          description: A remote host's name (remoteLaunchHostsLoaded). Absent for this machine.
         name:
           type: string
           description: Display name. Empty falls back to the path's basename.
@@ -2214,8 +2237,8 @@ components:
 
     RemoveDirectory:
       description: >-
-        Delete a user-defined Directory. Agents already running in it are left
-        untouched.
+        Delete a user-defined Directory (a remote host's with `host`). Agents
+        already running in it are left untouched.
       type: object
       additionalProperties: false
       required: [type, path]
@@ -2224,18 +2247,25 @@ components:
           const: removeDirectory
         path:
           type: string
+        host:
+          type: string
+          description: A remote host's name. Absent for this machine.
 
     RequestDirectorySuggestions:
       description: >-
         Ask the host for tappable path suggestions for the Directory modal; it
         replies `directorySuggestions` to this client only. Sent when the modal
-        opens, so the list reflects the sessions on disk right then.
+        opens, so the list reflects the sessions on disk right then. With
+        `host`, the remote host's past sessions, read over ssh.
       type: object
       additionalProperties: false
       required: [type]
       properties:
         type:
           const: requestDirectorySuggestions
+        host:
+          type: string
+          description: A remote host's name. Absent for this machine.
 
     RequestConversations:
       description: >-

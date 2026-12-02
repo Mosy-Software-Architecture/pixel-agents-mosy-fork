@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { DirectoryModalValues } from '../components/DirectoryModal.js';
 import type { OfficeState } from '../office/engine/officeState.js';
 import { transport } from '../transport/index.js';
+import {
+  chosenLaunchHost,
+  launchHosts,
+  remoteHostOf,
+  subscribeLaunchHosts,
+} from './launchHosts.js';
 import type { Directory, DirectorySaved } from './useExtensionMessages.js';
 
 /** The Area mapping a Directory save still owes once the host accepts it. Its
@@ -49,12 +55,18 @@ export function useDirectoryEditor({
   setAreaMappings,
   getOfficeState,
 }: DirectoryEditorInputs) {
+  // `host`: the remote host whose Directory this is (MOS-1057), else none.
   const [directoryModal, setDirectoryModal] = useState<{
     open: boolean;
     editing: Directory | null;
+    host?: string;
   }>({ open: false, editing: null });
   const [directoryError, setDirectoryError] = useState<string | null>(null);
+  // A save waiting for its answer: a remote host's is checked over ssh first.
+  const [saving, setSaving] = useState(false);
   const pendingDirectorySaveRef = useRef<PendingDirectoryMutation | null>(null);
+  // A remote host's list comes back as remoteLaunchHostsLoaded.
+  const remoteHosts = useSyncExternalStore(subscribeLaunchHosts, launchHosts);
 
   // The Area mapping half of a save. It only lands once the host has accepted
   // the Directory — a refused path must not leave a mapping keyed to a
@@ -84,6 +96,7 @@ export function useDirectoryEditor({
     pendingDirectorySaveRef.current = null;
     setDirectoryModal({ open: false, editing: null });
     setDirectoryError(null);
+    setSaving(false);
   }, []);
 
   // A save's ack: the stored name keys the mapping. Keyed on the ack ALONE: the
@@ -97,36 +110,44 @@ export function useDirectoryEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [directorySaved]);
 
-  // A delete's answer is the rebroadcast list.
+  // A delete's answer is the rebroadcast list (a remote host's included).
   useEffect(() => {
     if (pendingDirectorySaveRef.current?.kind !== 'remove') return;
     finishMutation();
-  }, [directories, finishMutation]);
+  }, [directories, remoteHosts, finishMutation]);
 
   useEffect(() => {
     if (directoryRejection === null || pendingDirectorySaveRef.current === null) return;
     pendingDirectorySaveRef.current = null;
     setDirectoryError(directoryRejection.reason);
+    setSaving(false);
   }, [directoryRejection]);
 
-  const handleAddDirectory = useCallback(() => {
+  const open = useCallback((editing: Directory | null, host: string | undefined) => {
     setDirectoryError(null);
-    setDirectoryModal({ open: true, editing: null });
+    setSaving(false);
+    setDirectoryModal({ open: true, editing, ...(host !== undefined ? { host } : {}) });
     // Asked per opening, not once at boot: the answer is whatever sessions are
-    // on disk right now, minus the Directories that exist right now.
-    transport.send({ type: 'requestDirectorySuggestions' });
+    // on disk right now (on that host), minus the Directories that exist now.
+    transport.send({
+      type: 'requestDirectorySuggestions',
+      ...(host !== undefined ? { host } : {}),
+    });
   }, []);
 
-  const handleEditDirectory = useCallback((directory: Directory) => {
-    setDirectoryError(null);
-    setDirectoryModal({ open: true, editing: directory });
-    transport.send({ type: 'requestDirectorySuggestions' });
-  }, []);
+  // `+ Directory` adds to the machine the roster's host picker has chosen.
+  const handleAddDirectory = useCallback(() => open(null, chosenLaunchHost() ?? undefined), [open]);
+
+  const handleEditDirectory = useCallback(
+    (directory: Directory) => open(directory, remoteHostOf(directory)),
+    [open],
+  );
 
   const handleCloseDirectoryModal = useCallback(() => {
     pendingDirectorySaveRef.current = null;
     setDirectoryModal({ open: false, editing: null });
     setDirectoryError(null);
+    setSaving(false);
   }, []);
 
   const handleSubmitDirectory = useCallback(
@@ -137,8 +158,10 @@ export function useDirectoryEditor({
         mapping: { previousKey: editing?.name, areas: values.areas },
       };
       setDirectoryError(null);
+      setSaving(true);
       transport.send({
         type: 'saveDirectory',
+        ...(directoryModal.host !== undefined ? { host: directoryModal.host } : {}),
         name: values.name,
         path: values.path,
         characters: values.characters,
@@ -148,7 +171,7 @@ export function useDirectoryEditor({
         ...(editing ? { previousPath: editing.path } : {}),
       });
     },
-    [directoryModal.editing],
+    [directoryModal.editing, directoryModal.host],
   );
 
   const handleDeleteDirectory = useCallback(() => {
@@ -158,12 +181,17 @@ export function useDirectoryEditor({
     // with that name any more) and keeping it means an entry re-added under the
     // same name comes back to its Areas.
     pendingDirectorySaveRef.current = { kind: 'remove' };
-    transport.send({ type: 'removeDirectory', path: editing.path });
-  }, [directoryModal.editing]);
+    transport.send({
+      type: 'removeDirectory',
+      path: editing.path,
+      ...(directoryModal.host !== undefined ? { host: directoryModal.host } : {}),
+    });
+  }, [directoryModal.editing, directoryModal.host]);
 
   return {
     modal: directoryModal,
     error: directoryError,
+    saving,
     assignedAreas: directoryModal.editing ? (areaMappings[directoryModal.editing.name] ?? []) : [],
     add: handleAddDirectory,
     edit: handleEditDirectory,

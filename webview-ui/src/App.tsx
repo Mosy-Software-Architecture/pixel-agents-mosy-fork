@@ -1012,7 +1012,13 @@ function App() {
         isOpen={directoryEditor.modal.open}
         editing={directoryEditor.modal.editing}
         error={directoryEditor.error}
-        suggestions={directorySuggestions}
+        saving={directoryEditor.saving}
+        host={directoryEditor.modal.host}
+        // Only the answer for the machine the modal is on: a remote host's
+        // comes over ssh, after this machine's may have.
+        suggestions={
+          directorySuggestions.host === directoryEditor.modal.host ? directorySuggestions.paths : []
+        }
         areas={areaLabels}
         assignedAreas={directoryEditor.assignedAreas}
         onSubmit={directoryEditor.submit}

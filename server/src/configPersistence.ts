@@ -91,7 +91,8 @@ export interface PixelAgentsConfig {
    *  agrees. See recentCharacters.ts. */
   recentCharacters: number[];
   /** Other machines whose Claude Code sessions the sidebar lists, reached over
-   *  ssh (see remoteHosts.ts). Only ever written by hand. */
+   *  ssh (see remoteHosts.ts). The hosts are written by hand; their
+   *  Directories also by the office (remoteDirectories.ts). */
   remoteHosts: RemoteHost[];
   /** Agents with a role the launch roster offers first (core roleAgents.ts).
    *  Only ever written by hand. */
@@ -103,9 +104,10 @@ export interface PixelAgentsConfig {
 export interface RemoteHost {
   name: string;
   ssh: string;
-  /** Folders on the host the + can start a session in (absolute, or `~/…`
-   *  for the remote home). Absent: the host can't be launched into. */
-  directories?: string[];
+  /** The host's Directories the + can start a session in: paths absolute or
+   *  under the remote home (`~`, `~/…`), named and with default characters
+   *  like this machine's. Absent: none yet. */
+  directories?: UserDirectory[];
 }
 
 /** A folder on a remote host as the office accepts it: absolute or under the
@@ -113,15 +115,55 @@ export interface RemoteHost {
  *  shell quoted, never as code. */
 const REMOTE_DIRECTORY = /^(\/|~\/|~$)[^\u0000-\u001f\u007f]{0,511}$/;
 
-/** The hand-written folders of a remote host, malformed and repeated ones left out. */
-function parseRemoteDirectories(raw: unknown): string[] {
+/** `raw` as a remote host's folder: trimmed, without trailing slashes (`/`
+ *  and `~` stay), or null when the office would not accept it. */
+export function normalizeRemoteDirectoryPath(raw: string): string | null {
+  const trimmed = raw.trim();
+  const path = trimmed.length > 1 ? trimmed.replace(/\/+$/, '') || '/' : trimmed;
+  return REMOTE_DIRECTORY.test(path) ? path : null;
+}
+
+/** The name a remote folder goes by when none was given: its last folder's
+ *  name, `~` for the home. */
+export function remoteDirectoryDefaultName(path: string): string {
+  if (path === '~' || path === '/') return path;
+  return path.split('/').pop() || path;
+}
+
+/**
+ * A remote host's Directories, in either form config.json may hold: a bare
+ * path (the hand-written form, MOS-1043) or a Directory object (`name`,
+ * `path`, default characters). Malformed and repeated paths are left out.
+ */
+export function parseRemoteDirectories(raw: unknown): UserDirectory[] {
   if (!Array.isArray(raw)) return [];
-  const out: string[] = [];
-  for (const dir of raw) {
-    if (typeof dir !== 'string' || !REMOTE_DIRECTORY.test(dir) || out.includes(dir)) continue;
-    out.push(dir);
+  const out: UserDirectory[] = [];
+  for (const entry of raw) {
+    const fields = (typeof entry === 'string' ? { path: entry } : (entry ?? {})) as {
+      name?: unknown;
+      path?: unknown;
+      characters?: unknown;
+      characterOrder?: unknown;
+    };
+    if (typeof fields.path !== 'string') continue;
+    const path = normalizeRemoteDirectoryPath(fields.path);
+    if (path === null || out.some((d) => d.path === path)) continue;
+    const name = typeof fields.name === 'string' ? fields.name.trim() : '';
+    out.push(
+      withDirectoryCharacters({ name: name || remoteDirectoryDefaultName(path), path }, fields),
+    );
   }
   return out;
+}
+
+/** A remote Directory as written to config.json: a bare path when that says
+ *  everything (its default name, no characters), so a hand-written list
+ *  stays as it was written; else the Directory object. */
+function serializeRemoteDirectory(directory: UserDirectory): string | UserDirectory {
+  return directory.characters === undefined &&
+    directory.name === remoteDirectoryDefaultName(directory.path)
+    ? directory.path
+    : directory;
 }
 
 /** A host name or ssh destination as the office accepts it: letters, digits,
@@ -455,7 +497,18 @@ export function writeConfig(config: PixelAgentsConfig): boolean {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
-    const json = JSON.stringify(config, null, 2);
+    const json = JSON.stringify(
+      {
+        ...config,
+        remoteHosts: config.remoteHosts.map((host) =>
+          host.directories
+            ? { ...host, directories: host.directories.map(serializeRemoteDirectory) }
+            : host,
+        ),
+      },
+      null,
+      2,
+    );
     const tmpPath = filePath + '.tmp';
     fs.writeFileSync(tmpPath, json, 'utf-8');
     fs.renameSync(tmpPath, filePath);

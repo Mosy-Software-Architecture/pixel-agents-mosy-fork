@@ -366,8 +366,20 @@ export interface RemoteLaunchHostsLoaded {
 
 export interface RemoteLaunchHost {
   name: string;
-  directories: string[];
+  directories: Directory[];
 }
+
+export interface Directory {
+  name: string;
+  path: string;
+  source: DirectorySource;
+  characters?: number[];
+  characterOrder?: DirectoryCharacterOrder;
+}
+
+export type DirectorySource = 'user' | 'host';
+
+export type DirectoryCharacterOrder = 'priority' | 'random';
 
 export interface CharacterSpritesLoaded {
   type: 'characterSpritesLoaded';
@@ -534,21 +546,10 @@ export interface DirectoriesLoaded {
   directories: Directory[];
 }
 
-export interface Directory {
-  name: string;
-  path: string;
-  source: DirectorySource;
-  characters?: number[];
-  characterOrder?: DirectoryCharacterOrder;
-}
-
-export type DirectorySource = 'user' | 'host';
-
-export type DirectoryCharacterOrder = 'priority' | 'random';
-
 export interface DirectorySaved {
   type: 'directorySaved';
   directory: Directory;
+  host?: string;
 }
 
 export interface DirectoryRejected {
@@ -559,6 +560,7 @@ export interface DirectoryRejected {
 
 export interface DirectorySuggestions {
   type: 'directorySuggestions';
+  host?: string;
   paths: string[];
 }
 
@@ -860,6 +862,7 @@ export interface SetShowDirectoryNames {
 
 export interface SaveDirectory {
   type: 'saveDirectory';
+  host?: string;
   name: string;
   path: string;
   previousPath?: string;
@@ -870,10 +873,12 @@ export interface SaveDirectory {
 export interface RemoveDirectory {
   type: 'removeDirectory';
   path: string;
+  host?: string;
 }
 
 export interface RequestDirectorySuggestions {
   type: 'requestDirectorySuggestions';
+  host?: string;
 }
 
 export interface RequestConversations {

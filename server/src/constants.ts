@@ -287,6 +287,14 @@ export const REMOTE_SSH_CONNECT_TIMEOUT_S = 6;
 /** Under ~/.pixel-agents: the local copies of the remote transcripts open in
  *  the office (remote/<host>/<sessionId>.jsonl). */
 export const REMOTE_MIRROR_DIR_NAME = 'remote';
+/** The longest the ssh check of a remote Directory's path may take before the
+ *  save is refused as unreachable (remoteDirectories.ts). */
+export const REMOTE_DIRECTORY_CHECK_TIMEOUT_MS = 20_000;
+/** The longest the ssh read of a remote host's past working directories (the
+ *  Directory modal's suggestions) may take; past it, none are offered. */
+export const REMOTE_DIRECTORY_SUGGESTIONS_TIMEOUT_MS = 20_000;
+/** Only sessions this recent suggest a remote host's folder. */
+export const REMOTE_DIRECTORY_SUGGESTION_DAYS = 60;
 
 /** How often the standalone server re-reads which agents' sessions run in the
  *  CLI's background service (agentBackgroundSessions, the cards' stop button)

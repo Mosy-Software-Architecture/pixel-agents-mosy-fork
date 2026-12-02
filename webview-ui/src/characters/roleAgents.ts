@@ -2,7 +2,7 @@
  * The agents with a role (the server's `roleAgentsLoaded`, config.json
  * `agents`): the launch roster shows them first, a launch from one carries its
  * agent setting, the cards name an agent's role, and the characters they wear
- * dress their copies by the hat (repeatClothes.ts `withRepeatHat`). Kept
+ * dress their copies by the piece worn on top (repeatClothes.ts `withRepeatTop`). Kept
  * outside React for useSyncExternalStore, like the session labels.
  */
 
@@ -65,7 +65,7 @@ export function rosterRoles(
   return out;
 }
 
-/** The profile ids of the characters roles wear: their copies change only the hat. */
+/** The profile ids of the characters roles wear: their copies change only the piece worn on top. */
 export function roleCharacterIds(
   list: readonly RoleAgent[],
   profiles: readonly CharacterProfile[],

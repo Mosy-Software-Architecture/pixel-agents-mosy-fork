@@ -104,6 +104,13 @@ export interface DirectorySaved {
   seq: number;
 }
 
+/** The Directory modal's suggestions as last answered: `host` names the
+ *  remote host they are for (MOS-1057), absent for this machine. */
+export interface DirectorySuggestionList {
+  paths: string[];
+  host?: string;
+}
+
 interface ExtensionMessageState {
   agents: number[];
   selectedAgent: number | null;
@@ -125,7 +132,9 @@ interface ExtensionMessageState {
   directorySaved: DirectorySaved | null;
   /** Paths the host recovered from past sessions, offered as taps in the
    *  Directory modal. Refreshed every time the modal asks. */
-  directorySuggestions: string[];
+  /** The last suggestions answered, and the remote host they are for (none:
+   *  this machine's). */
+  directorySuggestions: DirectorySuggestionList;
   /** Distinct directoryNames seen across agents this session — source for the Areas Directory dropdown. */
   agentDirectoryNames: string[];
   externalAssetDirectories: string[];
@@ -220,7 +229,9 @@ export function useExtensionMessages(
   const [directories, setDirectories] = useState<Directory[]>([]);
   const [directoryRejection, setDirectoryRejection] = useState<DirectoryRejection | null>(null);
   const [directorySaved, setDirectorySaved] = useState<DirectorySaved | null>(null);
-  const [directorySuggestions, setDirectorySuggestions] = useState<string[]>([]);
+  const [directorySuggestions, setDirectorySuggestions] = useState<DirectorySuggestionList>({
+    paths: [],
+  });
   const [agentDirectoryNames, setAgentDirectoryNames] = useState<string[]>([]);
   const [externalAssetDirectories, setExternalAssetDirectories] = useState<string[]>([]);
   const [lastSeenVersion, setLastSeenVersion] = useState('');
@@ -825,7 +836,10 @@ export function useExtensionMessages(
         const directories = msg.directories as Directory[];
         setDirectories(directories);
       } else if (msg.type === 'directorySuggestions') {
-        setDirectorySuggestions((msg.paths ?? []) as string[]);
+        setDirectorySuggestions({
+          paths: (msg.paths ?? []) as string[],
+          ...(typeof msg.host === 'string' ? { host: msg.host } : {}),
+        });
       } else if (msg.type === 'directorySaved') {
         const directory = msg.directory as Directory;
         setDirectorySaved((prev) => ({ directory, seq: (prev?.seq ?? 0) + 1 }));

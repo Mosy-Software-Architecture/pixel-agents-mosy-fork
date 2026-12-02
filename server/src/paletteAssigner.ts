@@ -35,7 +35,9 @@ export function getPaletteCount(): number {
  *  launches when another agent needs a character (see pickRandomPalette). */
 function directoryDefaults(): Set<number> {
   const reserved = new Set<number>();
-  for (const directory of readConfig().directories) {
+  const cfg = readConfig();
+  const remote = cfg.remoteHosts.flatMap((host) => host.directories ?? []);
+  for (const directory of [...cfg.directories, ...remote]) {
     for (const palette of directory.characters ?? []) reserved.add(palette);
   }
   return reserved;

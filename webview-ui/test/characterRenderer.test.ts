@@ -22,8 +22,12 @@ import {
 import { CharacterRenderer } from '../src/characters/renderer.js';
 import {
   CLOTHES_COLOR_KEYS,
+  copyHues,
   repeatHueTurn,
+  topPieceOf,
   withRepeatClothes,
+  withRepeatTop,
+  wornHue,
 } from '../src/characters/repeatClothes.js';
 import { SHEET_H, SHEET_W } from '../src/characters/sheet.js';
 import {
@@ -40,7 +44,7 @@ import {
   type Rgba,
   type WardrobeManifest,
 } from '../src/characters/wardrobe.js';
-import { REPEAT_CLOTHES_HUES } from '../src/constants.js';
+import { REPEAT_CLOTHES_HUES, ROLE_COPY_MIN_HUE_GAP } from '../src/constants.js';
 import { CHARACTER_EDITOR_COLORS } from '../src/constants.js';
 
 const art = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/characters/art');
@@ -270,6 +274,88 @@ describe('withRepeatClothes', () => {
     const hueOf = (repeat: number) => withRepeatClothes(p, repeat).colors?.top?.h;
     expect([1, 2, 3].map(hueOf)).toEqual([0, 220, 120]);
     expect(hueOf(REPEAT_CLOTHES_HUES.length + 1)).toBe(hueOf(1));
+  });
+});
+
+describe("withRepeatTop: a role's copies", () => {
+  const byName = (name: string) => DEFAULT_CHARACTER_PROFILES.find((p) => p.name === name)!;
+  /** Degrees between two hues on the wheel. */
+  const apart = (a: number, b: number) => {
+    const d = Math.abs(a - b) % 360;
+    return Math.min(d, 360 - d);
+  };
+
+  it('tells the copies apart by the piece worn on top: the jacket, else the outfit, else the top', () => {
+    expect(topPieceOf(byName('Bob'))).toBe('jacket');
+    expect(topPieceOf(byName('Suit'))).toBe('full');
+    expect(topPieceOf(byName('Spike'))).toBe('top');
+  });
+
+  it('changes only that piece, and adds no hat', () => {
+    for (const p of DEFAULT_CHARACTER_PROFILES) {
+      const top = topPieceOf(p);
+      if (!top) continue;
+      const copy = withRepeatTop(renderer, p, 1);
+      expect(copy.hat, p.name).toBe(p.hat);
+      for (const layer of LAYERS) {
+        const own = hash(renderer.buildSheet(p, { only: layer.pix }));
+        const worn = hash(renderer.buildSheet(copy, { only: layer.pix }));
+        if (layer.pix === top) expect(worn, `${p.name} ${layer.pix}`).not.toBe(own);
+        else expect(worn, `${p.name} ${layer.pix}`).toBe(own);
+      }
+    }
+  });
+
+  it('leaves the original as designed', () => {
+    const p = byName('Bob');
+    expect(withRepeatTop(renderer, p, 0)).toBe(p);
+  });
+
+  it("wears colours far from the original's and from each other", () => {
+    // Navy (Finanzas's suit): dark, and still read as blue, so no copy goes blue.
+    const navy: CharacterProfile = {
+      ...byName('Suit'),
+      colors: { full: { h: 220, s: 40, b: -28, c: 10, colorize: true } },
+    };
+    for (const p of [...DEFAULT_CHARACTER_PROFILES, navy]) {
+      const top = topPieceOf(p);
+      if (!top) continue;
+      const own = wornHue(renderer, p, top);
+      const hues = [1, 2, 3, 4].map((repeat) => {
+        const hue = wornHue(renderer, withRepeatTop(renderer, p, repeat), top);
+        expect(hue, `${p.name} copy ${repeat}`).not.toBeNull();
+        return hue!;
+      });
+      for (const [i, hue] of hues.entries()) {
+        if (own !== null) {
+          // Fitted to the art's shading, a hue lands a few degrees off its swatch.
+          expect(apart(hue, own), `${p.name} copy ${i + 1}`).toBeGreaterThan(
+            ROLE_COPY_MIN_HUE_GAP - 15,
+          );
+        }
+        for (const other of hues.slice(i + 1)) {
+          expect(apart(hue, other), `${p.name} copies`).toBeGreaterThan(30);
+        }
+      }
+    }
+    expect(wornHue(renderer, navy, 'full')).toBeGreaterThan(200);
+  });
+
+  it('reads gray and black as no colour, so every copy colour stands apart', () => {
+    const gray: CharacterProfile = {
+      ...byName('Suit'),
+      colors: { full: { h: 0, s: 0, b: 40, c: 0, colorize: true } },
+    };
+    const black: CharacterProfile = {
+      ...byName('Suit'),
+      colors: { full: { h: 0, s: 0, b: -80, c: 0, colorize: true } },
+    };
+    expect(wornHue(renderer, gray, 'full')).toBeNull();
+    expect(wornHue(renderer, black, 'full')).toBeNull();
+    expect(copyHues(null)).toEqual([...REPEAT_CLOTHES_HUES]);
+    expect(copyHues(0)).not.toContain(0);
+    expect(copyHues(0)).not.toContain(340);
+    expect(copyHues(0)[0]).toBe(220);
   });
 });
 
