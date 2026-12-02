@@ -45,6 +45,7 @@ import {
   hookProviderById,
   hookProviders,
 } from './providers/index.js';
+import { watchRoleCopies } from './roleCopies.js';
 import { PixelAgentsServer } from './server.js';
 import { watchSessionMarks } from './sessionMarks.js';
 import {
@@ -374,6 +375,8 @@ async function main(): Promise<void> {
     // Agents whose session outlived the last server in Claude Code's
     // background service (+ Agent starts sessions there): back, Headless.
     await restoreBackgroundAgents({ store, runtime, provider: claudeProvider }, savedAgents);
+    // A role's oldest agent alive wears its character as designed; the rest are its copies.
+    const stopRoleCopies = watchRoleCopies(store);
     // Which agents' sessions run in the background (their cards can stop
     // one): broadcast to every office as it changes.
     const stopBackgroundWatch = watchBackgroundSessionAgents(store, claudeProvider);
@@ -585,6 +588,7 @@ async function main(): Promise<void> {
       stopUsagePolling();
       stopBackgroundWatch();
       stopMarksWatch();
+      stopRoleCopies();
       stopSupersedeWatch();
       // With the PTY host, stop, not dispose: the saved list keeps whoever is
       // still running, for the next server to reattach. In process every
