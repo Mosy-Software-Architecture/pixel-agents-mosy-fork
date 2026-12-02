@@ -1,5 +1,7 @@
 import type { HookProvider, SessionInfo } from '../../core/src/provider.js';
 import type { AgentStateStore } from './agentStateStore.js';
+import { characterProfilesLoadedMessage } from './characterProfilesPersistence.js';
+import { dressForRole } from './roleLook.js';
 import type { AgentState } from './types.js';
 
 /**
@@ -51,6 +53,13 @@ function setSessionInfo(
   const changed = !sameInfo(agent.sessionInfo, info);
   agent.sessionInfo = info;
   if (changed) agents.broadcast(sessionInfoMessage(agentId, info, agent));
+  // A session that turns out to run as a role wears the role's character (roleLook.ts).
+  if (info.agentSetting && agent.randomLook && agents.get(agentId) === agent) {
+    const looks = dressForRole(agents, agent);
+    if (looks) {
+      agents.broadcast(characterProfilesLoadedMessage(undefined, undefined, undefined, looks));
+    }
+  }
 }
 
 /**

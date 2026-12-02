@@ -77,6 +77,8 @@ Check it worked:
 - The roster (the arrow beside **+**) shows the role's card first; its tooltip reads `<name> · claude --agent <agent>`.
 - Launching it and sending a first message makes its card read `<name> · <session title>`. Before the first message the CLI has written no transcript, so the card reads `Agent <n>` until then.
 
+A session of a role started outside the office (`agent bg`, `claude --agent <agent>` in a terminal, a session opened from a remote host) wears the role's character too, as a copy when another agent of the role is already there, once its transcript says which agent it runs as. A character put on with Wear, picked on launch or given by a Directory is never changed, and agents already in the office keep the look they have (MOS-1073).
+
 ## Removing or changing one
 
 Edit or delete the entry the same way and reload the page. Agents already running keep the role they were launched with; a resumed session keeps its own agent too (the office never passes `--agent` on a resume).

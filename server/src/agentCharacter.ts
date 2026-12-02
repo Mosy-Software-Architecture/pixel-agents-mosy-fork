@@ -37,13 +37,25 @@ export function dressAgent(
   if (!agent || agent.leadAgentId !== undefined) return null;
   const picked = rosterPick(palette, getPaletteCount());
   if (picked === undefined || picked === agent.palette) return null;
+  return wearCharacter(store, agent, picked);
+}
 
+/**
+ * Dress main agent `agent` in character `palette` (a valid palette index) the way a
+ * roster pick would, its followers copying its new look, and persist the looks where a
+ * look lives. Returns the looks that changed, the agent first.
+ */
+export function wearCharacter(
+  store: AgentStateStore,
+  agent: AgentState,
+  palette: number,
+): AgentLook[] {
   agent.palette = undefined;
   agent.repeat = undefined;
-  assignPaletteIfNeeded(agent, store, { picked });
+  assignPaletteIfNeeded(agent, store, { picked: palette });
   const changed: AgentState[] = [agent];
   for (const follower of store.values()) {
-    if (follower.leadAgentId !== id) continue;
+    if (follower.leadAgentId !== agent.id) continue;
     follower.palette = agent.palette;
     follower.repeat = agent.repeat;
     changed.push(follower);
