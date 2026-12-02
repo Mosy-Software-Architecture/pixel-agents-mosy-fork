@@ -5,7 +5,7 @@ import { CARD_ACTIVITY_REFRESH_MS, CARD_SCROLL_INTO_VIEW_MARGIN_PX } from '../co
 import {
   agentRecency,
   agentRecencyVersion,
-  recencyLevel,
+  idleDotOpacity,
   subscribeAgentRecency,
   withIdleAge,
 } from '../office/agentRecency.js';
@@ -87,7 +87,7 @@ export function AgentCardList({
   const { container, cardElement } = reorder;
 
   // The activity line also follows what no message announces (a finished
-  // turn's bubble fading, the idle age, the recency ring fading), so the
+  // turn's bubble fading, the idle age, the idle dot fading), so the
   // cards re-read it on a timer.
   const [now, setNow] = useState(() => Date.now());
   useSyncExternalStore(subscribeAgentRecency, agentRecencyVersion);
@@ -132,7 +132,7 @@ export function AgentCardList({
               appearance={getAppearance(agentId)}
               status={statusFor(agentId)}
               activity={withIdleAge(activityFor(agentId), recency?.activityAt, now)}
-              recencyLevel={recencyLevel(
+              idleDotOpacity={idleDotOpacity(
                 recency?.promptAt === undefined ? undefined : now - recency.promptAt,
               )}
               showLabel={showLabels}

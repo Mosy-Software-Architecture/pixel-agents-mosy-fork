@@ -272,7 +272,7 @@ This section is auto-generated. Do not edit between the markers; CI fails on dri
 - `e2e/standalone/background.spec.ts:168` — the wheel scrolls an attached session: on its alternate screen it is sent as mouse wheel reports (Standalone / background sessions)
 - `e2e/standalone/background.spec.ts:202` — the card's skull stops the background session, after a second press, and the agent leaves (Standalone / background sessions)
 - `e2e/standalone/background.spec.ts:257` — an agent whose session does not run in the background gets no skull (Standalone / background sessions)
-- `e2e/standalone/card-recency.spec.ts:65` — a card rings by how recently the user spoke to it, and says how long it has been idle (Standalone / card recency)
+- `e2e/standalone/card-recency.spec.ts:65` — an idle card's dot fades by how recently the user spoke to it, and says how long it has been idle (Standalone / card recency)
 - `e2e/standalone/characters.spec.ts:27` — a part picked in the Characters view is saved by Save and survives a reload (Standalone / Characters)
 - `e2e/standalone/characters.spec.ts:88` — a piece saved as a new item is worn, saved beside the cast, and offered after a reload (Standalone / Characters items)
 - `e2e/standalone/characters.spec.ts:144` — Agents opens the roster beside the + button: a click launches as that character, the pencil edits it (Standalone / Characters roster)
