@@ -16,6 +16,7 @@ export function PixelText({
   scale = PIXEL_ICON_SCALE,
   smaller = false,
   shadow = false,
+  truncate = false,
   className = '',
   style,
 }: {
@@ -29,6 +30,9 @@ export function PixelText({
   /** A hard dark shadow under the text and the glyphs alike, for text drawn
    *  over the office (`.pixel-text-shadow`). */
   shadow?: boolean;
+  /** One line that never grows past its box: words shrink with an ellipsis,
+   *  glyph runs keep their size and are clipped at the box's end. */
+  truncate?: boolean;
   className?: string;
   style?: CSSProperties;
 }) {
@@ -37,13 +41,21 @@ export function PixelText({
     (smaller ? devicePixelsOneStepSmaller(scale, dpr) : devicePixelsPerArtPixel(scale, dpr)) / dpr;
   return (
     <span
-      className={`inline-flex items-center whitespace-nowrap ${shadow ? 'pixel-text-shadow ' : ''}${className}`}
+      className={`${truncate ? 'flex min-w-0 overflow-hidden' : 'inline-flex'} items-center whitespace-nowrap ${shadow ? 'pixel-text-shadow ' : ''}${className}`}
       style={style}
     >
       {splitLabel(text).map((part, i) => {
         if (!part.glyphs) {
           return (
-            <span key={i} className="leading-none whitespace-pre" aria-hidden="true">
+            <span
+              key={i}
+              className={
+                truncate
+                  ? 'leading-none whitespace-pre min-w-0 overflow-hidden text-ellipsis'
+                  : 'leading-none whitespace-pre'
+              }
+              aria-hidden="true"
+            >
               {part.text}
             </span>
           );

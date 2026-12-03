@@ -13,7 +13,7 @@ import type { Goals } from '../../core/src/messages.js';
 import { GOALS_STALE_MS } from '../src/constants.js';
 import { currentGoals, handleGoalsMessage } from '../src/goals/goalsStore.js';
 import {
-  keyResultValue,
+  keyResultBarText,
   objectiveBarText,
   progressFill,
   progressText,
@@ -35,18 +35,39 @@ test("an objective with no number shows the writer's words", () => {
   assert.equal(objectiveBarText({ id: 'O1', title: 'A', progress: 0.4, currentText: 'x' }), '40%');
 });
 
-test("a key result's value: the writer's words first, else its numbers", () => {
+test("a key result's bar: the writer's words first, else numbers and share", () => {
   assert.equal(
-    keyResultValue({ id: 'k', title: 'K', current: 5, target: 10, unit: 'leads' }),
-    '5 / 10 leads',
+    keyResultBarText({ id: 'k', title: 'K', progress: 0.2, current: 1, target: 5 }),
+    '1 / 5 · 20%',
   );
   assert.equal(
-    keyResultValue({ id: 'k', title: 'K', current: 1, currentText: '1 (Dec 1)' }),
-    '1 (Dec 1)',
+    keyResultBarText({
+      id: 'k',
+      title: 'MRR',
+      progress: 0.96,
+      current: 240,
+      target: 250,
+      unit: '€',
+    }),
+    '240 / 250 € · 96%',
   );
-  assert.equal(keyResultValue({ id: 'k', title: 'K', current: 2.5 }), '2.5');
-  assert.equal(keyResultValue({ id: 'k', title: 'K', target: 3, unit: 'demos' }), '/ 3 demos');
-  assert.equal(keyResultValue({ id: 'k', title: 'K' }), undefined);
+  assert.equal(
+    keyResultBarText({
+      id: 'k',
+      title: 'K',
+      progress: 0,
+      current: 0,
+      target: 1,
+      currentText: 'no',
+    }),
+    'no',
+  );
+  assert.equal(keyResultBarText({ id: 'k', title: 'K', currentText: 'pending' }), 'pending');
+  assert.equal(keyResultBarText({ id: 'k', title: 'K', current: 2.5, target: 4 }), '2.5 / 4');
+  assert.equal(keyResultBarText({ id: 'k', title: 'K', progress: 0.5, current: 5 }), '5 · 50%');
+  assert.equal(keyResultBarText({ id: 'k', title: 'K', target: 3, unit: 'demos' }), '/ 3 demos');
+  assert.equal(keyResultBarText({ id: 'k', title: 'K', progress: 0.4 }), '40%');
+  assert.equal(keyResultBarText({ id: 'k', title: 'K' }), '--');
 });
 
 test('the week line adds done / total when both are there', () => {
