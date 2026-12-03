@@ -1,6 +1,6 @@
 /**
- * The goals panel's words and numbers, pure (Node-tested): what each bar prints, a key
- * result's value, the week line and the age warning. The panel itself is GoalsPanel.tsx.
+ * The goals panel's words and numbers, pure (Node-tested): what each bar prints, the week
+ * line and the age warning. The panel itself is GoalsPanel.tsx.
  */
 
 import type { GoalKeyResult, GoalObjective, GoalsWeek } from '../../../core/src/messages.js';
@@ -22,13 +22,8 @@ function numberText(value: number): string {
   return Number.isInteger(value) ? String(value) : value.toFixed(1).replace(/\.0$/, '');
 }
 
-/**
- * A key result's value beside its bar: the writer's own words when it gave some
- * (`currentText`, "pending", "1 (Dec 1)"), else "5 / 10 leads", "5 leads", "/ 10 leads"
- * from the numbers it has; nothing when it has neither.
- */
-export function keyResultValue(kr: GoalKeyResult): string | undefined {
-  if (kr.currentText) return kr.currentText;
+/** A key result's numbers with its unit: "5 / 10 leads", "5 leads", "/ 10 leads", or none. */
+function keyResultNumbers(kr: GoalKeyResult): string | undefined {
   const unit = kr.unit ? ` ${kr.unit}` : '';
   if (kr.current !== undefined && kr.target !== undefined) {
     return `${numberText(kr.current)} / ${numberText(kr.target)}${unit}`;
@@ -36,6 +31,20 @@ export function keyResultValue(kr: GoalKeyResult): string | undefined {
   if (kr.current !== undefined) return `${numberText(kr.current)}${unit}`;
   if (kr.target !== undefined) return `/ ${numberText(kr.target)}${unit}`;
   return undefined;
+}
+
+/**
+ * What a key result's bar prints inside: the writer's own words when it gave some
+ * (`currentText`: "no", "pending"; the goals skill writes them only where a number would
+ * not say it), else its numbers and share, "1 / 5 · 20%" ("240 / 250 € · 96%"); the share
+ * alone with no numbers, "--" with nothing at all.
+ */
+export function keyResultBarText(kr: GoalKeyResult): string {
+  if (kr.currentText) return kr.currentText;
+  const share = kr.progress === undefined ? '' : progressText(kr.progress);
+  const numbers = keyResultNumbers(kr);
+  if (numbers) return share ? `${numbers} · ${share}` : numbers;
+  return share || '--';
 }
 
 /** What an objective's bar shows with no number: its `currentText`, else "--". */

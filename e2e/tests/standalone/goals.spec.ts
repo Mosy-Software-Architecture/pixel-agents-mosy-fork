@@ -64,12 +64,14 @@ test.describe('Standalone / goals panel', () => {
     await expect(panel.getByTestId('goals-objective')).toHaveCount(2);
     await expect(panel.getByTestId('goals-stale')).toHaveCount(0);
 
-    // Unfold an objective: its key results, with their values.
+    // Unfold an objective: its key results, each value inside its bar.
     const first = panel.getByTestId('goals-objective').first();
     await expect(first.getByTestId('goals-key-result')).toHaveCount(0);
     await first.getByRole('button', { expanded: false }).click();
     await expect(first.getByTestId('goals-key-result')).toHaveCount(2);
-    await expect(first.getByTestId('goals-key-result-value').first()).toContainText('5 / 10 leads');
+    const krBars = first.getByTestId('goals-key-result-bar');
+    await expect(krBars.first()).toHaveAttribute('title', '5 / 10 leads · 50%');
+    await expect(krBars.nth(1)).toHaveAttribute('title', 'pending');
 
     // A new value, replaced by rename: seen without a reload.
     writeGoals(

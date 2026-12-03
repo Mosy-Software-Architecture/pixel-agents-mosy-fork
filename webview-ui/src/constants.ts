@@ -976,9 +976,9 @@ export const GOALS_PANEL_WIDTH_PX = 240;
 export const GOALS_PANEL_SHUT_WIDTH_PX = 28;
 /** The phone's panel, opened over the office from its tab on the left edge. */
 export const GOALS_PANEL_MOBILE_WIDTH_PX = 280;
-/** Height of an objective's bar (a key result's is the small one). */
+/** Height of an objective's bar and of a key result's, each with its text inside. */
 export const GOALS_BAR_HEIGHT_PX = 14;
-export const GOALS_KR_BAR_HEIGHT_PX = 8;
+export const GOALS_KR_BAR_HEIGHT_PX = 12;
 /** The shut strip's mini bar per objective. */
 export const GOALS_MINI_BAR_WIDTH_PX = 6;
 export const GOALS_MINI_BAR_HEIGHT_PX = 40;

@@ -17,11 +17,10 @@ import {
 } from '../constants.js';
 import { useGoals } from './goalsStore.js';
 import {
-  keyResultValue,
+  keyResultBarText,
   objectiveBarText,
   objectiveLabel,
   progressFill,
-  progressText,
   staleAge,
   weekText,
 } from './goalsView.js';
@@ -91,49 +90,53 @@ function useExpanded(): [ReadonlySet<string>, (id: string) => void] {
   return [expanded, toggle];
 }
 
-/** A progress bar, filled from the left, its text inside (pixel font for numbers). */
+/** A progress bar, filled from the left, its text inside (pixel font for numbers), cut
+ *  short with an ellipsis when it does not fit (the whole of it in `title`). */
 function GoalBar({
   progress,
   text,
+  title,
   height,
   fill,
+  testId,
 }: {
   progress: number | undefined;
-  text?: string;
+  text: string;
+  title?: string;
   height: number;
   fill: string;
+  testId?: string;
 }) {
   return (
     <div
-      className="relative w-full box-border bg-bg-dark border-2 border-border flex items-center pl-4 overflow-hidden"
+      className="relative w-full box-border bg-bg-dark border-2 border-border flex items-center px-4 overflow-hidden"
       style={{ height: height + 4 }}
+      title={title ?? text}
       data-progress={progress === undefined ? '' : String(progress)}
+      data-testid={testId}
     >
       <div
         className="absolute left-0 top-0 bottom-0"
         style={{ width: `${progressFill(progress) * 100}%`, background: fill }}
       />
-      {text && <PixelText text={text} shadow className="relative text-2xs text-text" />}
+      <PixelText text={text} shadow truncate className="relative text-2xs text-text leading-none" />
     </div>
   );
 }
 
 function KeyResultRow({ kr }: { kr: GoalKeyResult }) {
-  const value = keyResultValue(kr);
   return (
     <li data-testid="goals-key-result" data-kr-id={kr.id} className="flex flex-col gap-2">
-      <div className="flex items-baseline justify-between gap-6">
-        <span className="text-xs text-text min-w-0" style={{ overflowWrap: 'anywhere' }}>
-          {kr.title}
-        </span>
-        <PixelText text={progressText(kr.progress)} className="text-2xs text-text-muted" />
-      </div>
-      <GoalBar progress={kr.progress} height={GOALS_KR_BAR_HEIGHT_PX} fill={KEY_RESULT_FILL} />
-      {value && (
-        <span className="text-2xs text-text-muted" data-testid="goals-key-result-value">
-          <PixelText text={value} smaller className="text-2xs text-text-muted" />
-        </span>
-      )}
+      <span className="text-xs text-text min-w-0" style={{ overflowWrap: 'anywhere' }}>
+        {kr.title}
+      </span>
+      <GoalBar
+        progress={kr.progress}
+        text={keyResultBarText(kr)}
+        height={GOALS_KR_BAR_HEIGHT_PX}
+        fill={KEY_RESULT_FILL}
+        testId="goals-key-result-bar"
+      />
     </li>
   );
 }
@@ -149,13 +152,14 @@ function ObjectiveRow({
 }) {
   const krs = objective.keyResults ?? [];
   const head = (
-    <span className="flex items-start gap-4 text-left">
+    <span className="flex items-start gap-4 text-left text-sm leading-normal">
       {krs.length > 0 && (
-        <span className="shrink-0 mt-2">
+        // As tall as the title's first line, so the chevron sits centred on it.
+        <span className="shrink-0 flex items-center" style={{ height: '1lh' }}>
           <PixelIcon name={expanded ? 'down' : 'next'} scale={1} />
         </span>
       )}
-      <span className="text-sm text-text min-w-0" style={{ overflowWrap: 'anywhere' }}>
+      <span className="text-text min-w-0" style={{ overflowWrap: 'anywhere' }}>
         {objective.title}
         {objective.lever && <span className="text-2xs text-text-muted"> · {objective.lever}</span>}
       </span>
@@ -166,7 +170,7 @@ function ObjectiveRow({
       data-testid="goals-objective"
       data-objective-id={objective.id}
       data-expanded={krs.length > 0 ? String(expanded) : undefined}
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-3"
     >
       {krs.length > 0 ? (
         <button
@@ -187,7 +191,7 @@ function ObjectiveRow({
         fill={OBJECTIVE_FILL}
       />
       {expanded && krs.length > 0 && (
-        <ul className="list-none m-0 p-0 pl-8 flex flex-col gap-6">
+        <ul className="list-none m-0 p-0 pl-8 pt-1 flex flex-col gap-4">
           {krs.map((kr) => (
             <KeyResultRow key={kr.id} kr={kr} />
           ))}
@@ -252,7 +256,7 @@ function GoalsBody({ goals, onShut }: { goals: Goals; onShut: () => void }) {
           <PixelIcon name="prev" />
         </button>
       </header>
-      <ul className="list-none m-0 p-8 flex flex-col gap-10 overflow-y-auto min-h-0 flex-1">
+      <ul className="list-none m-0 p-8 flex flex-col gap-8 overflow-y-auto min-h-0 flex-1">
         {goals.objectives.map((objective) => (
           <ObjectiveRow
             key={objective.id}

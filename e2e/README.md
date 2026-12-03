@@ -372,7 +372,7 @@ This section is auto-generated. Do not edit between the markers; CI fails on dri
 
 ### `@area:mobile` (12 tests)
 
-- `e2e/standalone/goals.spec.ts:105` — the panel starts shut behind a tab, and opens over the office (Standalone / goals panel › on a phone)
+- `e2e/standalone/goals.spec.ts:107` — the panel starts shut behind a tab, and opens over the office (Standalone / goals panel › on a phone)
 - `e2e/standalone/launch-drawer.spec.ts:468` — the phone drawer fits above the card bar and keeps + Directory reachable (Standalone / long Directory lists on a phone)
 - `e2e/standalone/mobile.spec.ts:181` — phone shell: + card launches and slides to the terminal; toggle, card taps and edge swipe navigate (Standalone / mobile shell)
 - `e2e/standalone/mobile.spec.ts:240` — the menu lists a finished conversation over Settings; a tap resumes it and slides to its terminal (Standalone / mobile shell)
