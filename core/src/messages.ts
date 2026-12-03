@@ -31,6 +31,7 @@ export type ServerMessage =
   | CharacterProfilesLoaded
   | RecentCharactersLoaded
   | RoleAgentsLoaded
+  | StandingSessionsLoaded
   | RemoteLaunchHostsLoaded
   | CharacterSpritesLoaded
   | PetSpritesLoaded
@@ -105,6 +106,8 @@ export type ClientMessage =
   | ResumeConversation
   | OpenRemoteConversation
   | LaunchRemoteAgent
+  | RequestStandingSessions
+  | OpenStandingSession
   | SetSessionDone
   | RequestDiagnostics;
 
@@ -358,6 +361,22 @@ export interface RoleAgent {
   agent: string;
   name: string;
   character: string;
+}
+
+export interface StandingSessionsLoaded {
+  type: 'standingSessionsLoaded';
+  standing: string[];
+  sessions: StandingSession[];
+  notice?: string;
+}
+
+export interface StandingSession {
+  agent: string;
+  sessionId: string;
+  title?: string;
+  agentId?: number;
+  host?: string;
+  status?: string;
 }
 
 export interface RemoteLaunchHostsLoaded {
@@ -968,6 +987,15 @@ export interface LaunchRemoteAgent {
   directoryPath: string;
   palette?: number;
   agent?: string;
+}
+
+export interface RequestStandingSessions {
+  type: 'requestStandingSessions';
+}
+
+export interface OpenStandingSession {
+  type: 'openStandingSession';
+  agent: string;
 }
 
 export interface SetSessionDone {

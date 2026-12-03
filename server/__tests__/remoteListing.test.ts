@@ -159,6 +159,28 @@ describe('a remote host listing', () => {
     expect(outreach.tmux).toBe('mos-884-outreach');
   });
 
+  it('reads the agent a session runs as, its newest agent-setting record (MOS-1088)', () => {
+    const sessions = parseRemoteListing(
+      JSON.stringify({
+        live: [{ sessionId: ID.lead, name: 'platform', status: 'idle', kind: 'bg', jobId: 'ab12' }],
+        transcripts: [
+          transcript(ID.lead, {
+            labels: [
+              rec({ type: 'agent-setting', agentSetting: 'shared-agent-platform:platform' }),
+              rec({ type: 'ai-title', aiTitle: 'Sync' }),
+            ],
+          }),
+          transcript(ID.past, { labels: [rec({ type: 'ai-title', aiTitle: 'Plain' })] }),
+        ],
+        tmux: [],
+      }),
+    )!;
+    expect(sessions.find((s) => s.sessionId === ID.lead)?.agentSetting).toBe(
+      'shared-agent-platform:platform',
+    );
+    expect(sessions.find((s) => s.sessionId === ID.past)?.agentSetting).toBeUndefined();
+  });
+
   it('keeps a past session without live state or tmux', () => {
     const past = byId.get(ID.past)!;
     expect(past.title).toBe('Rutina REVISION.md');

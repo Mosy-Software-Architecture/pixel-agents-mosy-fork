@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from 'react';
 import { useCallback, useRef } from 'react';
 
+import type { StandingSession } from '../../../core/src/messages.js';
 import type { RosterDress } from '../components/CharacterPicker.js';
 import { MobileAgentBar } from '../components/MobileAgentBar.js';
 import { MobileKeyBar } from '../components/MobileKeyBar.js';
@@ -56,6 +57,8 @@ interface MobileShellProps {
   menuSwipe?: RefObject<SwipePanel | null>;
   /** The agent selected in the office, which the roster's Wear buttons dress. */
   dress?: RosterDress;
+  /** A standing role's card while its session runs: open that session (MOS-1088). */
+  onOpenStanding?: (session: StandingSession) => void;
 }
 
 /**
@@ -86,6 +89,7 @@ export function MobileShell({
   keyboardOpen,
   menuSwipe,
   dress,
+  onOpenStanding,
 }: MobileShellProps) {
   const shellRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -167,6 +171,7 @@ export function MobileShell({
         onMarkDone={onMarkDone}
         onReorder={onReorder}
         onLaunchDirectory={shell.launch}
+        onOpenStanding={onOpenStanding}
         directories={directories}
         onAddDirectory={onAddDirectory}
         onEditDirectory={onEditDirectory}

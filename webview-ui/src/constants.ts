@@ -617,6 +617,9 @@ export const MENU_POP_OUT_MS = 130;
 /** The desktop roster, opened by hovering its arrow, stays this long after the
  *  pointer leaves (arrow and roster both), so it can cross the gap between. */
 export const ROSTER_HOVER_CLOSE_DELAY_MS = 250;
+/** While the roster shows, how often it asks which standing roles run
+ *  (requestStandingSessions, MOS-1088). */
+export const STANDING_SESSIONS_REFRESH_MS = 10_000;
 /** Breathing room kept between a card and the scroller edge when the bar
  *  auto-scrolls the focused agent's card into view. */
 export const CARD_SCROLL_INTO_VIEW_MARGIN_PX = 8;

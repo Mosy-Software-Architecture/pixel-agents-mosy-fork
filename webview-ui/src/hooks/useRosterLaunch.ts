@@ -1,9 +1,16 @@
 import { useEffect, useReducer, useRef, useSyncExternalStore } from 'react';
 
+import type { StandingSession } from '../../../core/src/messages.js';
 import { castStore, useCast } from '../characters/castStore.js';
 import { characterLabel, newProfile } from '../characters/profiles.js';
 import { roleAgents, subscribeRoleAgents } from '../characters/roleAgents.js';
+import {
+  requestStandingSessions,
+  standingAgents,
+  subscribeStandingSessions,
+} from '../characters/standingSessions.js';
 import type { RosterPick } from '../components/LaunchDrawer.js';
+import { STANDING_SESSIONS_REFRESH_MS } from '../constants.js';
 import { LAUNCH_MENUS_CLOSED, launchMenusReducer } from './launchMenus.js';
 import type { Directory } from './useExtensionMessages.js';
 
@@ -20,6 +27,9 @@ interface RosterLaunchInputs {
    *  launches there through `onLaunch` instead of asking in the drawer. */
   launchTarget?: Directory;
   onLaunch?: (directory: Directory, palette: number, agent?: string) => void;
+  /** A standing role's card pressed while its session runs: open that
+   *  session (App). Absent, a role card always launches. */
+  onOpenStanding?: (session: StandingSession) => void;
 }
 
 /**
@@ -40,6 +50,7 @@ export function useRosterLaunch({
   escapeClosesDrawer,
   launchTarget,
   onLaunch,
+  onOpenStanding,
 }: RosterLaunchInputs) {
   const cast = useCast();
   const [{ menu, pick, agent }, dispatch] = useReducer(launchMenusReducer, LAUNCH_MENUS_CLOSED);
@@ -61,6 +72,24 @@ export function useRosterLaunch({
   const buttonRef = useRef<HTMLButtonElement>(null);
   /** The launch button and its drawer: a press outside closes the drawer. */
   const launchRef = useRef<HTMLDivElement>(null);
+
+  // While the roster shows, ask which standing roles run (MOS-1088), so
+  // their cards say so and open that session: once as it opens (the file
+  // that makes a role standing may have been written since the page loaded),
+  // then every STANDING_SESSIONS_REFRESH_MS while a role is standing.
+  const standing = useSyncExternalStore(subscribeStandingSessions, standingAgents);
+  const anyStanding = standing.length > 0;
+  const anyRole = roles.length > 0;
+  const rosterOpen = menu === 'roster';
+  const asks = rosterOpen && anyRole && canLaunch && !!onOpenStanding;
+  useEffect(() => {
+    if (asks) requestStandingSessions();
+  }, [asks]);
+  useEffect(() => {
+    if (!asks || !anyStanding) return;
+    const timer = setInterval(requestStandingSessions, STANDING_SESSIONS_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [asks, anyStanding]);
 
   // The arrow goes away (no Characters view to edit in); take the roster with it.
   useEffect(() => {
@@ -153,6 +182,15 @@ export function useRosterLaunch({
       const id = cast.profiles[palette]?.id;
       if (id !== undefined) dispatch({ type: 'pick', id, agent: roleAgent });
     },
+    /** A standing role's card while its session runs: open that session
+     *  (absent where a role card can only launch). */
+    openStanding:
+      canLaunch && onOpenStanding
+        ? (session: StandingSession) => {
+            closeRoster();
+            onOpenStanding(session);
+          }
+        : undefined,
     edit,
     addNew: () => {
       closeRoster();

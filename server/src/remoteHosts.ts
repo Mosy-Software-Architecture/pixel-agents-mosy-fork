@@ -114,6 +114,17 @@ export function refreshRemoteHosts(
   ).then(() => undefined);
 }
 
+/** Each host's last listing that answered (online), as the office holds it:
+ *  never asks a host, so it can be read on every request. */
+export function cachedRemoteSessions(
+  hosts: readonly RemoteHost[],
+): { host: string; sessions: readonly RemoteSession[] }[] {
+  return hosts.flatMap((host) => {
+    const listing = listings.get(host.name);
+    return listing?.online ? [{ host: host.name, sessions: listing.sessions }] : [];
+  });
+}
+
 /** Forget every listing (tests). */
 export function clearRemoteListings(): void {
   listings.clear();

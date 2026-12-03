@@ -1,3 +1,4 @@
+import type { StandingSession } from '../../../core/src/messages.js';
 import { AGENT_CARD_HEIGHT_PX, ROSTER_ARROW_WIDTH_PX } from '../constants.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
 import { useLaunchTarget } from '../hooks/useLaunchTarget.js';
@@ -28,6 +29,8 @@ interface MobileAgentBarProps {
   /** Launch into a Directory picked from the + card's drawer, wearing
    *  `palette` when the launch started from the roster. */
   onLaunchDirectory: (directory: Directory, palette?: number, agent?: string) => void;
+  /** A standing role's card while its session runs: open that session (MOS-1088). */
+  onOpenStanding?: (session: StandingSession) => void;
   /** Directories offered by the launch drawer (tap on the + card). */
   directories: Directory[];
   /** Drawer's pinned `+ Directory` row — opens the Directory modal empty. */
@@ -70,6 +73,7 @@ export function MobileAgentBar({
   onStopSession,
   onMarkDone,
   onLaunchDirectory,
+  onOpenStanding,
   directories,
   onAddDirectory,
   onEditDirectory,
@@ -95,6 +99,7 @@ export function MobileAgentBar({
     escapeClosesDrawer: false,
     launchTarget,
     onLaunch: onLaunchDirectory,
+    onOpenStanding,
   });
   const { closeDrawer } = menus;
 
@@ -124,6 +129,7 @@ export function MobileAgentBar({
         directories={directories}
         onPick={menus.pick}
         onPickRole={menus.pickRole}
+        onOpenStanding={menus.openStanding}
         onEdit={menus.edit}
         onNew={menus.addNew}
         dress={dress}
