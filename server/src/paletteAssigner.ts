@@ -6,7 +6,7 @@
  */
 
 import type { Directory } from '../../core/src/messages.js';
-import { chooseLook } from '../../core/src/paletteUtils.js';
+import { chooseLook, rosterPick } from '../../core/src/paletteUtils.js';
 import { roleCharacterPalettes } from '../../core/src/roleAgents.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import { getCharacterProfiles } from './characterProfilesStore.js';
@@ -63,8 +63,9 @@ export function assignPaletteIfNeeded(
   launch: LaunchLook = {},
 ): void {
   if (agent.palette !== undefined) return;
+  const paletteCount = getPaletteCount();
   const look = chooseLook({
-    paletteCount: getPaletteCount(),
+    paletteCount,
     worn: [...store.values()].filter((existing) => existing.id !== agent.id),
     picked: launch.picked,
     directory: launch.directory,
@@ -74,4 +75,7 @@ export function assignPaletteIfNeeded(
   });
   agent.palette = look.palette;
   agent.repeat = look.repeat;
+  agent.randomLook =
+    rosterPick(launch.picked, paletteCount) === undefined &&
+    !(launch.directory?.characters ?? []).includes(look.palette);
 }
