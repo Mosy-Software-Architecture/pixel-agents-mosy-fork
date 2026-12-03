@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
+import type { StandingSession } from '../../core/src/messages.js';
 import { toMajorMinor } from './changelogData.js';
 import { dressTargetOf } from './characters/dress.js';
 import { CharactersView } from './characters/ui/CharactersView.js';
@@ -519,6 +520,23 @@ function App() {
     [isMobile, openMobileAgent, closeMenu, openAgentFromSidebar],
   );
 
+  // A standing role's card pressed while its session runs (MOS-1088): an
+  // agent here running it is opened as its card would be; otherwise the
+  // server opens the session (attached to, or over ssh) and its terminal
+  // comes up focused, like a resumed conversation's.
+  const openStandingSession = useCallback(
+    (session: StandingSession) => {
+      if (session.agentId !== undefined) {
+        if (isMobile) openMobileAgent(session.agentId);
+        else openAgentFromSidebar(session.agentId);
+        return;
+      }
+      expectLaunch();
+      transport.send({ type: 'openStandingSession', agent: session.agent });
+    },
+    [isMobile, openMobileAgent, openAgentFromSidebar, expectLaunch],
+  );
+
   const officeState = getOfficeState();
 
   // Merged set of Directories the Areas dropdown can map: host-contributed ones plus
@@ -831,6 +849,7 @@ function App() {
           terminalAvailable={terminalAvailable}
           terminalUnavailableReason={terminalUnavailableReason}
           onLaunch={launchIntoDirectory}
+          onOpenStanding={openStandingSession}
           dress={rosterDress}
         />
       )}
@@ -913,6 +932,7 @@ function App() {
           keyboardOpen={keyboard.keyboardOpen}
           menuSwipe={officeReadOnly ? undefined : menu.swipe}
           dress={rosterDress}
+          onOpenStanding={officeReadOnly ? undefined : openStandingSession}
         />
       ) : (
         <>

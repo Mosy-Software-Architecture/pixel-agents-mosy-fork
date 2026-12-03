@@ -79,6 +79,29 @@ Check it worked:
 
 A session of a role started outside the office (`agent bg`, `claude --agent <agent>` in a terminal, a session opened from a remote host) wears the role's character too, as a copy when another agent of the role is already there, once its transcript says which agent it runs as. A character put on with Wear, picked on launch or given by a Directory is never changed, and agents already in the office keep the look they have (MOS-1073).
 
+## Standing roles
+
+A standing role keeps one live session at a time (MOS-1086): the others send it their work as messages instead of opening a second one. While its session runs, its roster card opens that session instead of launching another (MOS-1088).
+
+Which roles are standing is not in `config.json`: it is `standing-agents.conf`, in the directory the office server was started from (the workspace root). The agent grid's `agent bg` reads the same file (MOS-1087). One agent per line, short (`platform`) or `<plugin>:<agent>`; `#` starts a comment; `host <ssh-dest>` lines are for the grid and the office ignores them (it knows its hosts from `remoteHosts`):
+
+```
+# Standing agents: one live session each.
+platform
+shared-sales:sales
+host minipc
+```
+
+A role card is standing when its `agent`, or its name after `:`, is listed (a listed `<plugin>:<agent>` also matches an entry written without the plugin). No file, no standing roles: every card launches as before. The file is read on every request, so editing it needs no restart; the roster asks again each time it opens.
+
+What the card does:
+
+- **Its session runs** (an agent in the office running as the role, else a session on this machine in any terminal or in the background, else a running session on a remote host the office lists): the card shows a green square and its tooltip says where (`Lead · running as "<title>" on casita · press to open it`). Pressing it opens that session the way its row under Recent would: the office's agent (its terminal, or attaching one), `claude attach` for a background session, ssh for a remote one. Nothing new is launched.
+- **Start another anyway**: the card's `New` button (shown on hover, always on a phone), pressed twice within a few seconds. Then the card launches as usual (the drawer, or the marked folder).
+- **Nothing runs it**: the card launches as usual.
+
+The role of a session is the agent setting its transcript records, which the CLI writes with the first message: a session started a moment ago that has not had its first message yet does not count until it has. When several run at once, the card opens the office's oldest agent of that role, else the newest one started on this machine, else the newest one on a remote host.
+
 ## Removing or changing one
 
 Edit or delete the entry the same way and reload the page. Agents already running keep the role they were launched with; a resumed session keeps its own agent too (the office never passes `--agent` on a resume).

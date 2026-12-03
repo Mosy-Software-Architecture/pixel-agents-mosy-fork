@@ -1,3 +1,4 @@
+import type { StandingSession } from '../../../core/src/messages.js';
 import { ROSTER_ARROW_WIDTH_PX, ROSTER_HOVER_CLOSE_DELAY_MS } from '../constants.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
 import { useHoverPin } from '../hooks/useHoverPin.js';
@@ -35,6 +36,8 @@ interface BottomToolbarProps {
   /** A Directory picked from the + drawer: launch into it (wearing `palette`
    *  when a character was picked first). */
   onLaunch: (directory: Directory, palette?: number, agent?: string) => void;
+  /** A standing role's card while its session runs: open that session (MOS-1088). */
+  onOpenStanding?: (session: StandingSession) => void;
   /** The agent selected in the office, which the roster's Wear buttons dress. */
   dress?: RosterDress;
 }
@@ -60,6 +63,7 @@ export function BottomToolbar({
   terminalAvailable,
   terminalUnavailableReason,
   onLaunch,
+  onOpenStanding,
   dress,
 }: BottomToolbarProps) {
   // Standalone can launch agents whenever the server has a working PTY. When it
@@ -80,6 +84,7 @@ export function BottomToolbar({
     escapeClosesDrawer: true,
     launchTarget,
     onLaunch,
+    onOpenStanding,
   });
   const { isDrawerOpen, closeDrawer } = menus;
 
@@ -133,6 +138,7 @@ export function BottomToolbar({
           <CharacterRow
             onPick={menus.pick}
             onPickRole={menus.pickRole}
+            onOpenStanding={menus.openStanding}
             onEdit={menus.edit}
             onNew={menus.addNew}
             dress={dress}

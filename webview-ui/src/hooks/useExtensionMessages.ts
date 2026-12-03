@@ -7,6 +7,7 @@ import { handleCastMessage } from '../characters/castMessages.js';
 import { castStore } from '../characters/castStore.js';
 import { startOfficeSync } from '../characters/officeSprites.js';
 import { setRoleAgents } from '../characters/roleAgents.js';
+import { setStandingSessions } from '../characters/standingSessions.js';
 import { cardOrderOf } from '../components/cardBar.js';
 import { handleGoalsMessage } from '../goals/goalsStore.js';
 import { playDoneSound, playPermissionSound, setSoundEnabled } from '../notificationSound.js';
@@ -831,6 +832,11 @@ export function useExtensionMessages(
         setLaunchHosts((msg.hosts ?? []) as RemoteLaunchHost[]);
       } else if (msg.type === 'roleAgentsLoaded') {
         setRoleAgents(parseRoleAgents(msg.agents));
+      } else if (msg.type === 'standingSessionsLoaded') {
+        // Which standing roles run now (their cards open that session); a
+        // press that found its role gone says so.
+        setStandingSessions(msg.standing ?? [], msg.sessions ?? []);
+        if (msg.notice) showNotice(msg.notice);
       } else if (msg.type === 'areaMappingsLoaded') {
         const mappings = (msg.mappings ?? {}) as Record<string, string[]>;
         setAreaMappings(mappings);

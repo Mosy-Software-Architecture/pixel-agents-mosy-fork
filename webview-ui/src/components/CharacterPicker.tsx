@@ -3,17 +3,29 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { CharacterProfile } from '../../../core/src/characterProfiles.js';
 import { MAX_CHARACTER_PROFILES } from '../../../core/src/characterProfiles.js';
+import type { StandingSession } from '../../../core/src/messages.js';
 import { useCast } from '../characters/castStore.js';
 import { dressLabel, type DressTarget } from '../characters/dress.js';
 import { characterLabel } from '../characters/profiles.js';
 import { rosterOrder } from '../characters/recent.js';
 import type { CharacterRenderer } from '../characters/renderer.js';
 import { roleAgents, rosterRoles, subscribeRoleAgents } from '../characters/roleAgents.js';
+import {
+  standingSessionOf,
+  standingSessions,
+  standingSessionText,
+  subscribeStandingSessions,
+} from '../characters/standingSessions.js';
 import { SpriteCanvas } from '../characters/ui/SpriteCanvas.js';
-import { CHARACTER_ANIM_MS, CHARACTER_PICKER_SPRITE_SCALE } from '../constants.js';
+import {
+  CHARACTER_ANIM_MS,
+  CHARACTER_PICKER_SPRITE_SCALE,
+  CHARACTERS_ARM_MS,
+} from '../constants.js';
 import { useDevicePixelRatio } from '../hooks/useDevicePixelRatio.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
 import { useLongPress } from '../hooks/useLongPress.js';
+import { dismissNotice, showNotice } from '../office/notices.js';
 import { LaunchDirectoryPicker } from './LaunchDirectoryPicker.js';
 import { LaunchHostPicker } from './LaunchHostPicker.js';
 import { PixelIcon } from './ui/PixelIcon.js';
@@ -47,6 +59,9 @@ interface CharacterRowProps {
   /** A role card's tap or click: launch that role (`agent`) wearing its
    *  character (`palette`). Absent, the roster shows no role cards. */
   onPickRole?: (palette: number, agent: string) => void;
+  /** A standing role's card while its session runs (MOS-1088): open that
+   *  session instead of launching. Absent, role cards always launch. */
+  onOpenStanding?: (session: StandingSession) => void;
   /** A long press (touch) or the card's pencil (hover): edit this character. */
   onEdit: (index: number) => void;
   /** The leading `+ New` slot: add a character and edit it. */
@@ -77,6 +92,7 @@ interface CharacterRowProps {
 export function CharacterRow({
   onPick,
   onPickRole,
+  onOpenStanding,
   onEdit,
   onNew,
   dress,
@@ -118,6 +134,7 @@ export function CharacterRow({
               dpr={dpr}
               onPick={onPick}
               onPickRole={onPickRole}
+              onOpenStanding={onOpenStanding}
               onEdit={onEdit}
               onNew={onNew}
               dress={dress}
@@ -140,6 +157,7 @@ export function CharacterRow({
         dpr={dpr}
         onPick={onPick}
         onPickRole={onPickRole}
+        onOpenStanding={onOpenStanding}
         onEdit={onEdit}
         onNew={onNew}
         dress={dress}
@@ -224,15 +242,20 @@ function RosterCards({
   dpr,
   onPick,
   onPickRole,
+  onOpenStanding,
   onEdit,
   onNew,
   dress,
-}: Pick<CharacterRowProps, 'onPick' | 'onPickRole' | 'onEdit' | 'onNew' | 'dress'> & {
+}: Pick<
+  CharacterRowProps,
+  'onPick' | 'onPickRole' | 'onOpenStanding' | 'onEdit' | 'onNew' | 'dress'
+> & {
   recent: readonly number[];
   dpr: number;
 }) {
   const cast = useCast();
   const roles = useSyncExternalStore(subscribeRoleAgents, roleAgents);
+  const live = useSyncExternalStore(subscribeStandingSessions, standingSessions);
   return (
     <>
       {onPickRole &&
@@ -246,6 +269,8 @@ function RosterCards({
             renderer={cast.renderer}
             dpr={dpr}
             onPick={onPickRole}
+            live={onOpenStanding ? standingSessionOf(live, role.agent) : undefined}
+            onOpenStanding={onOpenStanding}
           />
         ))}
       {cast.profiles.length < MAX_CHARACTER_PROFILES && (
@@ -331,6 +356,11 @@ export function PhoneCharacterPicker({
  * A role's card: its name under the character it wears, a tap launching a
  * session that runs as that role (`claude --agent`). No pencil and no Wear:
  * the character is edited and worn from its own card.
+ *
+ * A standing role whose session runs (`live`, MOS-1088) shows a dot, and a
+ * tap opens that session instead (`onOpenStanding`). Starting another anyway
+ * is its own button, shown on hover (always on touch), which asks for a
+ * second press within CHARACTERS_ARM_MS before it launches as a tap would.
  */
 function RoleCard({
   agent,
@@ -340,6 +370,8 @@ function RoleCard({
   renderer,
   dpr,
   onPick,
+  live,
+  onOpenStanding,
 }: {
   agent: string;
   name: string;
@@ -348,31 +380,84 @@ function RoleCard({
   renderer: CharacterRenderer | null;
   dpr: number;
   onPick: (palette: number, agent: string) => void;
+  live?: StandingSession;
+  onOpenStanding?: (session: StandingSession) => void;
 }) {
   const [hovered, setHovered] = useState(false);
   const frame = useWalkFrame(hovered);
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(false), CHARACTERS_ARM_MS);
+    return () => clearTimeout(timer);
+  }, [armed]);
+  const running = live && onOpenStanding ? live : undefined;
+  const startAnother = () => {
+    if (!armed) {
+      setArmed(true);
+      showNotice(`Press again to start another ${name}`, CHARACTERS_ARM_MS);
+      return;
+    }
+    setArmed(false);
+    dismissNotice();
+    onPick(palette, agent);
+  };
   return (
-    <button
-      type="button"
-      aria-label={`Launch ${name}`}
-      title={`${name} · claude --agent ${agent}`}
-      data-testid="roster-role"
-      data-agent={agent}
-      onClick={() => onPick(palette, agent)}
+    <div
+      className="group relative shrink-0 flex"
       onPointerEnter={(e) => e.pointerType === 'mouse' && setHovered(true)}
       onPointerLeave={() => setHovered(false)}
-      className="shrink-0 w-56 flex flex-col items-center justify-end gap-2 py-4 px-2 bg-bg-thumb border-2 border-border rounded-none cursor-pointer hover:border-accent active:border-accent-bright select-none [-webkit-touch-callout:none]"
     >
-      <SpriteCanvas
-        sheet={renderer?.sheet(profile) ?? null}
-        view={{ kind: 'frame', facing: 'down', frame }}
-        scale={CHARACTER_PICKER_SPRITE_SCALE}
-        dpr={dpr}
-      />
-      <span className="max-w-[7ch] overflow-hidden text-ellipsis whitespace-nowrap text-sm text-text">
-        {name}
-      </span>
-    </button>
+      <button
+        type="button"
+        aria-label={running ? `Open ${name}, ${standingSessionText(running)}` : `Launch ${name}`}
+        title={
+          running
+            ? `${name} · ${standingSessionText(running)} · press to open it`
+            : `${name} · claude --agent ${agent}`
+        }
+        data-testid="roster-role"
+        data-agent={agent}
+        data-live={running ? 'true' : undefined}
+        onClick={() => (running ? onOpenStanding?.(running) : onPick(palette, agent))}
+        className="w-56 flex flex-col items-center justify-end gap-2 py-4 px-2 bg-bg-thumb border-2 border-border rounded-none cursor-pointer hover:border-accent active:border-accent-bright select-none [-webkit-touch-callout:none]"
+      >
+        <SpriteCanvas
+          sheet={renderer?.sheet(profile) ?? null}
+          view={{ kind: 'frame', facing: 'down', frame }}
+          scale={CHARACTER_PICKER_SPRITE_SCALE}
+          dpr={dpr}
+        />
+        <span className="max-w-[7ch] overflow-hidden text-ellipsis whitespace-nowrap text-sm text-text">
+          {name}
+        </span>
+      </button>
+      {running && (
+        <>
+          {/* Running: the card opens its session. */}
+          <span
+            data-testid="roster-role-live"
+            aria-hidden="true"
+            className="absolute top-4 left-4 w-6 h-6 bg-status-success pointer-events-none"
+          />
+          {/* Start another anyway: shown like the cards' pencil (always on
+              touch), two presses. */}
+          <button
+            type="button"
+            data-testid="roster-role-another"
+            data-armed={armed ? 'true' : undefined}
+            onClick={startAnother}
+            aria-label={armed ? `Press again to start another ${name}` : `Start another ${name}`}
+            title={armed ? 'Press again to start another session' : `Start another ${name} session`}
+            className={`absolute top-2 right-2 px-2 py-1 border-none rounded-none cursor-pointer leading-none text-2xs opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 ${
+              armed ? 'bg-danger text-text opacity-100' : 'bg-bg text-text-muted hover:text-text'
+            }`}
+          >
+            {armed ? 'Sure?' : 'New'}
+          </button>
+        </>
+      )}
+    </div>
   );
 }
 

@@ -45,6 +45,9 @@ export interface RemoteSession {
   updatedAt: number;
   title: string;
   color?: string;
+  /** The agent it runs as (`--agent`), from its transcript's newest
+   *  agent-setting record: a standing role's live session (MOS-1088). */
+  agentSetting?: string;
   /** The transcript's newest title, colour and agent-setting records,
    *  verbatim: the office's copy of the transcript starts with them, so the
    *  label over the character reads them as it reads a local one. */
@@ -283,6 +286,7 @@ export function parseRemoteListing(text: string): RemoteSession[] | null {
       updatedAt: t.mtime,
       title,
       ...(label.color ? { color: label.color } : {}),
+      ...(label.agentSetting ? { agentSetting: label.agentSetting } : {}),
       labelLines,
       ...(running
         ? {

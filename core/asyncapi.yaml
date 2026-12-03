@@ -109,6 +109,7 @@ components:
         - $ref: '#/components/schemas/CharacterProfilesLoaded'
         - $ref: '#/components/schemas/RecentCharactersLoaded'
         - $ref: '#/components/schemas/RoleAgentsLoaded'
+        - $ref: '#/components/schemas/StandingSessionsLoaded'
         - $ref: '#/components/schemas/RemoteLaunchHostsLoaded'
         - $ref: '#/components/schemas/CharacterSpritesLoaded'
         - $ref: '#/components/schemas/PetSpritesLoaded'
@@ -193,6 +194,8 @@ components:
         - $ref: '#/components/schemas/ResumeConversation'
         - $ref: '#/components/schemas/OpenRemoteConversation'
         - $ref: '#/components/schemas/LaunchRemoteAgent'
+        - $ref: '#/components/schemas/RequestStandingSessions'
+        - $ref: '#/components/schemas/OpenStandingSession'
         - $ref: '#/components/schemas/SetSessionDone'
         - $ref: '#/components/schemas/RequestDiagnostics'
       discriminator: type
@@ -1250,6 +1253,71 @@ components:
           type: string
         character:
           type: string
+
+    StandingSessionsLoaded:
+      description: |
+        The standing roles and the live session of each one that has one, so
+        its roster card shows that it runs and opens it instead of launching
+        another (MOS-1088). A role is standing when its agent (or the part
+        after `:`) is listed in `standing-agents.conf` in the directory the
+        server was started from (one agent per line, `#` comments; no file =
+        no standing roles). Sent on
+        `webviewReady` by the standalone server and to the sender of
+        `requestStandingSessions` (at once, then again when the CLI's list or
+        a remote host's listing changed the answer). A role absent from the
+        list runs nowhere the office can see.
+      type: object
+      additionalProperties: false
+      required: [type, standing, sessions]
+      properties:
+        type:
+          const: standingSessionsLoaded
+        standing:
+          type: array
+          description: >-
+            The roles that are standing, by their agent as roleAgentsLoaded
+            lists it: the roster asks again while it shows only when there
+            is one.
+          items:
+            type: string
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/StandingSession'
+        notice:
+          type: string
+          description: >-
+            Set when the list answers an `openStandingSession` that found the
+            role running nowhere any more: what to tell the user.
+
+    StandingSession:
+      description: >-
+        A standing role's live session, the one its card opens: an agent in
+        the office running it (`agentId`), else a session on this machine
+        (the CLI's registry or its background service), else one on a
+        remote host (`host`). Several live at once: the office's oldest
+        agent, else the newest started.
+      type: object
+      additionalProperties: false
+      required: [agent, sessionId]
+      properties:
+        agent:
+          type: string
+          description: The role's agent, as roleAgentsLoaded lists it.
+        sessionId:
+          type: string
+        title:
+          type: string
+          description: The session's name (registry name, else its transcript title), when known.
+        agentId:
+          type: integer
+          description: The agent in the office running it.
+        host:
+          type: string
+          description: The remote host it runs on; absent for this machine.
+        status:
+          type: string
+          description: What it is doing, in the CLI's words (busy, idle, blocked...), when known.
 
     RecentCharactersLoaded:
       description: |
@@ -2441,6 +2509,38 @@ components:
         limit:
           type: integer
           description: At most this many results (more are asked for by asking again with a larger limit).
+
+    RequestStandingSessions:
+      description: >-
+        Ask which standing roles run right now (standingSessionsLoaded, to
+        the sender): the roster sends it when it opens and while it stays
+        open. Standalone only.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: requestStandingSessions
+
+    OpenStandingSession:
+      description: >-
+        A standing role's card pressed while its session runs: the server
+        asks the CLI anew and opens that session as its conversation row
+        would (attached to in the background, resumed into a Headless agent,
+        over ssh on a remote host), or, when an agent in the office already
+        runs it, answers resumeRedirected with its `agentId`. Running
+        nowhere any more: nothing is launched and standingSessionsLoaded
+        answers with a `notice`. Ignored unless the role list names the
+        agent and `standing-agents.conf` makes it standing. Standalone only.
+      type: object
+      additionalProperties: false
+      required: [type, agent]
+      properties:
+        type:
+          const: openStandingSession
+        agent:
+          type: string
+          description: The standing role's agent, as roleAgentsLoaded lists it.
 
     ResumeConversation:
       description: >-

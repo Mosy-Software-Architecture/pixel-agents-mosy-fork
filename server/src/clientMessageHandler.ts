@@ -59,12 +59,14 @@ import {
   remoteLaunchHostsMessage,
 } from './remoteDirectories.js';
 import {
+  cachedRemoteSessions,
   configuredRemoteHosts,
   refreshRemoteHosts,
   remoteHostConversations,
   remoteSessionOf,
 } from './remoteHosts.js';
 import { agentSessionMarksMessage, doneSessionsOf, setSessionDone } from './sessionMarks.js';
+import { readStandingAgents, standingRoleAgents, standingSessionsNow } from './standingSessions.js';
 import {
   applyInferredLinks,
   reconcileSupersededAgents,
@@ -308,6 +310,116 @@ function configuredRoleAgents(): RoleAgent[] {
   return readConfig().agents;
 }
 
+/** The standing roles (standing-agents.conf in the start directory) and
+ *  their live sessions as the office sees them now (standingSessions.ts):
+ *  none where the office cannot open sessions. */
+function standingSessionsOf(ctx: ClientMessageContext) {
+  if (!ctx.ptyManager || !conversationProvider) return { standing: [], sessions: [] };
+  const roles = configuredRoleAgents();
+  const standing = standingRoleAgents(roles, readStandingAgents());
+  return {
+    standing,
+    sessions: standingSessionsNow(
+      roles,
+      standing,
+      ctx.store,
+      conversationProvider,
+      cachedRemoteSessions(configuredRemoteHosts()),
+    ),
+  };
+}
+
+/**
+ * Answer `requestStandingSessions`: at once from what the office holds, then
+ * again once the CLI's list and any stale remote listing have been asked
+ * anew, if that changed the answer.
+ */
+function sendStandingSessions(ctx: ClientMessageContext, send: WsSend): void {
+  if (!ctx.ptyManager || !conversationProvider) return;
+  const first = standingSessionsOf(ctx);
+  send({ type: 'standingSessionsLoaded', ...first });
+  if (first.standing.length === 0) return;
+  void Promise.all([
+    conversationProvider.refreshLiveSessions?.(),
+    refreshRemoteHosts(configuredRemoteHosts()),
+  ]).then(() => {
+    const next = standingSessionsOf(ctx);
+    if (JSON.stringify(next) !== JSON.stringify(first)) {
+      send({ type: 'standingSessionsLoaded', ...next });
+    }
+  });
+}
+
+/**
+ * A standing role's card pressed while it runs (`openStandingSession`): ask
+ * the CLI anew, then open the role's live session the way its row in the
+ * conversation list would. An agent in the office already running it is
+ * the client's to go to (resumeRedirected with its id, which also opens a
+ * Headless agent's session); one on this machine opens through
+ * openConversation (attached to in the background), in the Directory that
+ * lists its transcript, else where it runs; one on a remote host opens over
+ * ssh. Running nowhere any more: nothing launches, and the sender gets the
+ * list again with a notice. A second launch is never made here: that is
+ * the card's own "start another" (launchAgent).
+ */
+function openStandingSession(
+  ctx: ClientMessageContext,
+  send: WsSend,
+  msg: Record<string, unknown>,
+): void {
+  const { store, runtime, ptyManager } = ctx;
+  if (!runtime || !ptyManager || !conversationProvider) return;
+  const provider = conversationProvider;
+  const roles = configuredRoleAgents();
+  const role = roles.find(
+    (r) => r.agent === msg.agent && standingRoleAgents([r], readStandingAgents()).length > 0,
+  );
+  if (!role) return;
+  void (provider.refreshLiveSessions?.() ?? Promise.resolve(false)).then(() => {
+    const now = standingSessionsOf(ctx);
+    const live = now.sessions.find((s) => s.agent === role.agent);
+    if (!live) {
+      console.log(`[Pixel Agents] Standing role ${role.agent}: no live session, nothing opened`);
+      send({
+        type: 'standingSessionsLoaded',
+        ...now,
+        notice: `${role.name} is not running any more: press its card again to start it`,
+      });
+      return;
+    }
+    console.log(
+      `[Pixel Agents] Standing role ${role.agent}: opening its live session ${live.sessionId.slice(0, 8)}${live.host ? ` on ${live.host}` : ''}`,
+    );
+    if (live.agentId !== undefined) {
+      send({
+        type: 'resumeRedirected',
+        sessionId: live.sessionId,
+        liveSessionId: live.sessionId,
+        agentId: live.agentId,
+      });
+      return;
+    }
+    if (live.host !== undefined) {
+      const found = remoteSessionOf(configuredRemoteHosts(), live.host, live.sessionId);
+      if (!found) return;
+      launchRemoteAgent(
+        { store, runtime, ptyManager, provider: claudeProvider },
+        found.host,
+        found.session,
+      );
+      return;
+    }
+    const { sessionId } = live;
+    const directory = conversationDirectoriesFor(ctx).find((candidate) =>
+      findTranscript(provider, candidate.path, sessionId),
+    );
+    const cwd = provider.liveSessions?.().find((s) => s.sessionId === sessionId)?.cwd;
+    const directoryPath = directory?.path ?? cwd;
+    if (!directoryPath) return;
+    openConversation(ctx, send, { sessionId, directoryPath });
+  });
+}
+
 /**
  * This host's own Directory contribution: the directory the server was started
  * from. Gated on ptyManager for the same reason directoriesLoaded is — no
@@ -539,6 +651,14 @@ export function handleClientMessage(
 
     case 'resumeConversation':
       openConversation(ctx, send, msg);
+      break;
+
+    case 'requestStandingSessions':
+      sendStandingSessions(ctx, send);
+      break;
+
+    case 'openStandingSession':
+      openStandingSession(ctx, send, msg);
       break;
 
     case 'openAgentSession': {
@@ -1065,6 +1185,11 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     // 4d. The agents with a role the launch roster offers first, read anew
     // on every connect (the list is written by hand).
     send({ type: 'roleAgentsLoaded', agents: configuredRoleAgents() });
+    // 4d'. Which standing roles run right now, so their cards say so from
+    // the first look (the roster asks again when it opens).
+    if (ctx.privileged) {
+      send({ type: 'standingSessionsLoaded', ...standingSessionsOf(ctx) });
+    }
     // 4e. The remote hosts the + can start a session on, with their folders.
     send(remoteLaunchHostsMessage());
   }
