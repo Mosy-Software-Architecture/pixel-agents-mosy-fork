@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../../fixtures/standalone';
 import { arrangeNextClaudeInvocation, claudeScenario } from '../../helpers/mock-claude';
 import { agentCard } from '../../helpers/office';
-import { getLaunchDrawer } from '../../helpers/webview';
+import { getLaunchDrawer, openLaunchDrawer } from '../../helpers/webview';
 
 // Profile edits reach characters.json only when the view's Save is pressed.
 const SAVE_TIMEOUT_MS = 10_000;
@@ -304,5 +304,69 @@ test.describe('Standalone / roles in the roster', () => {
     await agentCard(page, 1).locator('button[title="Close agent"]').click();
     await expect(agentCard(page, 1)).toHaveCount(0);
     await expect.poll(looks).toEqual([{ palette: 3, repeat: 0 }]);
+  });
+});
+
+test.describe('Standalone / the default role', () => {
+  test.skip(process.platform === 'win32', 'PTY spawn of the .cmd mock shim is untested on Windows');
+  test.use({
+    standaloneOptions: {
+      mockClaude: true,
+      seedConfig: {
+        agents: [
+          { name: 'Desarrollo', character: 'Tidy', default: true },
+          { agent: 'mosy-orchestration:lead', name: 'Lead', character: 'Aura' },
+        ],
+      },
+    },
+  });
+
+  test('the roster offers only the role cards, and a session with no agent wears the default role as a copy @area:standalone', async ({
+    page,
+    standalone,
+  }) => {
+    for (const name of ['default role 1', 'default role 2']) {
+      await arrangeNextClaudeInvocation(
+        standalone.tmpHome,
+        claudeScenario(name).holdOpenFor(60_000).build(),
+      );
+    }
+    const folder = path.basename(standalone.workspaceDir);
+    const looks = () =>
+      page.evaluate(() =>
+        (window.__pixelAgentsTestHooks?.getCharacters?.() ?? [])
+          .filter((ch) => ch.id > 0 && !ch.isGreeter)
+          .map(({ palette, repeat }) => ({ palette, repeat })),
+      );
+
+    // Only the two role cards: no loose characters and no + New (MOS-1053).
+    await page.getByRole('button', { name: 'Roster', exact: true }).click();
+    const roster = page.getByTestId('character-picker');
+    await expect(roster.getByTestId('roster-role')).toHaveCount(2);
+    await expect(roster.getByRole('button', { name: /^Launch as / })).toHaveCount(0);
+    await expect(roster.getByRole('button', { name: '+ New' })).toHaveCount(0);
+    const development = roster.getByRole('button', { name: 'Launch Desarrollo', exact: true });
+    await expect(development).toHaveAttribute('data-default', 'true');
+    await expect(development).toHaveAttribute('title', 'Desarrollo · claude');
+
+    // Its card launches a plain session wearing its character (Tidy, the fifth).
+    await development.click();
+    const drawer = getLaunchDrawer(page);
+    await expect(drawer).toContainText('Launch Desarrollo in');
+    await drawer.getByRole('button', { name: folder, exact: true }).click();
+    await expect.poll(looks).toEqual([{ palette: 4, repeat: 0 }]);
+    const invocations = path.join(standalone.tmpHome, '.claude-mock', 'invocations.log');
+    await expect
+      .poll(() => (fs.existsSync(invocations) ? fs.readFileSync(invocations, 'utf8') : ''))
+      .not.toBe('');
+    expect(fs.readFileSync(invocations, 'utf8')).not.toContain('--agent');
+
+    // A plain + launch (no pick) wears it too, as its next copy.
+    const plain = await openLaunchDrawer(page);
+    await plain.getByRole('button', { name: folder, exact: true }).click();
+    await expect.poll(looks).toEqual([
+      { palette: 4, repeat: 0 },
+      { palette: 4, repeat: 1 },
+    ]);
   });
 });

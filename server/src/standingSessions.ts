@@ -19,7 +19,13 @@ import * as path from 'path';
 
 import type { RoleAgent, StandingSession } from '../../core/src/messages.js';
 import type { HookProvider, LiveCliSession } from '../../core/src/provider.js';
-import { agentBaseName, roleAgentFor, sameAgent } from '../../core/src/roleAgents.js';
+import {
+  agentBaseName,
+  type AgentRole,
+  agentRoles,
+  roleAgentFor,
+  sameAgent,
+} from '../../core/src/roleAgents.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import type { RemoteSession } from './providers/hook/claude/remoteListing.js';
 import { transcriptOfSession } from './supersededSessions.js';
@@ -55,19 +61,22 @@ export function readStandingAgents(dir: string = process.cwd()): string[] {
 
 /** Whether a role is standing: its agent, or its name after `:`, is listed
  *  (a listed `<plugin>:<agent>` also matches a role written without it). */
-export function isStandingRole(listed: readonly string[], role: RoleAgent): boolean {
+export function isStandingRole(listed: readonly string[], role: AgentRole): boolean {
   return listed.some(
     (entry) =>
       entry === role.agent || entry === agentBaseName(role.agent) || sameAgent(entry, role.agent),
   );
 }
 
-/** The roles the list makes standing, by their agent, in the roles' order. */
+/** The roles the list makes standing, by their agent, in the roles' order
+ *  (never the default role: it runs as no agent). */
 export function standingRoleAgents(
   roles: readonly RoleAgent[],
   listed: readonly string[],
 ): string[] {
-  return roles.filter((role) => isStandingRole(listed, role)).map((role) => role.agent);
+  return agentRoles(roles)
+    .filter((role) => isStandingRole(listed, role))
+    .map((role) => role.agent);
 }
 
 /** An agent in the office, as far as its role goes. */
@@ -94,7 +103,7 @@ export interface StandingCandidates {
 }
 
 /** Whether a session's agent setting runs as `role`. */
-function runsAs(roles: readonly RoleAgent[], role: RoleAgent, agentSetting?: string): boolean {
+function runsAs(roles: readonly RoleAgent[], role: AgentRole, agentSetting?: string): boolean {
   return roleAgentFor(roles, agentSetting)?.agent === role.agent;
 }
 
@@ -112,7 +121,7 @@ export function chooseStandingSessions(
 ): StandingSession[] {
   const inOffice = new Set(candidates.office.map((c) => c.sessionId));
   const out: StandingSession[] = [];
-  for (const role of roles) {
+  for (const role of agentRoles(roles)) {
     if (!standing.includes(role.agent)) continue;
     const agent = candidates.office
       .filter((c) => runsAs(roles, role, c.agentSetting))

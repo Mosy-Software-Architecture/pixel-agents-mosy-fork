@@ -48,7 +48,7 @@ A character with no name can only be named by its id. An entry whose character i
 
 ## 3. Add the entry
 
-Each entry is `{ "agent", "name", "character" }`. `name` is what the roster card and the agent cards show (at most 40 characters; when left out, the agent's own name). Add it without touching the rest of the file:
+Each entry is `{ "agent", "name", "character" }` (the default role, below, has no `agent`). `name` is what the roster card and the agent cards show (at most 40 characters; when left out, the agent's own name). Add it without touching the rest of the file:
 
 ```sh
 python3 - <<'EOF'
@@ -78,6 +78,25 @@ Check it worked:
 - Launching it and sending a first message makes its card read `<name> · <session title>`. Before the first message the CLI has written no transcript, so the card reads `Agent <n>` until then.
 
 A session of a role started outside the office (`agent bg`, `claude --agent <agent>` in a terminal, a session opened from a remote host) wears the role's character too, as a copy when another agent of the role is already there, once its transcript says which agent it runs as. A character put on with Wear, picked on launch or given by a Directory is never changed, and agents already in the office keep the look they have (MOS-1073).
+
+## The default role
+
+One entry may have no `agent` and `"default": true`: the default role (MOS-1053). It dresses every session that runs as no agent (plain `claude`, `+` with no pick, `agent bg` without a role), and its roster card launches a plain session wearing its character:
+
+```json
+{ "name": "Desarrollo", "character": "cmwd3nj9kmf5ocw", "default": true }
+```
+
+- `name` defaults to `Development`; only the first default entry counts, and an entry with an `agent` is never the default.
+- A new session wears it until its transcript says otherwise: before its first message the CLI has written no transcript, so the look is provisional. If an agent setting then names a role, the session changes to that role's character; if it names an agent the list does not have, the session keeps that agent's name on its card and gets a random character (never a role's), so it shows that it is not configured yet.
+- Its copies change only the piece worn on top, as every role's do, and its character is never handed out at random.
+- A look someone chose is kept: a roster pick, Wear, a Directory default, a resumed conversation's look. Agents already in the office keep theirs; a Wear on the role's card puts one in it.
+
+Add it with the script above, `entry = {"name": "Desarrollo", "character": "cmwd3nj9kmf5ocw", "default": True}`, and keep only one: replace the filter with `[a for a in config.get("agents", []) if not a.get("default")]`.
+
+## The roster
+
+With any role card to show, the roster (the arrow beside **+**) is only the role cards, the default role's included, in the list's order (MOS-1053). The other characters are edited in the Characters view. With an agent selected in the office, each card but the one it wears has a **Wear** button that dresses it in the role's character. Without a list (or in the VS Code panel) the roster shows every character as before.
 
 ## Standing roles
 

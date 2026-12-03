@@ -1242,10 +1242,12 @@ components:
         One agent with a role: `agent` is what the CLI takes (Claude's
         `--agent`, a plugin agent as `<plugin>:<agent>`), `name` what the
         roster and the cards call it, `character` the character it wears (a
-        character profile's id, or its name).
+        character profile's id, or its name). The default role (`default`,
+        at most one, MOS-1053) has no `agent`: it dresses every session that
+        runs as no agent, and its card launches a plain session.
       type: object
       additionalProperties: false
-      required: [agent, name, character]
+      required: [name, character]
       properties:
         agent:
           type: string
@@ -1253,6 +1255,8 @@ components:
           type: string
         character:
           type: string
+        default:
+          type: boolean
 
     StandingSessionsLoaded:
       description: |

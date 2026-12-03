@@ -9,7 +9,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { CharacterProfile } from '../../core/src/characterProfiles.js';
-import { parseRoleAgents, roleAgentFor, sameAgent } from '../../core/src/roleAgents.js';
+import { chooseLook } from '../../core/src/paletteUtils.js';
+import {
+  agentRoles,
+  defaultRole,
+  parseRoleAgents,
+  roleAgentFor,
+  roleCharacterPalettes,
+  sameAgent,
+} from '../../core/src/roleAgents.js';
 import {
   roleCharacterIds,
   roleCharacterIndex,
@@ -58,6 +66,50 @@ describe('the hand-written list', () => {
     const list = parseRoleAgents([{ agent: 'lead', name: 'Lead', character: 'c' }]);
     expect(roleAgentFor(list, 'mosy-orchestration:lead')?.name).toBe('Lead');
     expect(roleAgentFor(list, undefined)).toBeUndefined();
+  });
+});
+
+describe('the default role (MOS-1053)', () => {
+  it('keeps one entry with no agent marked default, named Development unless named', () => {
+    const list = parseRoleAgents([
+      { name: 'Desarrollo', character: 'cmwd3nj9kmf5ocw', default: true },
+      { name: 'Second', character: 'char-1', default: true },
+      { character: 'char-2' },
+      { agent: 'lead', character: 'char-0', default: true },
+    ]);
+    expect(list).toEqual([
+      { name: 'Desarrollo', character: 'cmwd3nj9kmf5ocw', default: true },
+      // An entry with an agent is never the default.
+      { agent: 'lead', name: 'lead', character: 'char-0' },
+    ]);
+    expect(parseRoleAgents([{ character: 'c', default: true }])[0].name).toBe('Development');
+    expect(defaultRole(list)?.name).toBe('Desarrollo');
+    expect(agentRoles(list).map((r) => r.agent)).toEqual(['lead']);
+  });
+
+  it("matches no agent setting, but its character counts as a role's", () => {
+    const list = parseRoleAgents([{ name: 'Desarrollo', character: 'Suit', default: true }]);
+    expect(roleAgentFor(list, 'Desarrollo')).toBeUndefined();
+    expect(roleAgentFor(list, 'undefined')).toBeUndefined();
+    const cast = [profile('char-0', 'Suit'), profile('char-3', 'Aura')];
+    expect([...roleCharacterPalettes(list, cast)]).toEqual([0]);
+    expect(rosterRoles(list, cast).map(({ role, palette }) => [role.name, palette])).toEqual([
+      ['Desarrollo', 0],
+    ]);
+    expect(roleLabel(list, undefined)).toBeUndefined();
+  });
+
+  it('is worn when nothing else is picked, a copy when someone wears it', () => {
+    const worn = [{ palette: 2, repeat: 0 }];
+    expect(chooseLook({ paletteCount: 6, worn, fallback: 2 })).toEqual({ palette: 2, repeat: 1 });
+    expect(chooseLook({ paletteCount: 6, worn, fallback: 2, picked: 4 }).palette).toBe(4);
+    expect(
+      chooseLook({ paletteCount: 6, worn: [], fallback: 2, directory: { characters: [5] } })
+        .palette,
+    ).toBe(5);
+    // Outside the cast: a random pick, as without one.
+    const look = chooseLook({ paletteCount: 3, worn: [], fallback: 9, random: () => 0 });
+    expect(look.palette).toBe(0);
   });
 });
 

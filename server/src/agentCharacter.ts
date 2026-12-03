@@ -4,7 +4,7 @@ import { rosterPick } from '../../core/src/paletteUtils.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import { characterProfilesLoadedMessage } from './characterProfilesPersistence.js';
 import { recordConversationLooks } from './conversations.js';
-import { assignPaletteIfNeeded, getPaletteCount } from './paletteAssigner.js';
+import { assignPaletteIfNeeded, getPaletteCount, type LaunchLook } from './paletteAssigner.js';
 import { recordCharacterUse } from './recentCharacters.js';
 import type { AgentState } from './types.js';
 
@@ -50,9 +50,22 @@ export function wearCharacter(
   agent: AgentState,
   palette: number,
 ): AgentLook[] {
+  return wearLook(store, agent, { picked: palette });
+}
+
+/**
+ * Dress main agent `agent` in a new look chosen as a launch would (`launch`: a pick, or a
+ * random character), its followers copying it, and persist the looks where a look lives.
+ * Returns the looks that changed, the agent first.
+ */
+export function wearLook(
+  store: AgentStateStore,
+  agent: AgentState,
+  launch: LaunchLook,
+): AgentLook[] {
   agent.palette = undefined;
   agent.repeat = undefined;
-  assignPaletteIfNeeded(agent, store, { picked: palette });
+  assignPaletteIfNeeded(agent, store, launch);
   const changed: AgentState[] = [agent];
   for (const follower of store.values()) {
     if (follower.leadAgentId !== agent.id) continue;

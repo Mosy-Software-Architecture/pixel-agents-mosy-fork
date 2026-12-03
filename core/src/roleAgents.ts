@@ -33,21 +33,38 @@ export function sameAgent(a: string, b: string): boolean {
   return agentBaseName(a) === agentBaseName(b);
 }
 
+/** What the default role is called when its entry gives no name. */
+export const DEFAULT_ROLE_NAME = 'Development';
+
 /**
- * The hand-written `agents` list: entries `{ agent, name?, character }`.
- * An entry is left out when its agent could read as an option (or is not a
- * string), its character is missing, or an earlier entry names the same
- * agent. `name` defaults to the agent's own name.
+ * The hand-written `agents` list: entries `{ agent, name?, character }`, and at
+ * most one default role `{ name?, character, default: true }` with no `agent`
+ * (MOS-1053): it dresses every session that runs as no agent, and its card
+ * launches a plain session. An entry is left out when its agent could read as
+ * an option (or is not a string), its character is missing, or an earlier entry
+ * names the same agent (or, for a default, an earlier default exists). `name`
+ * defaults to the agent's own name (the default role's to DEFAULT_ROLE_NAME).
+ * An entry with an agent is never the default, whatever its `default` says.
  */
 export function parseRoleAgents(raw: unknown): RoleAgent[] {
   if (!Array.isArray(raw)) return [];
   const out: RoleAgent[] = [];
   for (const entry of raw) {
     const { agent, name, character } = (entry ?? {}) as Record<string, unknown>;
-    if (typeof agent !== 'string' || !AGENT_PATTERN.test(agent)) continue;
+    const isDefault = (entry as Record<string, unknown> | null)?.default === true;
     if (typeof character !== 'string' || character.trim() === '') continue;
-    if (out.some((known) => known.agent === agent)) continue;
     const label = typeof name === 'string' ? name.trim() : '';
+    if (agent === undefined && isDefault) {
+      if (out.some((known) => known.default)) continue;
+      out.push({
+        name: (label || DEFAULT_ROLE_NAME).slice(0, ROLE_AGENT_NAME_MAX),
+        character: character.trim(),
+        default: true,
+      });
+      continue;
+    }
+    if (typeof agent !== 'string' || !AGENT_PATTERN.test(agent)) continue;
+    if (out.some((known) => known.agent === agent)) continue;
     out.push({
       agent,
       name: (label || agentBaseName(agent)).slice(0, ROLE_AGENT_NAME_MAX),
@@ -57,15 +74,30 @@ export function parseRoleAgents(raw: unknown): RoleAgent[] {
   return out;
 }
 
-/** The entry for an agent setting (a launch's, or one a transcript recorded). */
+/** A role that launches as an agent: every entry but the default role. */
+export type AgentRole = RoleAgent & { agent: string };
+
+/** The entries with an agent (the default role left out). */
+export function agentRoles(list: readonly RoleAgent[]): AgentRole[] {
+  return list.filter((role): role is AgentRole => typeof role.agent === 'string');
+}
+
+/** The default role, if the list has one. */
+export function defaultRole(list: readonly RoleAgent[]): RoleAgent | undefined {
+  return list.find((role) => role.default && role.agent === undefined);
+}
+
+/** The entry for an agent setting (a launch's, or one a transcript recorded);
+ *  never the default role, which runs as no agent. */
 export function roleAgentFor(
   agents: readonly RoleAgent[],
   agentSetting: string | undefined,
-): RoleAgent | undefined {
+): AgentRole | undefined {
   if (!agentSetting) return undefined;
+  const roles = agentRoles(agents);
   return (
-    agents.find((role) => role.agent === agentSetting) ??
-    agents.find((role) => sameAgent(role.agent, agentSetting))
+    roles.find((role) => role.agent === agentSetting) ??
+    roles.find((role) => sameAgent(role.agent, agentSetting))
   );
 }
 
@@ -84,7 +116,8 @@ export function roleCharacterIndex(
   return profiles.findIndex((p) => p.name?.toLowerCase() === name);
 }
 
-/** The palettes the roles wear (their characters in the cast). */
+/** The palettes the roles wear (their characters in the cast), the default
+ *  role's included. */
 export function roleCharacterPalettes(
   agents: readonly RoleAgent[],
   profiles: readonly { id?: string; name?: string }[],
