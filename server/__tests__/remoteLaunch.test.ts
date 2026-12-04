@@ -99,6 +99,15 @@ describe('the start script', () => {
     expect(remoteStartScript('/srv/app')).not.toContain('--agent');
   });
 
+  it("names a standing role's session with `--name` (MOS-1103)", () => {
+    expect(remoteStartScript('/srv/app', 'shared-agent-platform:platform', 'platform-2')).toContain(
+      `claude --bg --agent 'shared-agent-platform:platform' --name 'platform-2'`,
+    );
+    expect(remoteStartScript('/srv/app', 'lead')).not.toContain('--name');
+    expect(() => remoteStartScript('/srv/app', 'lead', '--help')).toThrow();
+    expect(() => remoteStartScript('/srv/app', 'lead', 'a b')).toThrow();
+  });
+
   it('refuses an agent the remote CLI could read as an option', () => {
     expect(() => remoteStartScript('/srv/app', '--dangerously-skip-permissions')).toThrow();
   });
@@ -139,7 +148,14 @@ describe('starting a session on a host', () => {
         ? '[]'
         : JSON.stringify([{ id: '1f40a2d1', kind: 'background', sessionId: SID, status: 'idle' }]);
     };
-    const session = await startRemoteSession(casita, '~/charalanda', 'lead', run, async () => {});
+    const session = await startRemoteSession(
+      casita,
+      '~/charalanda',
+      'lead',
+      undefined,
+      run,
+      async () => {},
+    );
     expect(session).toMatchObject({
       sessionId: SID,
       cwd: '/home/moises/charalanda',
@@ -156,14 +172,14 @@ describe('starting a session on a host', () => {
 
   it('gives up when the host refuses or never lists the session', async () => {
     expect(
-      await startRemoteSession(casita, '~/charalanda', undefined, async () => null),
+      await startRemoteSession(casita, '~/charalanda', undefined, undefined, async () => null),
     ).toBeNull();
     const never: RemoteRunner = async (_h, _c, stdin) =>
       stdin.startsWith('cd ')
         ? 'pixel-agents-cwd=/a\npixel-agents-config=/b\nbackgrounded · 1f40a2d1\n'
         : '[]';
     expect(
-      await startRemoteSession(casita, '~/charalanda', undefined, never, async () => {}),
+      await startRemoteSession(casita, '~/charalanda', undefined, undefined, never, async () => {}),
     ).toBeNull();
   });
 });

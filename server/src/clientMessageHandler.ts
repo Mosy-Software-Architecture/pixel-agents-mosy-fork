@@ -66,7 +66,13 @@ import {
   remoteSessionOf,
 } from './remoteHosts.js';
 import { agentSessionMarksMessage, doneSessionsOf, setSessionDone } from './sessionMarks.js';
-import { readStandingAgents, standingRoleAgents, standingSessionsNow } from './standingSessions.js';
+import {
+  liveSessionNames,
+  readStandingAgents,
+  standingRoleAgents,
+  standingSessionName,
+  standingSessionsNow,
+} from './standingSessions.js';
 import {
   applyInferredLinks,
   reconcileSupersededAgents,
@@ -330,6 +336,27 @@ function standingSessionsOf(ctx: ClientMessageContext) {
 }
 
 /**
+ * The name a new session of `agent` starts with when its role is standing
+ * (MOS-1103): the role's short name, so other sessions can message it by it,
+ * or `<name>-2` and on when the role already runs (the card's "start
+ * another") or a live session holds the name. Undefined for any other role.
+ */
+function standingLaunchName(ctx: ClientMessageContext, agent: string): string | undefined {
+  if (!conversationProvider) return undefined;
+  const roles = configuredRoleAgents();
+  const standing = standingRoleAgents(roles, readStandingAgents());
+  if (!standing.includes(agent)) return undefined;
+  const remote = cachedRemoteSessions(configuredRemoteHosts());
+  const running =
+    standingSessionsNow(roles, [agent], ctx.store, conversationProvider, remote).length > 0;
+  return standingSessionName(
+    agent,
+    liveSessionNames(ctx.store, conversationProvider, remote),
+    running,
+  );
+}
+
+/**
  * Answer `requestStandingSessions`: at once from what the office holds, then
  * again once the CLI's list and any stale remote listing have been asked
  * anew, if that changed the answer.
@@ -513,6 +540,8 @@ export function handleClientMessage(
       // back to the server cwd (launchStandaloneAgent's own default). The
       // session starts in the CLI's background service and the terminal
       // attaches to it, so the agent outlives this server (launchBackgroundAgent).
+      // A standing role's session is named after its role (MOS-1103).
+      const name = agent !== undefined ? standingLaunchName(ctx, agent) : undefined;
       const picked = rosterPick(msg.palette, getPaletteCount());
       const launched = launchBackgroundAgent(
         { store, runtime, ptyManager: ctx.ptyManager, provider: claudeProvider },
@@ -521,8 +550,12 @@ export function handleClientMessage(
           bypassPermissions: adapter?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false,
           palette: picked,
           ...(agent !== undefined ? { agent } : {}),
+          ...(name !== undefined ? { name } : {}),
         },
       );
+      if (name !== undefined) {
+        console.log(`[Pixel Agents] Standing role ${agent}: new session named ${name}`);
+      }
       // A roster pick moves to the front of every office's roster, once an
       // agent wears it: a launch that failed (no PTY, no command) records nothing.
       const recordPick = (id: number | null) => {
@@ -605,9 +638,15 @@ export function handleClientMessage(
         agent = configuredRoleAgents().find((role) => role.agent === msg.agent)?.agent;
         if (agent === undefined) break;
       }
+      const name = agent !== undefined ? standingLaunchName(ctx, agent) : undefined;
+      if (name !== undefined) {
+        console.log(
+          `[Pixel Agents] Standing role ${agent}: new session on ${host.name} named ${name}`,
+        );
+      }
       const picked = rosterPick(msg.palette, getPaletteCount());
       const deps = { store, runtime, ptyManager: ctx.ptyManager, provider: claudeProvider };
-      void startRemoteSession(host, directory.path, agent).then((session) => {
+      void startRemoteSession(host, directory.path, agent, name).then((session) => {
         if (!session) return;
         // The Directory's name labels the agent (and keys its Areas); its
         // default characters dress it when nothing was picked.

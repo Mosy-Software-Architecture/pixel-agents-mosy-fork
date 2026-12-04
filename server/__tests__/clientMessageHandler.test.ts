@@ -1063,6 +1063,51 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
     expect(spawnArgs[0].slice(-2)).toEqual(['--agent', 'mosy-orchestration:lead']);
   });
 
+  it('launchAgent names a standing role after it, and a second one `<name>-2` (MOS-1103)', () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-standing-launch-'));
+    fs.writeFileSync(path.join(workspace, 'standing-agents.conf'), 'platform\n');
+    const cwd = vi.spyOn(process, 'cwd').mockReturnValue(workspace);
+    try {
+      const { manager, spawnArgs } = workingPtyManager();
+      writeConfig({
+        ...readConfig(),
+        agents: [
+          { agent: 'shared-agent-platform:platform', name: 'Platform', character: 'char-0' },
+          { agent: 'lead', name: 'Lead', character: 'char-0' },
+        ],
+      });
+
+      dispatch(
+        { type: 'launchAgent', agent: 'shared-agent-platform:platform' },
+        ctx({ runtime, ptyManager: manager }),
+      );
+      expect(spawnArgs[0].slice(-4)).toEqual([
+        '--agent',
+        'shared-agent-platform:platform',
+        '--name',
+        'platform',
+      ]);
+
+      // The office now runs the role: "start another" names the new one -2.
+      const id = [...store][0][0];
+      store.get(id)!.sessionInfo = { agentSetting: 'shared-agent-platform:platform' };
+      dispatch(
+        { type: 'launchAgent', agent: 'shared-agent-platform:platform' },
+        ctx({ runtime, ptyManager: manager }),
+      );
+      expect(spawnArgs[1].slice(-2)).toEqual(['--name', 'platform-2']);
+
+      // A role the list does not make standing keeps no name.
+      dispatch({ type: 'launchAgent', agent: 'lead' }, ctx({ runtime, ptyManager: manager }));
+      expect(spawnArgs[2]).not.toContain('--name');
+    } finally {
+      cwd.mockRestore();
+      log.mockRestore();
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
+  });
+
   it('launchAgent refuses an agent the list does not name, and launches nothing', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { manager, spawnArgs } = workingPtyManager();

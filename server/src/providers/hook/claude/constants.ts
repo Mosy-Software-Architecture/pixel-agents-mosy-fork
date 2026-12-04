@@ -142,6 +142,8 @@ export const CLAUDE_AGENTS_LIST_MAX_BYTES = 4 * 1024 * 1024;
 export const CLAUDE_BACKGROUND_FLAG = '--bg';
 /** The agent setting a new session starts with (`claude --agent <name>`). */
 export const CLAUDE_AGENT_FLAG = '--agent';
+/** A new session's name (`claude --name <name>`): how other sessions address it. */
+export const CLAUDE_NAME_FLAG = '--name';
 /** Continue a past session (its id follows). */
 export const CLAUDE_RESUME_FLAG = '--resume';
 /** Skip every permission prompt (the office's bypass posture). */

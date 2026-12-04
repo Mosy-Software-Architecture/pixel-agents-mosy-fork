@@ -15,6 +15,7 @@ import {
   CLAUDE_BACKGROUND_START_TIMEOUT_MS,
   CLAUDE_BYPASS_PERMISSIONS_FLAG,
   CLAUDE_COMMAND,
+  CLAUDE_NAME_FLAG,
   CLAUDE_RESUME_FLAG,
   CLAUDE_STOP_COMMAND,
   CLAUDE_STOP_TIMEOUT_MS,
@@ -186,6 +187,7 @@ export async function startBackgroundSession(
     env: Record<string, string>;
     resume?: string;
     agent?: string;
+    name?: string;
   },
   deps: StartBackgroundDeps,
 ): Promise<BackgroundSessionStart | null> {
@@ -239,13 +241,15 @@ export async function startBackgroundSession(
  * on `--bg --resume` makes it start a copy under a new id instead (measured;
  * a bare `--bg --resume` keeps the id). An id that is not a session UUID is
  * no resume: it becomes a CLI argument. `agent`: a new session's agent
- * setting (`--agent <name>`, a role from the roster); never on a resume, for
- * the same reason, and refused when it could read as an option.
+ * setting (`--agent <name>`, a role from the roster) and `name` its name
+ * (`--name <name>`, a standing role's); neither on a resume, for the same
+ * reason, and each refused when it could read as an option.
  */
 export function backgroundStartArgs(opts: {
   bypassPermissions?: boolean;
   resume?: string;
   agent?: string;
+  name?: string;
 }): string[] {
   if (opts.resume !== undefined) {
     if (!SESSION_UUID_PATTERN.test(opts.resume)) {
@@ -256,6 +260,7 @@ export function backgroundStartArgs(opts: {
   const args = [CLAUDE_BACKGROUND_FLAG];
   if (opts.bypassPermissions) args.push(CLAUDE_BYPASS_PERMISSIONS_FLAG);
   if (opts.agent !== undefined) args.push(...agentArgs(opts.agent));
+  if (opts.name !== undefined) args.push(...nameArgs(opts.name));
   return args;
 }
 
@@ -265,6 +270,14 @@ export function agentArgs(agent: string): string[] {
     throw new Error(`Not an agent name: ${JSON.stringify(agent)}`);
   }
   return [CLAUDE_AGENT_FLAG, agent];
+}
+
+/** `--name <name>`, refusing a name the CLI could read as an option. */
+export function nameArgs(name: string): string[] {
+  if (name.trim() === '' || name.startsWith('-')) {
+    throw new Error(`Not a session name: ${JSON.stringify(name)}`);
+  }
+  return [CLAUDE_NAME_FLAG, name];
 }
 
 const SESSION_UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

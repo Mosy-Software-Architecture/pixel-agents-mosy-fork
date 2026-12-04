@@ -338,7 +338,13 @@ export interface HookProvider {
   buildLaunchCommand?(
     sessionId: string,
     cwd: string,
-    opts?: { bypassPermissions?: boolean; resume?: boolean; attach?: string; agent?: string },
+    opts?: {
+      bypassPermissions?: boolean;
+      resume?: boolean;
+      attach?: string;
+      agent?: string;
+      name?: string;
+    },
   ): {
     command: string;
     args: string[];
@@ -404,7 +410,8 @@ export interface HookProvider {
    *  id; `bypassPermissions` is ignored then, since passing it makes Claude
    *  Code start a copy of a session that ran in the background before).
    *  `agent`: the new session's agent setting (Claude: `--agent <name>`), a
-   *  role from the roster; ignored on a resume.
+   *  role from the roster; ignored on a resume. `name`: the new session's
+   *  name (Claude: `--name <name>`), a standing role's; ignored on a resume.
    *  Undefined = no background service. */
   startBackgroundSession?(
     cwd: string,
@@ -413,6 +420,7 @@ export interface HookProvider {
       env: Record<string, string>;
       resume?: string;
       agent?: string;
+      name?: string;
     },
   ): Promise<BackgroundSessionStart | null> | null;
   /** Stop a session running in the CLI's background service, by the id the

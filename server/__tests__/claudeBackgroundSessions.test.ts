@@ -329,6 +329,32 @@ describe('claude --bg arguments', () => {
     ).not.toContain('--agent');
   });
 
+  it('names a new session with `--name <name>`, never on a resume (MOS-1103)', () => {
+    expect(backgroundStartArgs({ agent: 'platform', name: 'platform' })).toEqual([
+      '--bg',
+      '--agent',
+      'platform',
+      '--name',
+      'platform',
+    ]);
+    expect(backgroundStartArgs({ resume: sid, name: 'platform' })).toEqual([
+      '--bg',
+      '--resume',
+      sid,
+    ]);
+    expect(() => backgroundStartArgs({ name: '--dangerously-skip-permissions' })).toThrow();
+    expect(() => backgroundStartArgs({ name: ' ' })).toThrow();
+    expect(
+      claudeProvider.buildLaunchCommand!(sid, '/w', {
+        agent: 'platform',
+        name: 'platform-2',
+      }).args.slice(-4),
+    ).toEqual(['--agent', 'platform', '--name', 'platform-2']);
+    expect(
+      claudeProvider.buildLaunchCommand!(sid, '/w', { name: 'platform', resume: true }).args,
+    ).not.toContain('--name');
+  });
+
   it('resumes with `--bg --resume <id>` and never a flag (any flag starts a copy)', () => {
     expect(backgroundStartArgs({ resume: sid, bypassPermissions: true })).toEqual([
       '--bg',

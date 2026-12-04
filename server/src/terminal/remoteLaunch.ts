@@ -46,13 +46,24 @@ function agentWords(agent: string | undefined): string {
   return ` --agent ${shellQuote(agent)}`;
 }
 
+/** `--name <name>` (a standing role's, MOS-1103), refusing a name the remote
+ *  CLI could read as an option or the shell could split. */
+function nameWords(name: string | undefined): string {
+  if (name === undefined) return '';
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/.test(name)) {
+    throw new Error(`Not a session name: ${JSON.stringify(name)}`);
+  }
+  return ` --name ${shellQuote(name)}`;
+}
+
 /**
  * The POSIX shell script the host's login shell runs (on stdin) to start the
  * session: into the folder (or fail), say where it is and where the CLI keeps
- * its transcripts, then `claude --bg [--agent <name>]` out of the ssh session.
+ * its transcripts, then `claude --bg [--agent <agent>] [--name <name>]` out of
+ * the ssh session.
  */
-export function remoteStartScript(directory: string, agent?: string): string {
-  const claude = `claude --bg${agentWords(agent)}`;
+export function remoteStartScript(directory: string, agent?: string, name?: string): string {
+  const claude = `claude --bg${agentWords(agent)}${nameWords(name)}`;
   return [
     `cd ${remoteDirectoryWord(directory)} || exit 3`,
     `printf '${CWD_MARK}%s\\n' "$(pwd -P)"`,
@@ -142,21 +153,22 @@ const LOGIN_SHELL_ON_STDIN = 'exec "${SHELL:-/bin/sh}" -l -s';
 
 /**
  * Start a new session on `host` in `directory` (one of its configured
- * folders), as `agent` when given, and find its session id. Resolves the
- * session as the office opens remote ones, or null when the host refused or
- * never listed it.
+ * folders), as `agent` and named `name` when given, and find its session
+ * id. Resolves the session as the office opens remote ones, or null when the
+ * host refused or never listed it.
  */
 export async function startRemoteSession(
   host: RemoteHost,
   directory: string,
   agent: string | undefined,
+  name: string | undefined,
   run: RemoteRunner = runOnHost,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<RemoteSession | null> {
   const out = await run(
     host,
     LOGIN_SHELL_ON_STDIN,
-    remoteStartScript(directory, agent),
+    remoteStartScript(directory, agent, name),
     REMOTE_START_TIMEOUT_MS,
   );
   const started = out === null ? null : parseRemoteStart(out);

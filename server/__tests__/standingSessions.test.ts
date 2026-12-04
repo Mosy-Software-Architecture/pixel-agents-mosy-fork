@@ -11,10 +11,12 @@ import type { RemoteSession } from '../src/providers/hook/claude/remoteListing.j
 import {
   chooseStandingSessions,
   isStandingRole,
+  liveSessionNames,
   parseStandingAgents,
   readStandingAgents,
   STANDING_AGENTS_FILE_NAME,
   standingRoleAgents,
+  standingSessionName,
   standingSessionsNow,
 } from '../src/standingSessions.js';
 
@@ -253,5 +255,55 @@ describe('standingSessionsNow', () => {
       [],
     );
     expect(sessions).toEqual([]);
+  });
+});
+
+describe('standing session names (MOS-1103)', () => {
+  it("names a standing role's session after the agent's name after the colon", () => {
+    expect(standingSessionName(PLATFORM, new Set(), false)).toBe('platform');
+    expect(standingSessionName('lead', new Set(['other']), false)).toBe('lead');
+  });
+
+  it('names a second one `<name>-2`, then the next free number', () => {
+    expect(standingSessionName(PLATFORM, new Set(), true)).toBe('platform-2');
+    expect(standingSessionName(PLATFORM, new Set(['platform']), false)).toBe('platform-2');
+    expect(standingSessionName(PLATFORM, new Set(['platform', 'platform-2']), true)).toBe(
+      'platform-3',
+    );
+  });
+
+  it("collects the names of this machine's, the remote hosts' and the office's sessions", () => {
+    const store = new AgentStateStore();
+    const named = createAgentState({
+      id: 1,
+      sessionId: id(1),
+      projectDir: '/w',
+      jsonlFile: '',
+      isExternal: false,
+    });
+    named.sessionInfo = { title: 'sales', titleIsUsers: true };
+    store.set(1, named);
+    const generated = createAgentState({
+      id: 2,
+      sessionId: id(2),
+      projectDir: '/w',
+      jsonlFile: '',
+      isExternal: false,
+    });
+    generated.sessionInfo = { title: 'Fix the login page' };
+    store.set(2, generated);
+    const provider = {
+      liveSessions: () => [
+        { sessionId: id(3), cwd: '/w', name: 'platform' },
+        { sessionId: id(4), cwd: '/w' },
+      ],
+    } as unknown as HookProvider;
+    const names = liveSessionNames(store, provider, [
+      {
+        host: 'casita',
+        sessions: [remote(id(5), { live: { name: 'charalanda' } }), remote(id(6))],
+      },
+    ]);
+    expect([...names].sort()).toEqual(['charalanda', 'platform', 'sales']);
   });
 });

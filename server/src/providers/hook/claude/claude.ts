@@ -14,6 +14,7 @@ import {
   askAgentsList,
   type ClaudeCliRunner,
   createAgentsList,
+  nameArgs,
   runClaudeCli,
   startBackgroundSession,
   stopBackgroundSession,
@@ -162,7 +163,13 @@ function sessionDirOf(workspacePath: string): string {
 function buildLaunchCommand(
   sessionId: string,
   cwd: string,
-  opts?: { bypassPermissions?: boolean; resume?: boolean; attach?: string; agent?: string },
+  opts?: {
+    bypassPermissions?: boolean;
+    resume?: boolean;
+    attach?: string;
+    agent?: string;
+    name?: string;
+  },
 ): { command: string; args: string[]; env?: Record<string, string>; wheelReports: true } {
   // Every way of running Claude Code reads SGR wheel reports on its fullscreen
   // (alternate) screen, even with mouse tracking off (CLAUDE_CODE_DISABLE_MOUSE=1,
@@ -182,8 +189,9 @@ function buildLaunchCommand(
   // A resumed session keeps its id and appends to its old transcript.
   const args = [opts?.resume ? '--resume' : '--session-id', sessionId];
   if (opts?.bypassPermissions) args.push('--dangerously-skip-permissions');
-  // A new session's role; a resumed one keeps the one it had.
+  // A new session's role and name; a resumed one keeps the ones it had.
   if (opts?.agent !== undefined && !opts.resume) args.push(...agentArgs(opts.agent));
+  if (opts?.name !== undefined && !opts.resume) args.push(...nameArgs(opts.name));
   return { command: CLAUDE_COMMAND, args, env: { PWD: cwd }, wheelReports: true };
 }
 
