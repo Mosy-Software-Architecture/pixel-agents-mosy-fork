@@ -201,4 +201,85 @@ describe('role look of a session launched outside the office', () => {
     seedSessionInfo(1, store, claudeProvider);
     expect(agent.palette).toBe(OTHER);
   });
+
+  /** With a default role (MOS-1053): sessions with no agent wear its character. */
+  describe('with a default role', () => {
+    const DEFAULT_PALETTE = 4;
+    beforeEach(() => {
+      fs.writeFileSync(
+        path.join(tempHome, '.pixel-agents', 'config.json'),
+        JSON.stringify({
+          agents: [
+            {
+              name: 'Desarrollo',
+              character: DEFAULT_CHARACTER_PROFILES[DEFAULT_PALETTE].id,
+              default: true,
+            },
+            {
+              agent: PLATFORM,
+              name: 'Plataforma',
+              character: DEFAULT_CHARACTER_PROFILES[ROLE_PALETTE].name,
+            },
+          ],
+        }),
+      );
+    });
+
+    it("dresses sessions with no agent in the default role's character, as copies", () => {
+      const first = arrive(1, line({ type: 'user' }));
+      const second = arrive(2, '');
+      expect([first.palette, first.repeat]).toEqual([DEFAULT_PALETTE, 0]);
+      expect([second.palette, second.repeat]).toEqual([DEFAULT_PALETTE, 1]);
+      // Provisional: the role its session turns out to run as may still change it.
+      expect(second.randomLook).toBe(true);
+      expect(looks()).toEqual([]);
+    });
+
+    it("changes the provisional look to the role's once the transcript names it", () => {
+      const agent = arrive(1, '');
+      expect(agent.palette).toBe(DEFAULT_PALETTE);
+      updateSessionInfo(
+        1,
+        agent,
+        store,
+        { type: 'agent-setting', agentSetting: PLATFORM },
+        claudeProvider,
+      );
+      expect(agent.palette).toBe(ROLE_PALETTE);
+      expect(arrive(2, roleSetting).palette).toBe(ROLE_PALETTE);
+    });
+
+    it('gives an agent the list does not name a random character, never a role one', () => {
+      for (let id = 1; id <= 6; id++) {
+        const agent = arrive(id, line({ type: 'agent-setting', agentSetting: `tools:x${id}` }));
+        expect(agent.palette).not.toBe(DEFAULT_PALETTE);
+        expect(agent.palette).not.toBe(ROLE_PALETTE);
+        expect(agent.randomLook).toBe(false);
+      }
+      expect(looks()).toHaveLength(6);
+    });
+
+    it("keeps the default role's character when it was picked (its roster card)", () => {
+      const agent = arrive(1, line({ type: 'agent-setting', agentSetting: 'tools:lead' }), {
+        picked: DEFAULT_PALETTE,
+      });
+      expect(agent.palette).toBe(DEFAULT_PALETTE);
+      expect(looks()).toEqual([]);
+    });
+
+    it("never hands out the default role's character at random", () => {
+      const agent = createAgentState({
+        id: 1,
+        sessionId: sessionId(1),
+        projectDir: tempHome,
+        jsonlFile: path.join(tempHome, 'x.jsonl'),
+        isExternal: true,
+      });
+      for (let i = 0; i < 20; i++) {
+        agent.palette = undefined;
+        assignPaletteIfNeeded(agent, store, { random: true });
+        expect([DEFAULT_PALETTE, ROLE_PALETTE]).not.toContain(agent.palette);
+      }
+    });
+  });
 });

@@ -56,9 +56,10 @@ export interface RosterDress extends DressTarget {
 interface CharacterRowProps {
   /** A tap or click: launch an agent wearing this character. */
   onPick: (index: number) => void;
-  /** A role card's tap or click: launch that role (`agent`) wearing its
-   *  character (`palette`). Absent, the roster shows no role cards. */
-  onPickRole?: (palette: number, agent: string) => void;
+  /** A role card's tap or click: launch that role (`agent`; none for the
+   *  default role, MOS-1053) wearing its character (`palette`). Absent, the
+   *  roster shows no role cards. */
+  onPickRole?: (palette: number, agent?: string) => void;
   /** A standing role's card while its session runs (MOS-1088): open that
    *  session instead of launching. Absent, role cards always launch. */
   onOpenStanding?: (session: StandingSession) => void;
@@ -234,9 +235,11 @@ function MirrorScrollbar({
   );
 }
 
-/** The role cards first (config.json `agents`, whose character is in the
- *  cast), then the `+ New` slot while there is room, then the roster's
- *  cards, most recent first. */
+/** The role cards (config.json `agents`, whose character is in the cast),
+ *  the default role's included. With any to show the roster is only them
+ *  (MOS-1053): the other characters are edited in the Characters view.
+ *  Without (no list, or a shell that launches no roles) it is the `+ New`
+ *  slot while there is room, then every character, most recent first. */
 function RosterCards({
   recent,
   dpr,
@@ -256,12 +259,13 @@ function RosterCards({
   const cast = useCast();
   const roles = useSyncExternalStore(subscribeRoleAgents, roleAgents);
   const live = useSyncExternalStore(subscribeStandingSessions, standingSessions);
-  return (
-    <>
-      {onPickRole &&
-        rosterRoles(roles, cast.profiles).map(({ role, palette }) => (
+  const shownRoles = onPickRole ? rosterRoles(roles, cast.profiles) : [];
+  if (onPickRole && shownRoles.length > 0) {
+    return (
+      <>
+        {shownRoles.map(({ role, palette }) => (
           <RoleCard
-            key={`role:${role.agent}`}
+            key={role.agent === undefined ? 'role-default' : `role:${role.agent}`}
             agent={role.agent}
             name={role.name}
             palette={palette}
@@ -269,10 +273,20 @@ function RosterCards({
             renderer={cast.renderer}
             dpr={dpr}
             onPick={onPickRole}
-            live={onOpenStanding ? standingSessionOf(live, role.agent) : undefined}
+            live={
+              onOpenStanding && role.agent !== undefined
+                ? standingSessionOf(live, role.agent)
+                : undefined
+            }
             onOpenStanding={onOpenStanding}
+            dress={dress && dress.wornPalette !== palette ? dress : undefined}
           />
         ))}
+      </>
+    );
+  }
+  return (
+    <>
       {cast.profiles.length < MAX_CHARACTER_PROFILES && (
         <button
           type="button"
@@ -354,8 +368,10 @@ export function PhoneCharacterPicker({
 
 /**
  * A role's card: its name under the character it wears, a tap launching a
- * session that runs as that role (`claude --agent`). No pencil and no Wear:
- * the character is edited and worn from its own card.
+ * session that runs as that role (`claude --agent`; the default role, with no
+ * agent, a plain session wearing its character). No pencil: the character is
+ * edited in the Characters view. With an agent selected, a Wear button dresses
+ * it in the role's character (setAgentCharacter), as a character's card did.
  *
  * A standing role whose session runs (`live`, MOS-1088) shows a dot, and a
  * tap opens that session instead (`onOpenStanding`). Starting another anyway
@@ -372,16 +388,19 @@ function RoleCard({
   onPick,
   live,
   onOpenStanding,
+  dress,
 }: {
-  agent: string;
+  agent?: string;
   name: string;
   palette: number;
   profile: CharacterProfile;
   renderer: CharacterRenderer | null;
   dpr: number;
-  onPick: (palette: number, agent: string) => void;
+  onPick: (palette: number, agent?: string) => void;
   live?: StandingSession;
   onOpenStanding?: (session: StandingSession) => void;
+  /** The agent this card's Wear button dresses, if it shows one. */
+  dress?: RosterDress;
 }) {
   const [hovered, setHovered] = useState(false);
   const frame = useWalkFrame(hovered);
@@ -414,10 +433,13 @@ function RoleCard({
         title={
           running
             ? `${name} · ${standingSessionText(running)} · press to open it`
-            : `${name} · claude --agent ${agent}`
+            : agent === undefined
+              ? `${name} · claude`
+              : `${name} · claude --agent ${agent}`
         }
         data-testid="roster-role"
         data-agent={agent}
+        data-default={agent === undefined ? 'true' : undefined}
         data-live={running ? 'true' : undefined}
         onClick={() => (running ? onOpenStanding?.(running) : onPick(palette, agent))}
         className="w-56 flex flex-col items-center justify-end gap-2 py-4 px-2 bg-bg-thumb border-2 border-border rounded-none cursor-pointer hover:border-accent active:border-accent-bright select-none [-webkit-touch-callout:none]"
@@ -456,6 +478,20 @@ function RoleCard({
             {armed ? 'Sure?' : 'New'}
           </button>
         </>
+      )}
+      {/* Below where the pencil and `New` sit, shown on hover; always on
+          coarse pointers (no hover). */}
+      {dress && (
+        <button
+          type="button"
+          data-testid="roster-role-wear"
+          onClick={() => dress.onDress(palette)}
+          aria-label={dressLabel(dress, name)}
+          title={`${dress.agentLabel} wears ${name}`}
+          className="absolute top-24 right-2 px-2 py-1 bg-bg border-none rounded-none cursor-pointer leading-none text-2xs text-text-muted hover:text-text opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+        >
+          Wear
+        </button>
       )}
     </div>
   );

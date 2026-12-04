@@ -84,6 +84,10 @@ export interface LookRequest {
   reserved?: ReadonlySet<number>;
   /** Characters a random pick never gives: the roles' (pickRandomPalette). */
   kept?: ReadonlySet<number>;
+  /** The character worn when neither a pick nor a Directory default applies,
+   *  instead of a random one: the default role's (MOS-1053), worn as a copy
+   *  when someone already wears it. Ignored when outside the cast. */
+  fallback?: number;
   random?: () => number;
 }
 
@@ -96,8 +100,9 @@ export function rosterPick(raw: unknown, paletteCount: number): number | undefin
 
 /**
  * A new agent's look, first match wins: the roster pick, else one of the
- * launch Directory's defaults no one wears, else a random pick. Whichever it
- * is, an agent wearing a character already in the office is its next repeat.
+ * launch Directory's defaults no one wears, else the fallback (the default
+ * role's character), else a random pick. Whichever it is, an agent wearing a
+ * character already in the office is its next repeat.
  */
 export function chooseLook(request: LookRequest): Look {
   const { paletteCount, worn, directory, random = Math.random } = request;
@@ -112,6 +117,7 @@ export function chooseLook(request: LookRequest): Look {
       wornPalettes,
       random,
     ) ??
+    rosterPick(request.fallback, paletteCount) ??
     pickRandomPalette(paletteCount, worn, random, request.reserved, request.kept);
   return { palette, repeat: repeatFor(palette, worn) };
 }

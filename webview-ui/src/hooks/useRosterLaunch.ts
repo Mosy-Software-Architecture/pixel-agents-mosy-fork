@@ -1,9 +1,10 @@
 import { useEffect, useReducer, useRef, useSyncExternalStore } from 'react';
 
 import type { StandingSession } from '../../../core/src/messages.js';
+import { defaultRole } from '../../../core/src/roleAgents.js';
 import { castStore, useCast } from '../characters/castStore.js';
 import { characterLabel, newProfile } from '../characters/profiles.js';
-import { roleAgents, subscribeRoleAgents } from '../characters/roleAgents.js';
+import { roleAgents, rosterRoles, subscribeRoleAgents } from '../characters/roleAgents.js';
 import {
   requestStandingSessions,
   standingAgents,
@@ -61,6 +62,14 @@ export function useRosterLaunch({
   // The pick is a profile id; its index is read from the cast as it is now,
   // so a save from another office that renumbers the cast keeps the character.
   const palette = pick === null ? -1 : cast.profiles.findIndex((p) => p.id === pick);
+  // A plain pick of the default role's character is that role (MOS-1053): its
+  // card launches a session with no agent, named after the role.
+  const pickedDefault = agent === null && palette >= 0 ? defaultRole(roles) : undefined;
+  const pickedName =
+    pickedRole?.name ??
+    (pickedDefault && rosterRoles([pickedDefault], cast.profiles).some((r) => r.palette === palette)
+      ? pickedDefault.name
+      : undefined);
   const pickGone = pick !== null && (palette < 0 || (agent !== null && !pickedRole));
 
   // The picked character was deleted: cancel the pick rather than launch another.
@@ -140,8 +149,8 @@ export function useRosterLaunch({
       palette >= 0 && !pickGone
         ? ({
             palette,
-            heading: `Launch ${pickedRole?.name ?? characterLabel(cast.profiles[palette], palette)} in`,
-            ...(pickedRole ? { agent: pickedRole.agent } : {}),
+            heading: `Launch ${pickedName ?? characterLabel(cast.profiles[palette], palette)} in`,
+            ...(pickedRole?.agent ? { agent: pickedRole.agent } : {}),
           } satisfies RosterPick)
         : undefined,
     /** The launch button (and desktop's hover over it): open the plain
@@ -171,9 +180,13 @@ export function useRosterLaunch({
       if (id !== undefined) dispatch({ type: 'pick', id });
     },
     /** A role card: the drawer, asking where to launch that role (wearing
-     *  `palette`, its character). Nowhere to launch: nothing to edit either. */
-    pickRole: (palette: number, roleAgent: string) => {
-      if (!canLaunch) return;
+     *  `palette`, its character; no `roleAgent` for the default role, which
+     *  launches a plain session). Nowhere to launch: edit its character. */
+    pickRole: (palette: number, roleAgent?: string) => {
+      if (!canLaunch) {
+        edit(palette);
+        return;
+      }
       if (launchTarget && onLaunch) {
         closeRoster();
         onLaunch(launchTarget, palette, roleAgent);

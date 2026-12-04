@@ -95,6 +95,21 @@ describe('configPersistence: areas', () => {
     });
   });
 
+  describe('agents with a role', () => {
+    it('keeps the default role (no agent) when the server rewrites the file (MOS-1053)', () => {
+      const file = path.join(tempHome, '.pixel-agents', 'config.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const agents = [
+        { name: 'Desarrollo', character: 'cmwd3nj9kmf5ocw', default: true },
+        { agent: 'mosy-orchestration:planner', name: 'Planner', character: 'Tidy' },
+      ];
+      fs.writeFileSync(file, JSON.stringify({ agents }));
+      // Any save rewrites the whole file from what it read.
+      setHooksEnabled('claude', false);
+      expect(JSON.parse(fs.readFileSync(file, 'utf-8')).agents).toEqual(agents);
+    });
+  });
+
   // ── per-provider hooks consent + preference ──────────────────
 
   describe('hooksConsent / hooksEnabled maps', () => {

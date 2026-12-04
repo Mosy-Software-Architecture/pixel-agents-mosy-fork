@@ -358,9 +358,10 @@ export interface RoleAgentsLoaded {
 }
 
 export interface RoleAgent {
-  agent: string;
+  agent?: string;
   name: string;
   character: string;
+  default?: boolean;
 }
 
 export interface StandingSessionsLoaded {

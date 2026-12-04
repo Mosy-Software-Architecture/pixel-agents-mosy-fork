@@ -3,8 +3,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { RoleAgent } from '../../core/src/messages.js';
 import type { HookProvider, LiveCliSession } from '../../core/src/provider.js';
+import type { AgentRole } from '../../core/src/roleAgents.js';
 import { createAgentState } from '../src/agentState.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
 import type { RemoteSession } from '../src/providers/hook/claude/remoteListing.js';
@@ -25,7 +25,7 @@ import {
 
 const PLATFORM = 'shared-agent-platform:platform';
 const SALES = 'shared-sales:sales';
-const ROLES: RoleAgent[] = [
+const ROLES: AgentRole[] = [
   { agent: PLATFORM, name: 'Platform', character: 'Suit' },
   { agent: SALES, name: 'Sales', character: 'Dress' },
   { agent: 'lead', name: 'Lead', character: 'Aura' },
