@@ -53,6 +53,9 @@ export interface LaunchStandaloneAgentOptions {
   /** A new session's agent setting (a role from the roster, config.json
    *  `agents`; Claude: `--agent <name>`). Never applies to a resume. */
   agent?: string;
+  /** A new session's name (a standing role's, MOS-1103; Claude: `--name
+   *  <name>`). Never applies to a resume. */
+  name?: string;
   /** Resume this past session instead of starting a new one: same session
    *  id, same transcript (read from its end), and the seat its agent sat in
    *  when that one is free. With `agentId`, the Headless agent running the
@@ -105,6 +108,7 @@ export function launchStandaloneAgent(
     resume: options.resume !== undefined,
     ...(attach ? { attach } : {}),
     ...(options.agent !== undefined && !options.resume && !attach ? { agent: options.agent } : {}),
+    ...(options.name !== undefined && !options.resume && !attach ? { name: options.name } : {}),
   });
   if (!launch) {
     console.error('[Pixel Agents] Terminal: provider.buildLaunchCommand is not implemented');
@@ -227,6 +231,7 @@ export function launchBackgroundAgent(
     bypassPermissions: options.bypassPermissions,
     env: terminalEnv({ ...inheritedEnv(provider), ...launch?.env }),
     ...(options.agent !== undefined ? { agent: options.agent } : {}),
+    ...(options.name !== undefined ? { name: options.name } : {}),
   });
   // No background service here: the launch stays as it always was.
   if (!starting) return launchStandaloneAgent(deps, options);

@@ -119,6 +119,8 @@ What the card does:
 - **Start another anyway**: the card's `New` button (shown on hover, always on a phone), pressed twice within a few seconds. Then the card launches as usual (the drawer, or the marked folder).
 - **Nothing runs it**: the card launches as usual.
 
+**Its session's name** (MOS-1103). A standing role's new session starts with `--name <role>`, the agent's name after `:` (`shared-agent-platform:platform` → `platform`), here and on a remote host alike, so other sessions can message it by that name whatever Claude Code later renames it to. The agent grid's `agent bg` names them the same way (MOS-1102). A second one, started with `New` while the first runs (anywhere: the office, this machine or a remote host), is `<role>-2`; the next free number when that is taken too, or when a live session already holds the plain name. Roles that are not standing start with no name, as before.
+
 The role of a session is the agent setting its transcript records, which the CLI writes with the first message: a session started a moment ago that has not had its first message yet does not count until it has. When several run at once, the card opens the office's oldest agent of that role, else the newest one started on this machine, else the newest one on a remote host.
 
 ## Removing or changing one

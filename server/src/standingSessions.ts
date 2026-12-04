@@ -234,3 +234,49 @@ export function standingSessionsNow(
   }
   return chooseStandingSessions(roles, standing, { office, local, remote });
 }
+
+/**
+ * The name a standing role's new session starts with (`--name`, MOS-1103):
+ * the agent's name after `:`, so other sessions can message it by its role
+ * whatever Claude Code renames it to; `<name>-2`, `-3`, … when the role
+ * already runs (`running`: the card's "start another") or the name is
+ * `taken` by a live session.
+ */
+export function standingSessionName(
+  agent: string,
+  taken: ReadonlySet<string>,
+  running: boolean,
+): string {
+  const base = agentBaseName(agent);
+  if (!running && !taken.has(base)) return base;
+  for (let n = 2; ; n++) {
+    const name = `${base}-${n}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
+/**
+ * The names live sessions hold now, on this machine and on the remote hosts
+ * the office has listed, plus the user's own names of the office's agents:
+ * a new standing session never takes one, since a name is how other
+ * sessions address it.
+ */
+export function liveSessionNames(
+  store: AgentStateStore,
+  provider: HookProvider,
+  remote: StandingCandidates['remote'],
+): Set<string> {
+  const names = new Set<string>();
+  for (const session of provider.liveSessions?.() ?? []) {
+    if (session.name) names.add(session.name);
+  }
+  for (const { sessions } of remote) {
+    for (const session of sessions) if (session.live?.name) names.add(session.live.name);
+  }
+  for (const [, agent] of store) {
+    if (agent.sessionInfo?.titleIsUsers && agent.sessionInfo.title) {
+      names.add(agent.sessionInfo.title);
+    }
+  }
+  return names;
+}
