@@ -250,6 +250,18 @@ export const ANTIGRAVITY_USAGE_TIMEOUT_MS = 20_000;
  *  tool (the toolkit's goals skill), only read and watched by the office. */
 export const GOALS_FILE_NAME = 'goals.json';
 
+// ── Ticket strip ────────────────────────────────────────────
+/** Who holds each ticket, in the persistence dir: written by another tool (the toolkit's
+ *  ticket-token sync), only read and watched by the office (MOS-1121). */
+export const TICKETS_FILE_NAME = 'tickets.json';
+/** Agents coming or going within this long send one `ticketsLoaded`. */
+export const TICKETS_AGENTS_COALESCE_MS = 500;
+/** How often the session → agent map is compared while the office has agents (a
+ *  `/clear` moves an agent to a new session without it coming or going). */
+export const TICKETS_SESSIONS_CHECK_MS = 5_000;
+/** At most this many characters of `ticketStrip.userLabel` are kept. */
+export const TICKET_STRIP_USER_LABEL_MAX = 40;
+
 // ── Avatar Customization ────────────────────────────────────
 /** The character profiles agents are drawn from, in the persistence dir (shared by both surfaces). */
 export const CHARACTER_PROFILES_FILE_NAME = 'characters.json';

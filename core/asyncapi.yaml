@@ -128,6 +128,8 @@ components:
         - $ref: '#/components/schemas/CliUsage'
         # Goals panel (the month's objectives)
         - $ref: '#/components/schemas/GoalsLoaded'
+        # Ticket strip (who holds each ticket)
+        - $ref: '#/components/schemas/TicketsLoaded'
         - $ref: '#/components/schemas/ExternalAssetDirectoriesUpdated'
         - $ref: '#/components/schemas/AreaMappingsLoaded'
         - $ref: '#/components/schemas/CardOrderLoaded'
@@ -1112,6 +1114,155 @@ components:
         currentText:
           type: string
           description: What to show instead of a number (e.g. "pending").
+
+    TicketsLoaded:
+      description: |
+        The ticket strip under the office map: ~/.pixel-agents/tickets.json
+        (written by another tool, the toolkit's ticket-token sync, never by
+        the office) and which office agent runs each session. Without
+        `tickets` there is no strip: the file is absent or does not validate.
+        The whole state each time: sent on connect, and again whenever the
+        file changes or an agent comes or goes (coalesced). Privileged
+        connections only, like `goalsLoaded`: it is the operator's own data.
+      type: object
+      additionalProperties: false
+      required: [type, sessionAgents]
+      properties:
+        type:
+          const: ticketsLoaded
+        tickets:
+          $ref: '#/components/schemas/Tickets'
+        sessionAgents:
+          type: object
+          description: |
+            Session id → the office agent running it (main agents only, a
+            remote host's included when the office has it as an agent). A
+            session the office does not run is not here: its face shows no
+            "now", and it is never joined by name.
+          additionalProperties:
+            type: integer
+        userLabel:
+          type: string
+          description: |
+            What the strip calls the user a ticket waits on (config.json
+            `ticketStrip.userLabel`). Absent: the client's default.
+
+    Tickets:
+      description: |
+        tickets.json as validated (core/src/tickets.ts `parseTicketsOrThrow`):
+        unknown fields dropped, an optional field of the wrong type left out.
+      type: object
+      additionalProperties: false
+      required: [updatedAt, tickets]
+      properties:
+        source:
+          type: string
+        team:
+          type: string
+        updatedAt:
+          type: string
+          description: When the file was written (ISO 8601 date-time).
+        tickets:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ticket'
+
+    Ticket:
+      description: An open ticket with at least one session line, and who holds it.
+      type: object
+      additionalProperties: false
+      required: [id, title, url, trail]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        url:
+          type: string
+          description: The ticket in its tracker (http(s) only).
+        state:
+          type: string
+        stateType:
+          type: string
+          description: The tracker's state type (`started` = In Progress).
+        project:
+          type: string
+        holder:
+          $ref: '#/components/schemas/TicketHolder'
+        trail:
+          type: array
+          description: The sessions that touched it, oldest first.
+          items:
+            $ref: '#/components/schemas/TicketTrailEntry'
+
+    TicketHolder:
+      description: |
+        Who has the token. `pending`: passed to `agent` (a role, or `user`)
+        and not taken yet. `conflictWith`: the session it was taken from
+        without a clean take.
+      type: object
+      additionalProperties: false
+      required: [agent]
+      properties:
+        agent:
+          type: string
+        sessionId:
+          type: string
+        sessionName:
+          type: string
+        since:
+          type: string
+        pending:
+          type: boolean
+        from:
+          type: string
+        why:
+          type: string
+        conflictWith:
+          $ref: '#/components/schemas/TicketConflict'
+
+    TicketConflict:
+      description: The previous holder of a token taken without a clean take.
+      type: object
+      additionalProperties: false
+      required: [agent]
+      properties:
+        agent:
+          type: string
+        sessionId:
+          type: string
+
+    TicketToken:
+      description: What a session line did with the token.
+      type: string
+      enum: [take, pass, release]
+
+    TicketTrailEntry:
+      description: One session line on the ticket (a `claude-session:` comment).
+      type: object
+      additionalProperties: false
+      required: [agent]
+      properties:
+        commentId:
+          type: string
+        agent:
+          type: string
+        sessionId:
+          type: string
+        sessionName:
+          type: string
+        did:
+          type: string
+        at:
+          type: string
+        token:
+          $ref: '#/components/schemas/TicketToken'
+        to:
+          type: string
+        toSession:
+          type: string
+        why:
+          type: string
 
     HooksConsentRequest:
       description: |

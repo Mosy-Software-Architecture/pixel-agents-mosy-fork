@@ -69,6 +69,7 @@ import {
   restoreBackgroundAgents,
 } from './terminal/standaloneAgentLauncher.js';
 import type { TerminalSessions } from './terminal/terminalSessions.js';
+import { watchTickets } from './tickets.js';
 import { startUsagePolling } from './usageLimits.js';
 import { isLoopbackHost, normalizeHostname } from './wsAuth.js';
 
@@ -330,6 +331,8 @@ async function main(): Promise<void> {
   );
   // goals.json is written by another tool: follow it for the goals panel.
   const goalsWatcher = watchGoals((message) => store.broadcast({ ...message }));
+  // tickets.json too, for the ticket strip, with which office agent runs each session.
+  const stopTicketsWatch = watchTickets(store, (message) => store.broadcast({ ...message }));
 
   // ── Create server ──
   const server = new PixelAgentsServer();
@@ -589,6 +592,7 @@ async function main(): Promise<void> {
       await ptyManager.shutdown();
       characterProfilesWatcher.dispose();
       goalsWatcher.dispose();
+      stopTicketsWatch();
       stopUsagePolling();
       stopBackgroundWatch();
       stopMarksWatch();

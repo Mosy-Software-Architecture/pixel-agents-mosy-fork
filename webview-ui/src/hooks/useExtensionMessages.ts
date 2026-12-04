@@ -41,6 +41,7 @@ import {
 import type { OfficeLayout, ToolActivity } from '../office/types.js';
 import { setWallSprites } from '../office/wallTiles.js';
 import { isBrowserRuntime, isE2E } from '../runtime.js';
+import { handleTicketsMessage } from '../tickets/ticketsStore.js';
 import { transport } from '../transport/index.js';
 import { onReconnect } from '../transport/onReconnect.js';
 import { handleUsageMessage } from '../usage/usageStore.js';
@@ -392,6 +393,8 @@ export function useExtensionMessages(
       if (handleUsageMessage(msg)) return;
       // Goals panel (goals/goalsStore.ts): goals.json as the server last read it.
       if (handleGoalsMessage(msg)) return;
+      // Ticket strip (tickets/ticketsStore.ts): tickets.json and the session → agent map.
+      if (handleTicketsMessage(msg)) return;
       // The cast (characters/castMessages.ts): profiles, items, looks, external sprites.
       if (handleCastMessage(msg, os)) return;
 

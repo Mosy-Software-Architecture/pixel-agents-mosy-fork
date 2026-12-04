@@ -75,6 +75,7 @@ import {
 import { recentCharactersMessage, recordCharacterUse } from '../../server/src/recentCharacters.js';
 import { watchRoleCopies } from '../../server/src/roleCopies.js';
 import { PixelAgentsServer } from '../../server/src/server.js';
+import { ticketsLoadedMessage, watchTickets } from '../../server/src/tickets.js';
 import {
   applyUsageBridgeChoice,
   holdUsagePolling,
@@ -140,6 +141,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   layoutWatcher: JsonFileWatcher | null = null;
   private characterProfilesWatcher: { dispose(): void }; // characters.json, shared cross-process
   private goalsWatcher: { dispose(): void }; // goals.json, written by another tool
+  private stopTicketsWatch: () => void; // tickets.json, written by another tool
   /** Stops this process's usage endpoint poller (usageLimits.startUsagePolling). */
   private readonly stopUsagePolling: () => void;
   private readonly stopRoleCopies: () => void;
@@ -167,6 +169,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       this.store,
     );
     this.goalsWatcher = watchGoals((m) => this.store.broadcast({ ...m }));
+    this.stopTicketsWatch = watchTickets(this.store, (m) => this.store.broadcast({ ...m }));
     // Workspace folders are this host's Directory contribution, so a folder
     // added to or removed from the workspace changes the union the drawer
     // shows. Registered once here (not per resolveWebviewView) and buffered
@@ -823,6 +826,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         for (const message of usageSnapshotMessages()) this.webview?.postMessage(message);
         // Goals panel: goals.json as last read (none = no panel).
         this.webview?.postMessage(goalsLoadedMessage());
+        // Ticket strip: tickets.json as last read, with the session → agent map.
+        this.webview?.postMessage(ticketsLoadedMessage(this.store));
 
         // Directory→Area mappings (must arrive before any agentCreated/existingAgents
         // so OfficeState.findFreeSeat has the dict when characters are placed).
@@ -1257,6 +1262,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     this.layoutWatcher = null;
     this.characterProfilesWatcher.dispose();
     this.goalsWatcher.dispose();
+    this.stopTicketsWatch();
     this.store.dispose();
   }
 }

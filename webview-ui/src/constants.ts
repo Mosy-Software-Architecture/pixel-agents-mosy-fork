@@ -993,3 +993,20 @@ export const GOALS_TICK_MS = 60_000;
 export const GOALS_PANEL_SHUT_KEY = 'pixel-agents.goalsPanelShut';
 /** The objectives whose key results are shown (remembered per browser). */
 export const GOALS_EXPANDED_KEY = 'pixel-agents.goalsExpanded';
+
+// ── Ticket strip (tickets/, MOS-1121) ───────────────────────
+/** A ticket's title is cut to this many characters (the whole of it in the tooltip). */
+export const TICKET_TITLE_MAX_CHARS = 28;
+/** A chip's width in the strip. */
+export const TICKET_CHIP_WIDTH_PX = 240;
+/** The data is this old or older: the strip says so (the sync rewrites at least every 15 min). */
+export const TICKETS_STALE_MS = 20 * 60_000;
+/** How often the strip re-reads the clock for that age. */
+export const TICKETS_TICK_MS = 60_000;
+/** What the strip calls the user a ticket waits on, unless config.json `ticketStrip.userLabel` says. */
+export const TICKET_STRIP_DEFAULT_USER_LABEL = 'You';
+/** The strip folded (remembered per browser). */
+export const TICKET_STRIP_SHUT_KEY = 'pixel-agents.ticketStripShut';
+/** Trail faces at 1x, the holder's at 2x (the mug shot's crop side times this). */
+export const TICKET_TRAIL_FACE_ZOOM = 1;
+export const TICKET_HOLDER_FACE_ZOOM = 2;

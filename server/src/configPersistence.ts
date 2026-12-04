@@ -9,7 +9,7 @@ import {
 import type { RoleAgent } from '../../core/src/messages.js';
 import type { DirectoryCharacterOrder } from '../../core/src/messages.js';
 import { parseRoleAgents } from '../../core/src/roleAgents.js';
-import { CONFIG_FILE_NAME, PIXEL_AGENTS_DIR } from './constants.js';
+import { CONFIG_FILE_NAME, PIXEL_AGENTS_DIR, TICKET_STRIP_USER_LABEL_MAX } from './constants.js';
 
 export interface AdapterSettings {
   soundEnabled: boolean;
@@ -97,6 +97,21 @@ export interface PixelAgentsConfig {
   /** Agents with a role the launch roster offers first (core roleAgents.ts).
    *  Only ever written by hand. */
   agents: RoleAgent[];
+  /** The ticket strip's options (hand-written, MOS-1121): `userLabel`, what the strip
+   *  calls the user a ticket waits on. Kept so a write never drops it. */
+  ticketStrip: TicketStripConfig;
+}
+
+export interface TicketStripConfig {
+  userLabel?: string;
+}
+
+/** config.json `ticketStrip`: only a non-empty `userLabel` string is kept. */
+export function parseTicketStripConfig(raw: unknown): TicketStripConfig {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
+  const label = (raw as Record<string, unknown>).userLabel;
+  if (typeof label !== 'string' || label.trim() === '') return {};
+  return { userLabel: label.trim().slice(0, TICKET_STRIP_USER_LABEL_MAX) };
 }
 
 /** A machine the office reaches over ssh: `name` is what the sidebar calls it,
@@ -353,6 +368,7 @@ function emptyConfig(): PixelAgentsConfig {
     recentCharacters: [],
     remoteHosts: [],
     agents: [],
+    ticketStrip: {},
   };
 }
 
@@ -378,6 +394,7 @@ export function readConfig(): PixelAgentsConfig {
         : [],
       remoteHosts: parseRemoteHosts(parsed.remoteHosts),
       agents: parseRoleAgents(parsed.agents),
+      ticketStrip: parseTicketStripConfig(parsed.ticketStrip),
     };
   } catch (err) {
     console.error('[Pixel Agents] Failed to read config file:', err);

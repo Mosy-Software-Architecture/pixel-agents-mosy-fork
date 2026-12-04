@@ -79,6 +79,7 @@ export const PRIVILEGED_BROADCAST_TYPES: ReadonlySet<string> = new Set([
   'usageBridgeStatus',
   'cliUsage',
   'goalsLoaded',
+  'ticketsLoaded',
 ]);
 
 let cache: Record<string, StoredUsage> | null = null;

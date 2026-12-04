@@ -237,6 +237,14 @@ _Avoid_: mascot, animal
 The stroll a character takes away from its seat while its agent is done. Characters whose agents are waiting for input or awaiting a permission stay seated.
 _Avoid_: roam, patrol
 
+**Ticket strip**:
+The band under the office map (desktop) that shows who holds each open ticket: the faces of the sessions that touched it, in order, and the holder last, highlighted. Its data comes from a file another tool writes from the tracker (`tickets.json`); the office only adds which of its agents runs each session, so a face whose session runs here carries the activity dot and focuses that agent when pressed. A session the office does not run is never joined by name.
+_Avoid_: ticket bar, board, kanban
+
+**Holder**:
+The session, or the role it was passed to, that has the token of a ticket: the one with the action to carry it on. Pending while it was passed and not taken yet; the user when it waits on their decision; in conflict when it was taken without a clean take.
+_Avoid_: owner (a ticket's owner is its assignee), assignee
+
 ## Activity Detection
 
 **Hook**:
