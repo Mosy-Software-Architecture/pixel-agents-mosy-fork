@@ -313,7 +313,7 @@ This section is auto-generated. Do not edit between the markers; CI fails on dri
 - `e2e/standalone/session-marks.spec.ts:83` — a done conversation shows only under See all, with a check, and its check button marks and unmarks (Standalone / done marks)
 - `e2e/standalone/session-marks.spec.ts:136` — a live agent whose session is marked done shows the check on its card, and the card's check takes it off (Standalone / done marks)
 - `e2e/standalone/standing-roles.spec.ts:58` — a standing role running elsewhere: its card says so and opens that session, and another starts only after two presses (Standalone / standing roles)
-- `e2e/standalone/standing-roles.spec.ts:145` — the card bar groups the cards: standing roles, then other agents, then sessions with no agent (Standalone / standing roles)
+- `e2e/standalone/standing-roles.spec.ts:145` — the card bar groups the cards: standing roles first, then every other session (Standalone / standing roles)
 - `e2e/standalone/subdir-sessions.spec.ts:65` — a session that moved into a worktree is listed under its Directory with where it runs, and resumes there (Standalone / sessions below a Directory)
 - `e2e/standalone/terminal.spec.ts:45` — browser-launched agent gets a PTY terminal, hooks route to its character, close cleans up (Standalone / terminal)
 - `e2e/standalone/terminal.spec.ts:101` — every tab takes mouse input, and a narrow window keeps the cards and close reachable (Standalone / terminal)

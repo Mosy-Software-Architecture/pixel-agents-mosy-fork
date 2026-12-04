@@ -1,36 +1,36 @@
 /** The card bar's groups (MOS-1104): the standing roles' sessions on top,
- *  then the other agents, then the sessions that run as no agent. Pure, so
- *  it runs on the Node runner. */
+ *  then every other session, the other agents' and those that run as no
+ *  agent alike. Pure, so it runs on the Node runner. */
 
 import { sameAgent } from '../../../core/src/roleAgents.js';
 
 /** A card's group: the bar shows them in this order. */
-export type CardGroupKind = 'standing' | 'agents' | 'development';
+export type CardGroupKind = 'standing' | 'development';
 
 /** The groups' headings (the desktop column's; the phone row only divides). */
 export const CARD_GROUP_TITLES: Record<CardGroupKind, string> = {
   standing: 'Standing',
-  agents: 'Agents',
   development: 'Development',
 };
 
 /** Where one card goes: its group and, for a standing role's session, that
  *  role's agent, which keeps the role's sessions side by side. */
-export type CardPlace = { group: 'standing'; agent: string } | { group: 'agents' | 'development' };
+export type CardPlace = { group: 'standing'; agent: string } | { group: 'development' };
 
 /**
  * A session's place from the agent it runs as (`agentSetting`) and the
  * standing roles (`standing`, the roles' agents from standing-agents.conf):
  * a standing role's agent, with or without its plugin, is `standing`; any
- * other agent is `agents`; no agent is `development`.
+ * other agent, or none, is `development`.
  */
 export function cardPlaceOf(
   agentSetting: string | undefined,
   standing: readonly string[],
 ): CardPlace {
-  if (!agentSetting) return { group: 'development' };
-  const role = standing.find((agent) => agent === agentSetting || sameAgent(agent, agentSetting));
-  return role ? { group: 'standing', agent: role } : { group: 'agents' };
+  const role = agentSetting
+    ? standing.find((agent) => agent === agentSetting || sameAgent(agent, agentSetting))
+    : undefined;
+  return role ? { group: 'standing', agent: role } : { group: 'development' };
 }
 
 /** One group's cards. */
@@ -49,7 +49,6 @@ export function groupCards(
   placeOf: (id: number) => CardPlace,
 ): CardGroup[] {
   const roleCards = new Map<string, number[]>(); // insertion order = each role's first card
-  const agents: number[] = [];
   const development: number[] = [];
   for (const id of ids) {
     const place = placeOf(id);
@@ -57,12 +56,10 @@ export function groupCards(
       const cards = roleCards.get(place.agent);
       if (cards) cards.push(id);
       else roleCards.set(place.agent, [id]);
-    } else if (place.group === 'agents') agents.push(id);
-    else development.push(id);
+    } else development.push(id);
   }
   const groups: CardGroup[] = [
     { kind: 'standing', ids: [...roleCards.values()].flat() },
-    { kind: 'agents', ids: agents },
     { kind: 'development', ids: development },
   ];
   return groups.filter((group) => group.ids.length > 0);

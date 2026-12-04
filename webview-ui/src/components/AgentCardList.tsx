@@ -66,8 +66,7 @@ interface AgentCardListProps {
  * along the office's right edge; that layout is all the two wrappers add.
  *
  * The cards come in groups (cardGroups.ts, MOS-1104): the standing roles'
- * sessions, the other agents, then the sessions that run as no agent, each
- * in the shared order. The column heads each group with a small title, the
+ * sessions, then every other session, each in the shared order. The column heads each group with a small title, the
  * row divides them with a line. A drag reorders a card within its group.
  */
 export function AgentCardList({

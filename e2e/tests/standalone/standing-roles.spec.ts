@@ -142,7 +142,7 @@ test.describe('Standalone / standing roles', () => {
     await expect(page.locator('[data-testid="agent-card"]')).toHaveCount(2, { timeout: 15_000 });
     await expect.poll(() => mockBackgroundSessions(standalone.tmpHome)).toHaveLength(2);
   });
-  test('the card bar groups the cards: standing roles, then other agents, then sessions with no agent @area:standalone', async ({
+  test('the card bar groups the cards: standing roles first, then every other session @area:standalone', async ({
     page,
     standalone,
   }) => {
@@ -158,7 +158,7 @@ test.describe('Standalone / standing roles', () => {
     const cards = page.locator('[data-testid="agent-card"]');
 
     // A plain session first, then a role that is not standing, then the
-    // standing one: the bar shows them the other way round.
+    // standing one: the standing one goes on top, the others keep their order.
     await arrangeNextClaudeInvocation(standalone.tmpHome, titled('plain', 'Plain desk'));
     await page.getByRole('button', { name: 'New agent' }).click();
     await getLaunchDrawer(page).getByRole('button', { name: directory, exact: true }).click();
@@ -195,16 +195,16 @@ test.describe('Standalone / standing roles', () => {
       .poll(() => titles.evaluateAll((els) => els.map((el) => el.getAttribute('data-group'))), {
         timeout: 15_000,
       })
-      .toEqual(['standing', 'agents', 'development']);
-    await expect(titles).toHaveText(['Standing', 'Agents', 'Development']);
+      .toEqual(['standing', 'development']);
+    await expect(titles).toHaveText(['Standing', 'Development']);
     await expect
       .poll(() => cards.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label'))), {
         timeout: 15_000,
       })
       .toEqual([
         expect.stringMatching(/^Lead · Lead desk/),
-        expect.stringMatching(/^Helper · Helper desk/),
         expect.stringMatching(/^Plain desk/),
+        expect.stringMatching(/^Helper · Helper desk/),
       ]);
 
     // Three sessions' mocks are still writing into the HOME the fixture
