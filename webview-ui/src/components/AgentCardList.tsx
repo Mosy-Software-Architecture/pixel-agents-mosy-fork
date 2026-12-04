@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useState, useSyncExternalStore } from 'react';
 
+import { standingAgents, subscribeStandingSessions } from '../characters/standingSessions.js';
 import { CARD_ACTIVITY_REFRESH_MS, CARD_SCROLL_INTO_VIEW_MARGIN_PX } from '../constants.js';
 import {
   agentRecency,
@@ -9,9 +10,16 @@ import {
   subscribeAgentRecency,
   withIdleAge,
 } from '../office/agentRecency.js';
+import {
+  agentSessionInfo,
+  agentSessionInfoVersion,
+  subscribeAgentSessionInfo,
+} from '../office/sessionLabel.js';
 import type { AgentAppearance, TabStatus } from './AgentCard.js';
 import { AgentCard } from './AgentCard.js';
 import { cardVariant, closeMode } from './cardBar.js';
+import type { CardGroupKind, CardPlace } from './cardGroups.js';
+import { CARD_GROUP_TITLES, cardPlaceOf, flattenGroups, groupCards } from './cardGroups.js';
 import type { CardAxis } from './useCardReorder.js';
 import { useCardReorder } from './useCardReorder.js';
 
@@ -56,6 +64,11 @@ interface AgentCardListProps {
  * (server-owned) order with the same reorder and the same highlight rules.
  * The phone lays them out as a row in its bottom bar, the desktop as a column
  * along the office's right edge; that layout is all the two wrappers add.
+ *
+ * The cards come in groups (cardGroups.ts, MOS-1104): the standing roles'
+ * sessions, the other agents, then the sessions that run as no agent, each
+ * in the shared order. The column heads each group with a small title, the
+ * row divides them with a line. A drag reorders a card within its group.
  */
 export function AgentCardList({
   agentIds,
@@ -77,11 +90,20 @@ export function AgentCardList({
   onMarkDone,
   trailing,
 }: AgentCardListProps) {
+  // Each card's group follows the agent its session runs as and the standing
+  // roles, both of which can arrive or change after the card does.
+  useSyncExternalStore(subscribeAgentSessionInfo, agentSessionInfoVersion);
+  const standing = useSyncExternalStore(subscribeStandingSessions, standingAgents);
+  const placeOf = (id: number): CardPlace =>
+    cardPlaceOf(agentSessionInfo(id)?.agentSetting, standing);
+  const grouped = (ids: readonly number[]) => groupCards(ids, placeOf);
+
   const reorder = useCardReorder({
-    ids: agentIds,
+    ids: flattenGroups(grouped(agentIds)),
     axis,
     enabled: onReorder !== undefined,
-    onCommit: (order) => onReorder?.(order),
+    // A card dragged past its group's edge stays in its group.
+    onCommit: (order) => onReorder?.(flattenGroups(grouped(order))),
     onTouchTap,
   });
   const { container, cardElement } = reorder;
@@ -109,44 +131,74 @@ export function AgentCardList({
 
   return (
     <div ref={reorder.containerRef} className={className} style={style}>
-      {reorder.displayIds.map((agentId) => {
-        const variant = cardVariant(agentId, {
-          activeId: activeAgentId,
-          focusedId: focusedAgentId,
-        });
-        const lifted = reorder.draggingId === agentId;
-        const recency = agentRecency(agentId);
-        return (
-          <div
-            key={agentId}
-            ref={reorder.cardRef(agentId)}
-            onTouchStart={reorder.onTouchStart(agentId)}
-            onMouseDown={reorder.onMouseDown(agentId)}
-            className={`shrink-0 flex items-stretch transition-transform ${
-              lifted ? `relative z-10 opacity-70 ${LIFT[axis]}` : ''
-            }`}
-          >
-            <AgentCard
-              agentId={agentId}
-              variant={variant}
-              appearance={getAppearance(agentId)}
-              status={statusFor(agentId)}
-              activity={withIdleAge(activityFor(agentId), recency?.activityAt, now)}
-              idleDotOpacity={idleDotOpacity(
-                recency?.promptAt === undefined ? undefined : now - recency.promptAt,
-              )}
-              showLabel={showLabels}
-              close={closeMode(variant, closeOnlyWhenActive)}
-              onSelect={onSelect}
-              onClose={onClose}
-              onStopSession={onStopSession}
-              onMarkDone={onMarkDone}
-            />
-          </div>
-        );
-      })}
+      {grouped(reorder.displayIds).map((group, index) => (
+        <Fragment key={group.kind}>
+          <GroupMark kind={group.kind} axis={axis} first={index === 0} />
+          {group.ids.map((agentId) => {
+            const variant = cardVariant(agentId, {
+              activeId: activeAgentId,
+              focusedId: focusedAgentId,
+            });
+            const lifted = reorder.draggingId === agentId;
+            const recency = agentRecency(agentId);
+            return (
+              <div
+                key={agentId}
+                ref={reorder.cardRef(agentId)}
+                onTouchStart={reorder.onTouchStart(agentId)}
+                onMouseDown={reorder.onMouseDown(agentId)}
+                className={`shrink-0 flex items-stretch transition-transform ${
+                  lifted ? `relative z-10 opacity-70 ${LIFT[axis]}` : ''
+                }`}
+              >
+                <AgentCard
+                  agentId={agentId}
+                  variant={variant}
+                  appearance={getAppearance(agentId)}
+                  status={statusFor(agentId)}
+                  activity={withIdleAge(activityFor(agentId), recency?.activityAt, now)}
+                  idleDotOpacity={idleDotOpacity(
+                    recency?.promptAt === undefined ? undefined : now - recency.promptAt,
+                  )}
+                  showLabel={showLabels}
+                  close={closeMode(variant, closeOnlyWhenActive)}
+                  onSelect={onSelect}
+                  onClose={onClose}
+                  onStopSession={onStopSession}
+                  onMarkDone={onMarkDone}
+                />
+              </div>
+            );
+          })}
+        </Fragment>
+      ))}
       {trailing}
     </div>
+  );
+}
+
+/** Where a group starts: a small title over it in the column, a line before
+ *  it in the row (none before the row's first group). */
+function GroupMark({ kind, axis, first }: { kind: CardGroupKind; axis: CardAxis; first: boolean }) {
+  if (axis === 'x') {
+    if (first) return null;
+    return (
+      <div
+        className="shrink-0 self-stretch w-2 my-4 bg-border"
+        aria-hidden="true"
+        data-testid="card-group-divider"
+      />
+    );
+  }
+  // The column's gap is tightened under the title, so it costs little height.
+  return (
+    <h3
+      className={`shrink-0 self-stretch m-0 px-8 ${first ? '-mt-2' : ''} -mb-3 text-2xs font-normal leading-none tracking-wider uppercase text-text-muted`}
+      data-testid="card-group-title"
+      data-group={kind}
+    >
+      {CARD_GROUP_TITLES[kind]}
+    </h3>
   );
 }
 

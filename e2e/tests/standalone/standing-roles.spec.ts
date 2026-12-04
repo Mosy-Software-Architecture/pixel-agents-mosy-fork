@@ -142,4 +142,74 @@ test.describe('Standalone / standing roles', () => {
     await expect(page.locator('[data-testid="agent-card"]')).toHaveCount(2, { timeout: 15_000 });
     await expect.poll(() => mockBackgroundSessions(standalone.tmpHome)).toHaveLength(2);
   });
+  test('the card bar groups the cards: standing roles, then other agents, then sessions with no agent @area:standalone', async ({
+    page,
+    standalone,
+  }) => {
+    await waitForClaudeHookSetup(standalone.tmpHome);
+    fs.writeFileSync(path.join(standalone.workspaceDir, 'standing-agents.conf'), 'lead\n');
+    const directory = path.basename(standalone.workspaceDir);
+    const titled = (name: string, title: string) =>
+      claudeScenario(name)
+        .at(200)
+        .appendJsonl({ type: 'ai-title', aiTitle: title })
+        .holdOpenFor(90_000)
+        .build();
+    const cards = page.locator('[data-testid="agent-card"]');
+
+    // A plain session first, then a role that is not standing, then the
+    // standing one: the bar shows them the other way round.
+    await arrangeNextClaudeInvocation(standalone.tmpHome, titled('plain', 'Plain desk'));
+    await page.getByRole('button', { name: 'New agent' }).click();
+    await getLaunchDrawer(page).getByRole('button', { name: directory, exact: true }).click();
+    await expect(cards).toHaveCount(1, { timeout: 15_000 });
+
+    const roster = page.getByTestId('character-picker');
+    for (const [agent, title, count] of [
+      ['helper', 'Helper desk', 2],
+      [LEAD, 'Lead desk', 3],
+    ] as const) {
+      await arrangeNextClaudeInvocation(standalone.tmpHome, titled(agent, title));
+      // A launch from the roster shuts it: let it finish before opening it again.
+      await roster.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => undefined);
+      if (!(await roster.isVisible())) {
+        await page.getByRole('button', { name: 'Roster', exact: true }).click();
+      }
+      await roster.locator(`[data-testid="roster-role"][data-agent="${agent}"]`).click();
+      // The first launch marked the Directory, so a pick may launch there at
+      // once instead of opening the drawer.
+      const drawer = getLaunchDrawer(page);
+      await expect
+        .poll(async () => (await cards.count()) === count || (await drawer.isVisible()), {
+          timeout: 15_000,
+        })
+        .toBe(true);
+      if (await drawer.isVisible()) {
+        await drawer.getByRole('button', { name: directory, exact: true }).click();
+      }
+      await expect(cards).toHaveCount(count, { timeout: 15_000 });
+    }
+
+    const titles = page.getByTestId('card-group-title');
+    await expect
+      .poll(() => titles.evaluateAll((els) => els.map((el) => el.getAttribute('data-group'))), {
+        timeout: 15_000,
+      })
+      .toEqual(['standing', 'agents', 'development']);
+    await expect(titles).toHaveText(['Standing', 'Agents', 'Development']);
+    await expect
+      .poll(() => cards.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label'))), {
+        timeout: 15_000,
+      })
+      .toEqual([
+        expect.stringMatching(/^Lead · Lead desk/),
+        expect.stringMatching(/^Helper · Helper desk/),
+        expect.stringMatching(/^Plain desk/),
+      ]);
+
+    // Three sessions' mocks are still writing into the HOME the fixture
+    // removes: stop the server (and with it their terminals) first.
+    await standalone.stopHost();
+    await page.waitForTimeout(1_000);
+  });
 });
