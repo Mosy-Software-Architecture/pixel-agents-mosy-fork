@@ -1,36 +1,46 @@
-/** The card bar's groups (MOS-1104): the standing roles' sessions on top,
- *  then every other session, the other agents' and those that run as no
- *  agent alike. Pure, so it runs on the Node runner. */
+/** The card bar's groups (MOS-1104, MOS-1109): the specialists on top (the
+ *  standing roles' sessions, then the other roles' from the role list), then
+ *  development (sessions that run as no agent, or as one the list does not
+ *  name). Pure, so it runs on the Node runner. */
 
-import { sameAgent } from '../../../core/src/roleAgents.js';
+import type { RoleAgent } from '../../../core/src/messages.js';
+import { roleAgentFor, sameAgent } from '../../../core/src/roleAgents.js';
 
 /** A card's group: the bar shows them in this order. */
-export type CardGroupKind = 'standing' | 'development';
+export type CardGroupKind = 'specialists' | 'development';
 
 /** The groups' headings (the desktop column's; the phone row only divides). */
 export const CARD_GROUP_TITLES: Record<CardGroupKind, string> = {
-  standing: 'Standing',
+  specialists: 'Specialists',
   development: 'Development',
 };
 
-/** Where one card goes: its group and, for a standing role's session, that
- *  role's agent, which keeps the role's sessions side by side. */
-export type CardPlace = { group: 'standing'; agent: string } | { group: 'development' };
+/** Where one card goes: its group and, for a role's session, that role's
+ *  agent (which keeps the role's sessions side by side) and whether the role
+ *  is standing (standing roles come first in the group). */
+export type CardPlace =
+  { group: 'specialists'; agent: string; standing: boolean } | { group: 'development' };
 
 /**
- * A session's place from the agent it runs as (`agentSetting`) and the
- * standing roles (`standing`, the roles' agents from standing-agents.conf):
- * a standing role's agent, with or without its plugin, is `standing`; any
- * other agent, or none, is `development`.
+ * A session's place from the agent it runs as (`agentSetting`), the standing
+ * roles (`standing`, the roles' agents from standing-agents.conf) and the role
+ * list (`roles`, config.json `agents`): a standing role's agent, with or
+ * without its plugin, is a standing specialist; another role's agent is a
+ * specialist; any other agent, or none, is `development`.
  */
 export function cardPlaceOf(
   agentSetting: string | undefined,
   standing: readonly string[],
+  roles: readonly RoleAgent[],
 ): CardPlace {
-  const role = agentSetting
-    ? standing.find((agent) => agent === agentSetting || sameAgent(agent, agentSetting))
-    : undefined;
-  return role ? { group: 'standing', agent: role } : { group: 'development' };
+  if (!agentSetting) return { group: 'development' };
+  const standingRole = standing.find(
+    (agent) => agent === agentSetting || sameAgent(agent, agentSetting),
+  );
+  if (standingRole) return { group: 'specialists', agent: standingRole, standing: true };
+  const role = roleAgentFor(roles, agentSetting);
+  if (role) return { group: 'specialists', agent: role.agent, standing: false };
+  return { group: 'development' };
 }
 
 /** One group's cards. */
@@ -40,26 +50,35 @@ export interface CardGroup {
 }
 
 /**
- * The cards in groups, empty groups left out. Within a group the cards keep
- * the shared order, except that a standing role's sessions stay together,
- * where its first one stands.
+ * The cards in groups, empty groups left out. Specialists: the standing
+ * roles' sessions first, then the other roles'. Within each part the cards
+ * keep the shared order, except that a role's sessions stay together, where
+ * its first one stands.
  */
 export function groupCards(
   ids: readonly number[],
   placeOf: (id: number) => CardPlace,
 ): CardGroup[] {
-  const roleCards = new Map<string, number[]>(); // insertion order = each role's first card
+  // Insertion order = each role's first card.
+  const standingCards = new Map<string, number[]>();
+  const roleCards = new Map<string, number[]>();
   const development: number[] = [];
   for (const id of ids) {
     const place = placeOf(id);
-    if (place.group === 'standing') {
-      const cards = roleCards.get(place.agent);
-      if (cards) cards.push(id);
-      else roleCards.set(place.agent, [id]);
-    } else development.push(id);
+    if (place.group === 'development') {
+      development.push(id);
+      continue;
+    }
+    const byRole = place.standing ? standingCards : roleCards;
+    const cards = byRole.get(place.agent);
+    if (cards) cards.push(id);
+    else byRole.set(place.agent, [id]);
   }
   const groups: CardGroup[] = [
-    { kind: 'standing', ids: [...roleCards.values()].flat() },
+    {
+      kind: 'specialists',
+      ids: [...[...standingCards.values()].flat(), ...[...roleCards.values()].flat()],
+    },
     { kind: 'development', ids: development },
   ];
   return groups.filter((group) => group.ids.length > 0);

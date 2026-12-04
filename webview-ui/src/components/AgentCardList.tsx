@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { Fragment, useEffect, useState, useSyncExternalStore } from 'react';
 
+import { roleAgents, subscribeRoleAgents } from '../characters/roleAgents.js';
 import { standingAgents, subscribeStandingSessions } from '../characters/standingSessions.js';
 import { CARD_ACTIVITY_REFRESH_MS, CARD_SCROLL_INTO_VIEW_MARGIN_PX } from '../constants.js';
 import {
@@ -65,9 +66,11 @@ interface AgentCardListProps {
  * The phone lays them out as a row in its bottom bar, the desktop as a column
  * along the office's right edge; that layout is all the two wrappers add.
  *
- * The cards come in groups (cardGroups.ts, MOS-1104): the standing roles'
- * sessions, then every other session, each in the shared order. The column heads each group with a small title, the
- * row divides them with a line. A drag reorders a card within its group.
+ * The cards come in groups (cardGroups.ts, MOS-1104, MOS-1109): the
+ * specialists (the standing roles' sessions, then the other roles'), then
+ * every other session, each in the shared order. The column heads each group
+ * with a small title, the row divides them with a line. A drag reorders a
+ * card within its group.
  */
 export function AgentCardList({
   agentIds,
@@ -89,12 +92,14 @@ export function AgentCardList({
   onMarkDone,
   trailing,
 }: AgentCardListProps) {
-  // Each card's group follows the agent its session runs as and the standing
-  // roles, both of which can arrive or change after the card does.
+  // Each card's group follows the agent its session runs as, the standing
+  // roles and the role list, all of which can arrive or change after the card
+  // does.
   useSyncExternalStore(subscribeAgentSessionInfo, agentSessionInfoVersion);
   const standing = useSyncExternalStore(subscribeStandingSessions, standingAgents);
+  const roles = useSyncExternalStore(subscribeRoleAgents, roleAgents);
   const placeOf = (id: number): CardPlace =>
-    cardPlaceOf(agentSessionInfo(id)?.agentSetting, standing);
+    cardPlaceOf(agentSessionInfo(id)?.agentSetting, standing, roles);
   const grouped = (ids: readonly number[]) => groupCards(ids, placeOf);
 
   const reorder = useCardReorder({

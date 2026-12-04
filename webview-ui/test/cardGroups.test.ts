@@ -4,47 +4,87 @@ import type { CardPlace } from '../src/components/cardGroups.js';
 import { cardPlaceOf, flattenGroups, groupCards } from '../src/components/cardGroups.js';
 
 const STANDING = ['shared-agent-platform:platform', 'mosy-orchestration:project-manager'];
+const ROLES = [
+  { agent: 'shared-agent-platform:platform', name: 'Platform', character: 'Suit' },
+  { agent: 'mosy-orchestration:project-manager', name: 'PM', character: 'Dress' },
+  { agent: 'mosy-orchestration:planner', name: 'Planner', character: 'Aura' },
+  { name: 'Development', character: 'Cat', default: true },
+];
 
 describe('cardPlaceOf', () => {
-  it('a standing role is standing, with or without its plugin', () => {
-    expect(cardPlaceOf('shared-agent-platform:platform', STANDING)).toEqual({
-      group: 'standing',
+  it('a standing role is a standing specialist, with or without its plugin', () => {
+    expect(cardPlaceOf('shared-agent-platform:platform', STANDING, ROLES)).toEqual({
+      group: 'specialists',
       agent: 'shared-agent-platform:platform',
+      standing: true,
     });
-    expect(cardPlaceOf('project-manager', STANDING)).toEqual({
-      group: 'standing',
+    expect(cardPlaceOf('project-manager', STANDING, ROLES)).toEqual({
+      group: 'specialists',
       agent: 'mosy-orchestration:project-manager',
+      standing: true,
     });
   });
 
-  it('any other agent, or none, is development', () => {
-    expect(cardPlaceOf('mosy-orchestration:planner', STANDING)).toEqual({ group: 'development' });
-    expect(cardPlaceOf(undefined, STANDING)).toEqual({ group: 'development' });
+  it('another role from the list is a specialist, not standing (MOS-1109)', () => {
+    expect(cardPlaceOf('mosy-orchestration:planner', STANDING, ROLES)).toEqual({
+      group: 'specialists',
+      agent: 'mosy-orchestration:planner',
+      standing: false,
+    });
+    expect(cardPlaceOf('planner', STANDING, ROLES)).toEqual({
+      group: 'specialists',
+      agent: 'mosy-orchestration:planner',
+      standing: false,
+    });
   });
 
-  it('with no standing list every session is development', () => {
-    expect(cardPlaceOf('shared-agent-platform:platform', [])).toEqual({ group: 'development' });
+  it('an agent the list does not name, or none, is development', () => {
+    expect(cardPlaceOf('Explore', STANDING, ROLES)).toEqual({ group: 'development' });
+    expect(cardPlaceOf(undefined, STANDING, ROLES)).toEqual({ group: 'development' });
+  });
+
+  it('with no standing list a listed role is still a specialist', () => {
+    expect(cardPlaceOf('shared-agent-platform:platform', [], ROLES)).toEqual({
+      group: 'specialists',
+      agent: 'shared-agent-platform:platform',
+      standing: false,
+    });
+    expect(cardPlaceOf('shared-agent-platform:platform', [], [])).toEqual({
+      group: 'development',
+    });
   });
 
   it('the same base name under another plugin is not the role', () => {
-    expect(cardPlaceOf('other-plugin:platform', STANDING)).toEqual({ group: 'development' });
+    expect(cardPlaceOf('other-plugin:platform', STANDING, ROLES)).toEqual({
+      group: 'development',
+    });
   });
 });
 
 describe('groupCards', () => {
   const places: Record<number, CardPlace> = {
     1: { group: 'development' },
-    2: { group: 'standing', agent: 'pm' },
+    2: { group: 'specialists', agent: 'pm', standing: true },
     3: { group: 'development' },
-    4: { group: 'standing', agent: 'platform' },
-    6: { group: 'standing', agent: 'pm' },
+    4: { group: 'specialists', agent: 'platform', standing: true },
+    5: { group: 'specialists', agent: 'planner', standing: false },
+    6: { group: 'specialists', agent: 'pm', standing: true },
+    7: { group: 'specialists', agent: 'seo', standing: false },
+    8: { group: 'specialists', agent: 'planner', standing: false },
   };
   const placeOf = (id: number) => places[id];
 
-  it('standing first, then development, each in the shared order', () => {
+  it('specialists first, then development, each in the shared order', () => {
     expect(groupCards([1, 2, 3, 4, 6], placeOf)).toEqual([
-      { kind: 'standing', ids: [2, 6, 4] },
+      { kind: 'specialists', ids: [2, 6, 4] },
       { kind: 'development', ids: [1, 3] },
+    ]);
+  });
+
+  it("the other roles' sessions follow the standing ones, a role's kept together", () => {
+    expect(groupCards([5, 1, 7, 2, 8, 4], placeOf)).toEqual([
+      { kind: 'specialists', ids: [2, 4, 5, 8, 7] },
+      { kind: 'development', ids: [1] },
     ]);
   });
 
