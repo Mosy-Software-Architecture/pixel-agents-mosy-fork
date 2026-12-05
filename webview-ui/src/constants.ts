@@ -1007,6 +1007,8 @@ export const TICKETS_TICK_MS = 60_000;
 export const TICKET_STRIP_DEFAULT_USER_LABEL = 'You';
 /** The strip folded (remembered per browser). */
 export const TICKET_STRIP_SHUT_KEY = 'pixel-agents.ticketStripShut';
+/** The Done tickets left to clean unfolded (remembered per browser; folded by default). */
+export const TICKET_STRIP_TO_CLEAN_KEY = 'pixel-agents.ticketStripToClean';
 /** Trail faces at 1x, the holder's at 2x (the mug shot's crop side times this). */
 export const TICKET_TRAIL_FACE_ZOOM = 1;
 export const TICKET_HOLDER_FACE_ZOOM = 2;

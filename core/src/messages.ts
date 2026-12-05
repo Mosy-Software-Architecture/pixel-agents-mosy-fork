@@ -604,6 +604,7 @@ export interface TicketsLoaded {
   tickets?: Tickets;
   sessionAgents: Record<string, number>;
   userLabel?: string;
+  code?: CodeState;
 }
 
 export interface Tickets {
@@ -619,6 +620,7 @@ export interface Ticket {
   url: string;
   state?: string;
   stateType?: string;
+  completedAt?: string;
   project?: string;
   holder?: TicketHolder;
   trail: TicketTrailEntry[];
@@ -654,6 +656,61 @@ export interface TicketTrailEntry {
 }
 
 export type TicketToken = 'take' | 'pass' | 'release';
+
+export interface CodeState {
+  source?: string;
+  updatedAt: string;
+  tickets: Record<string, CodeTicket>;
+}
+
+export interface CodeTicket {
+  branches: CodeBranch[];
+  mergeCommit?: CodeMergeCommit;
+  merged?: boolean;
+  registry?: CodeRegistry;
+  attention?: CodeAttention;
+  sessions?: CodeSessions;
+  clean?: boolean;
+  pending?: string[];
+}
+
+export interface CodeBranch {
+  repo: string;
+  name: string;
+  local?: boolean;
+  remote?: boolean;
+  pushed?: boolean;
+  ahead?: number;
+  merged?: boolean;
+  worktree?: string;
+  pr?: CodePullRequest;
+}
+
+export interface CodePullRequest {
+  number?: number;
+  state: CodePullRequestState;
+  url?: string;
+}
+
+export type CodePullRequestState = 'open' | 'draft' | 'merged' | 'closed';
+
+export interface CodeMergeCommit {
+  repo: string;
+  sha: string;
+  subject?: string;
+}
+
+export interface CodeRegistry {
+  status?: string;
+  sessionId?: string;
+}
+
+export type CodeAttention = 'merged-open' | 'done-leftovers';
+
+export interface CodeSessions {
+  done: number;
+  total: number;
+}
 
 export interface ExternalAssetDirectoriesUpdated {
   type: 'externalAssetDirectoriesUpdated';

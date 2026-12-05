@@ -6,7 +6,8 @@
  * The file, version 1:
  *
  *   { version: 1, source?, team?, updatedAt (ISO 8601), tickets: [...] }
- *   ticket: { id, title, url (http(s)), state?, stateType?, project?, holder?: {...} | null,
+ *   ticket: { id, title, url (http(s)), state?, stateType?, completedAt?, project?,
+ *     holder?: {...} | null,
  *     trail: [...] }
  *   holder: { agent, sessionId?, sessionName?, since?, pending?, from?, why?,
  *     conflictWith?: { agent, sessionId? } | null }
@@ -147,6 +148,7 @@ function parseTicket(value: unknown, where: string): Ticket {
     url,
     state: optionalText(value.state),
     stateType: optionalText(value.stateType),
+    completedAt: optionalDate(value.completedAt),
     project: optionalText(value.project),
     holder: parseHolder(value.holder),
     trail,

@@ -413,6 +413,50 @@ export const ICONS = {
     '........',
   ],
   // One box over two, like an org chart: spawning a sub-agent (Agent, Task).
+  // A git branch, its fork to the right: the ticket strip's code icons (MOS-1128).
+  gitBranch: [
+    '##...##.',
+    '##...##.',
+    '.#...#..',
+    '.#..#...',
+    '.#.#....',
+    '.##.....',
+    '##......',
+    '##......',
+  ],
+  // A pull request: a branch with an arrow back into it.
+  pullRequest: [
+    '##..#...',
+    '##.####.',
+    '.#..#..#',
+    '.#.....#',
+    '.#.....#',
+    '.#.....#',
+    '##....##',
+    '##....##',
+  ],
+  // Two lines joining into one: merged into main.
+  merged: [
+    '#.....#.',
+    '#.....#.',
+    '.#...#..',
+    '..#.#...',
+    '...#....',
+    '...#....',
+    '..###...',
+    '...#....',
+  ],
+  // A sparkle: nothing left to clean.
+  clean: [
+    '...#....',
+    '...#....',
+    '.#####..',
+    '...#....',
+    '...#..#.',
+    '.....###',
+    '......#.',
+    '........',
+  ],
   branch: [
     '..####..',
     '..####..',
