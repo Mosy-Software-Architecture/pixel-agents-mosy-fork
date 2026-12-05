@@ -3,12 +3,15 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { CodeStateFileError, parseCodeStateOrThrow } from '../../core/src/codeState.js';
 import type { TicketsLoaded } from '../../core/src/messages.js';
 import { parseTicketsOrThrow, TicketsFileError } from '../../core/src/tickets.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
 import { handleClientMessage } from '../src/clientMessageHandler.js';
 import { FileStateAdapter } from '../src/fileStateAdapter.js';
 import {
+  codeStateFilePath,
+  getCodeState,
   getTickets,
   sessionAgents,
   ticketsFilePath,
@@ -355,5 +358,206 @@ describe('tickets.json on disk', () => {
     expect(handshake(true)).toHaveLength(1);
     expect((handshake(true)[0].tickets as { tickets: unknown[] }).tickets).toHaveLength(1);
     expect(handshake(false)).toEqual([]);
+  });
+});
+
+/** The contract's example (MOS-1127): MOS-1121 merged, its worktree and branch still there. */
+function codeFile(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    version: 1,
+    source: 'git',
+    updatedAt: '2026-12-05T07:00:00Z',
+    tickets: {
+      'MOS-1121': {
+        branches: [
+          {
+            repo: 'pixel-agents-mosy-fork',
+            name: 'mos-1121-franja-tickets',
+            local: true,
+            remote: true,
+            pushed: true,
+            ahead: 0,
+            merged: true,
+            worktree: '_worktrees/pixel-agents-mosy-fork/mos-1121-franja-tickets',
+            pr: null,
+          },
+        ],
+        mergeCommit: { repo: 'pixel-agents-mosy-fork', sha: '36c9ea3', subject: 'Merge: x' },
+        merged: true,
+        registry: { status: 'active', sessionId: 's1' },
+        sessions: { total: 3, done: 2, doneIds: ['a', 'b'] },
+        clean: false,
+        pending: ['worktree', 'branch', 'sessions'],
+        attention: 'merged-open',
+      },
+    },
+    ...overrides,
+  };
+}
+
+describe('parseCodeStateOrThrow', () => {
+  it('reads the contract, dropping nulls and unknown fields', () => {
+    expect(parseCodeStateOrThrow(codeFile())).toEqual({
+      source: 'git',
+      updatedAt: '2026-12-05T07:00:00Z',
+      tickets: {
+        'MOS-1121': {
+          branches: [
+            {
+              repo: 'pixel-agents-mosy-fork',
+              name: 'mos-1121-franja-tickets',
+              local: true,
+              remote: true,
+              pushed: true,
+              ahead: 0,
+              merged: true,
+              worktree: '_worktrees/pixel-agents-mosy-fork/mos-1121-franja-tickets',
+            },
+          ],
+          mergeCommit: { repo: 'pixel-agents-mosy-fork', sha: '36c9ea3', subject: 'Merge: x' },
+          merged: true,
+          registry: { status: 'active', sessionId: 's1' },
+          sessions: { total: 3, done: 2 },
+          clean: false,
+          pending: ['worktree', 'branch', 'sessions'],
+          attention: 'merged-open',
+        },
+      },
+    });
+  });
+
+  it('a ticket with no code: no branches, merged null, nulls everywhere', () => {
+    const code = parseCodeStateOrThrow(
+      codeFile({
+        tickets: {
+          'MOS-9': {
+            branches: [],
+            mergeCommit: null,
+            merged: null,
+            registry: null,
+            sessions: { total: 0, done: 0 },
+            clean: true,
+            pending: [],
+            attention: null,
+          },
+        },
+      }),
+    );
+    expect(code.tickets['MOS-9']).toEqual({
+      branches: [],
+      sessions: { total: 0, done: 0 },
+      clean: true,
+      pending: [],
+    });
+  });
+
+  it('keeps a PR, drops a non-http PR link, an unknown state or attention and a nameless branch', () => {
+    const code = parseCodeStateOrThrow(
+      codeFile({
+        tickets: {
+          'MOS-2': {
+            branches: [
+              {
+                repo: 'propuestas',
+                name: 'mos-2-x',
+                pr: { number: 7, state: 'draft', url: 'javascript:alert(1)' },
+              },
+              { repo: 'propuestas', name: 'mos-2-y', pr: { state: 'weird' } },
+              { repo: 'propuestas' },
+            ],
+            sessions: { total: 1, done: 2 },
+            attention: 'panic',
+          },
+        },
+      }),
+    );
+    expect(code.tickets['MOS-2']).toEqual({
+      branches: [
+        { repo: 'propuestas', name: 'mos-2-x', pr: { number: 7, state: 'draft' } },
+        { repo: 'propuestas', name: 'mos-2-y' },
+      ],
+    });
+  });
+
+  it.each([
+    ['not an object', []],
+    ['another version', codeFile({ version: 2 })],
+    ['no updatedAt', codeFile({ updatedAt: undefined })],
+    ['tickets as a list', codeFile({ tickets: [] })],
+    ['an entry that is not an object', codeFile({ tickets: { 'MOS-1': 3 } })],
+    ['branches that are not a list', codeFile({ tickets: { 'MOS-1': { branches: {} } } })],
+  ])('refuses a file with %s', (_why, value) => {
+    expect(() => parseCodeStateOrThrow(value)).toThrow(CodeStateFileError);
+  });
+
+  it('reads completedAt on a ticket', () => {
+    const tickets = parseTicketsOrThrow(
+      withTicket({ stateType: 'completed', completedAt: '2026-12-04T20:00:00Z' }),
+    );
+    expect(tickets.tickets[0].completedAt).toBe('2026-12-04T20:00:00Z');
+  });
+});
+
+describe('code-state.json on disk', () => {
+  let home: string;
+  let originalHome: string | undefined;
+  let stop: (() => void) | null = null;
+  let store: AgentStateStore;
+  const seen: TicketsLoaded[] = [];
+  const write = (file: string, value: unknown) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+
+  beforeEach(() => {
+    originalHome = process.env.HOME;
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-code-'));
+    process.env.HOME = home;
+    seen.length = 0;
+    store = new AgentStateStore();
+  });
+
+  afterEach(() => {
+    stop?.();
+    stop = null;
+    store.dispose();
+    vi.restoreAllMocks();
+    process.env.HOME = originalHome;
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('goes in the same message; absent or invalid = no code, the tickets stay', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    write(ticketsFilePath(), sampleFile());
+    write(codeStateFilePath(), codeFile({ version: 3 }));
+    expect(getCodeState()).toBeNull();
+    expect(ticketsLoadedMessage(store).code).toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/invalid code-state\.json: version must be 1/),
+    );
+    expect(ticketsLoadedMessage(store).tickets).toBeDefined();
+  });
+
+  it('follows the file: written, replaced by rename, removed', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    write(ticketsFilePath(), sampleFile());
+    stop = watchTickets(store, (message) => seen.push(message), 60_000);
+    const latest = () => seen.at(-1);
+
+    write(codeStateFilePath(), codeFile());
+    await vi.waitFor(() => expect(latest()?.code?.tickets['MOS-1121']?.merged).toBe(true), {
+      timeout: 5000,
+    });
+    expect(latest()?.tickets?.tickets).toHaveLength(1);
+
+    const tmp = `${codeStateFilePath()}.tmp-other`;
+    fs.writeFileSync(tmp, JSON.stringify(codeFile({ source: 'renamed' })));
+    fs.renameSync(tmp, codeStateFilePath());
+    await vi.waitFor(() => expect(latest()?.code?.source).toBe('renamed'), { timeout: 5000 });
+
+    fs.rmSync(codeStateFilePath());
+    await vi.waitFor(() => expect(latest()?.code).toBeUndefined(), { timeout: 5000 });
+    expect(latest()?.tickets).toBeDefined();
   });
 });

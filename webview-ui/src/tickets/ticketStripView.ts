@@ -5,7 +5,14 @@
  * and the tooltip (the hop-by-hop chain). The strip itself is TicketStrip.tsx.
  */
 
-import type { RoleAgent, Ticket, TicketTrailEntry } from '../../../core/src/messages.js';
+import type {
+  CodeAttention,
+  CodeState,
+  CodeTicket,
+  RoleAgent,
+  Ticket,
+  TicketTrailEntry,
+} from '../../../core/src/messages.js';
 import {
   agentBaseName,
   DEFAULT_ROLE_NAME,
@@ -23,9 +30,12 @@ import { TICKET_TITLE_MAX_CHARS, TICKETS_STALE_MS } from '../constants.js';
  * - `stopped`: held by a session the office does not run (closed, or elsewhere);
  * - `pending`: passed to a role that has not taken it yet;
  * - `user`: passed to the user (waits on a decision or an OK);
- * - `trail`: nobody holds it, but a session of its trail runs in the office.
+ * - `trail`: nobody holds it, but a session of its trail runs in the office, or its code
+ *   is already merged;
+ * - `cleanup`: completed (Done of the last few days), with code left to clean.
  */
-export type TicketKind = 'working' | 'conflict' | 'live' | 'stopped' | 'pending' | 'user' | 'trail';
+export type TicketKind =
+  'working' | 'conflict' | 'live' | 'stopped' | 'pending' | 'user' | 'trail' | 'cleanup';
 
 /** The order the groups show in, left to right. */
 const KIND_RANK: Record<TicketKind, number> = {
@@ -36,6 +46,7 @@ const KIND_RANK: Record<TicketKind, number> = {
   pending: 4,
   user: 4,
   trail: 5,
+  cleanup: 6,
 };
 
 /** The role a ticket waits on when passed to the user. */
@@ -73,10 +84,19 @@ export interface StripTicket {
   conflictWith?: StripFace;
   /** When the holder got it, else the trail's last line, else 0 (ms since the epoch). */
   since: number;
+  /** The state of its code (code-state.json), when the script knows the ticket. */
+  code?: CodeTicket;
+  /** What the strip marks: code merged on a ticket still open, or a completed ticket with
+   *  something left to clean (the script's `attention`, never worked out here). */
+  attention?: CodeAttention;
 }
 
 export interface StripModel {
+  /** The open tickets the strip shows, in order. */
   shown: StripTicket[];
+  /** The completed tickets with code left to clean (`cleanup`), newest first: folded
+   *  behind the header's "To clean (N)" so they never crowd out the open ones. */
+  toClean: StripTicket[];
   /** In Progress tickets nobody holds (the folded "No holder (N)"). */
   unheld: Ticket[];
   /** Shown tickets whose holder works now. */
@@ -144,15 +164,28 @@ function timeOf(value: string | undefined): number {
   return Number.isNaN(at) ? 0 : at;
 }
 
-/** What one ticket is in; undefined when it does not show (no holder, no live session). */
+/** A ticket the tracker closed: completed (Done) or canceled. */
+export function isClosed(ticket: Ticket): boolean {
+  return ticket.stateType === 'completed' || ticket.stateType === 'canceled';
+}
+
+/** What one ticket is in; undefined when it does not show (no holder, no live session; a
+ *  closed one unless its code is known and not clean). */
 function kindOf(
   ticket: Ticket,
   faces: readonly StripFace[],
   holder: StripHolder | undefined,
   statusOf: (agentId: number) => string | null,
+  code: CodeTicket | undefined,
 ): TicketKind | undefined {
+  if (isClosed(ticket)) return code?.clean === false ? 'cleanup' : undefined;
   const h = ticket.holder;
-  if (!h || !holder) return faces.some((f) => f.agentId !== undefined) ? 'trail' : undefined;
+  if (!h || !holder) {
+    // Nobody holds it: shown while a session of its trail runs here, or when its code
+    // is already merged and it is still open (something to close).
+    const live = faces.some((f) => f.agentId !== undefined);
+    return live || code?.attention === 'merged-open' ? 'trail' : undefined;
+  }
   if (h.conflictWith) return 'conflict';
   if (roleKey(h.agent) === USER_AGENT) return 'user';
   if (h.pending) return 'pending';
@@ -163,20 +196,24 @@ function kindOf(
 }
 
 /**
- * The strip: the tickets with a holder, and those nobody holds with a session of their
- * trail running in the office; ordered holder working, conflict, holder live, holder
- * stopped, pending (to a role or to the user), then trail-only; within a group, newest
- * `since` first.
+ * The strip: the open tickets with a holder, those nobody holds with a session of their
+ * trail running in the office, and the completed ones whose code is not clean yet
+ * (code-state.json; the sync sends Done tickets of the last 7 days); ordered holder
+ * working, conflict, holder live, holder stopped, pending (to a role or to the user),
+ * trail-only; within a group, newest `since` first. The completed ones go apart, in
+ * `toClean`.
  */
 export function stripModel(
   tickets: readonly Ticket[],
   sessionAgents: Readonly<Record<string, number>>,
   statusOf: (agentId: number) => string | null,
+  codeState?: CodeState,
 ): StripModel {
   const shown: StripTicket[] = [];
   for (const ticket of tickets) {
+    const code = codeState?.tickets[ticket.id];
     const faces = involvedFaces(ticket.trail, sessionAgents);
-    const h = ticket.holder;
+    const h = isClosed(ticket) ? undefined : ticket.holder;
     let holder: StripHolder | undefined;
     let holderIndex: number | undefined;
     if (h) {
@@ -200,7 +237,7 @@ export function stripModel(
         ...(agentId !== undefined ? { agentId } : {}),
       };
     }
-    const kind = kindOf(ticket, faces, holder, statusOf);
+    const kind = kindOf(ticket, faces, holder, statusOf, code);
     if (!kind) continue;
     const conflict = h?.conflictWith;
     shown.push({
@@ -217,15 +254,18 @@ export function stripModel(
             ),
           }
         : {}),
-      since: timeOf(h?.since) || timeOf(ticket.trail.at(-1)?.at),
+      since: timeOf(h?.since) || timeOf(ticket.completedAt) || timeOf(ticket.trail.at(-1)?.at),
+      ...(code ? { code } : {}),
+      ...(code?.attention ? { attention: code.attention } : {}),
     });
   }
   shown.sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || b.since - a.since);
   return {
-    shown,
+    shown: shown.filter((t) => t.kind !== 'cleanup'),
+    toClean: shown.filter((t) => t.kind === 'cleanup'),
     unheld: tickets.filter((t) => t.stateType === 'started' && !t.holder),
     workingCount: shown.filter((t) => t.kind === 'working').length,
-    heldCount: tickets.filter((t) => t.holder).length,
+    heldCount: tickets.filter((t) => t.holder && !isClosed(t)).length,
   };
 }
 
@@ -281,7 +321,134 @@ export function kindLabel(kind: TicketKind, userLabel: string): string {
       return `waits on ${userLabel}`;
     case 'trail':
       return 'no holder';
+    case 'cleanup':
+      return 'done · to clean';
   }
+}
+
+/** What the strip says about the script's `attention`, beside the state label. */
+export function attentionLabel(attention: CodeAttention): string {
+  return attention === 'merged-open' ? 'merged, still open' : 'left to clean';
+}
+
+/** One of a ticket's code icons: which, how it reads (`ok` green, `active` blue, `warn`
+ *  amber, `muted` grey), a number to print beside it, its one-line label, and a link. */
+export interface CodeIcon {
+  icon: 'gitBranch' | 'pullRequest' | 'merged' | 'check' | 'clean';
+  tone: 'ok' | 'active' | 'warn' | 'muted';
+  text?: string;
+  label: string;
+  href?: string;
+}
+
+/**
+ * A ticket's code as small icons, in a fixed order: branch (only while one exists, local
+ * or on origin; amber
+ * when some local branch is not pushed), PR (only in repos that publish by PR, when there
+ * is one), merged (green when everything is in main, amber when it is and the ticket is
+ * still open, grey while not; none without code),
+ * sessions done N/M, and clean (only once nothing is left).
+ */
+export function codeIcons(code: CodeTicket): CodeIcon[] {
+  const icons: CodeIcon[] = [];
+  const { branches } = code;
+  // Only branches that still exist somewhere; one known only from its PR is gone.
+  const existing = branches.filter((b) => b.local === true || b.remote === true);
+  if (existing.length > 0) {
+    const unpushed = existing.some((b) => b.pushed === false);
+    const names = existing.map((b) => `${b.repo}/${b.name}`).join(', ');
+    icons.push({
+      icon: 'gitBranch',
+      tone: unpushed ? 'warn' : 'active',
+      ...(existing.length > 1 ? { text: String(existing.length) } : {}),
+      label: unpushed ? `Branch not pushed: ${names}` : `Branch: ${names}`,
+    });
+  }
+  const pr = branches.find((b) => b.pr)?.pr;
+  if (pr) {
+    const tone = pr.state === 'merged' ? 'ok' : pr.state === 'open' ? 'active' : 'muted';
+    icons.push({
+      icon: 'pullRequest',
+      tone,
+      label: `PR${pr.number !== undefined ? ` #${pr.number}` : ''} ${pr.state}`,
+      ...(pr.url ? { href: pr.url } : {}),
+    });
+  }
+  if (code.merged !== undefined) {
+    // Merged while the ticket is still open: amber, there is something to close.
+    const open = code.attention === 'merged-open';
+    icons.push({
+      icon: 'merged',
+      tone: code.merged ? (open ? 'warn' : 'ok') : 'muted',
+      label: code.merged
+        ? open
+          ? 'Merged into main, ticket still open'
+          : 'Merged into main'
+        : 'Not merged yet',
+    });
+  }
+  if (code.sessions && code.sessions.total > 0) {
+    const { done, total } = code.sessions;
+    icons.push({
+      icon: 'check',
+      tone: done === total ? 'ok' : 'muted',
+      text: `${done}/${total}`,
+      label: `Sessions done: ${done} of ${total}`,
+    });
+  }
+  if (code.clean) icons.push({ icon: 'clean', tone: 'ok', label: 'Clean: nothing left' });
+  return icons;
+}
+
+/** What each `pending` word means in the tooltip. */
+const PENDING_TEXT: Record<string, string> = {
+  unmerged: 'merge',
+  unpushed: 'push',
+  worktree: 'remove the worktree',
+  branch: 'delete the branch',
+  'pr-open': 'close the PR',
+  registry: 'close its feature-flow entry',
+  sessions: 'mark the sessions done',
+};
+
+/** The code's tooltip: each branch (repo, name, where it is, pushed, merged, worktree, PR),
+ *  the merge commit, the sessions, and what is left to be clean. */
+export function codeTooltip(code: CodeTicket): string {
+  const lines: string[] = [];
+  for (const b of code.branches) {
+    const where = [b.local ? 'local' : '', b.remote ? 'origin' : ''].filter(Boolean).join('+');
+    const parts = [`${b.repo} · ${b.name}`];
+    if (where) parts.push(where);
+    else if (b.local === false && b.remote === false) parts.push('deleted');
+    if (b.pushed === false) {
+      parts.push(b.ahead ? `${b.ahead} commit(s) not pushed` : 'not pushed');
+    }
+    if (b.merged !== undefined) parts.push(b.merged ? 'merged' : 'not merged');
+    lines.push(parts.join(' · '));
+    if (b.worktree) lines.push(`  worktree ${b.worktree}`);
+    if (b.pr) {
+      lines.push(
+        `  PR${b.pr.number !== undefined ? ` #${b.pr.number}` : ''} ${b.pr.state}${b.pr.url ? ` ${b.pr.url}` : ''}`,
+      );
+    }
+  }
+  if (code.branches.length === 0) {
+    lines.push(code.mergeCommit ? 'No branch left' : 'No code yet');
+  }
+  if (code.mergeCommit) {
+    const m = code.mergeCommit;
+    lines.push(`Merge: ${m.repo} ${m.sha}${m.subject ? ` ${m.subject}` : ''}`);
+  }
+  if (code.registry?.status === 'parked') lines.push('Parked in feature-flow');
+  if (code.sessions && code.sessions.total > 0) {
+    lines.push(`Sessions done: ${code.sessions.done}/${code.sessions.total}`);
+  }
+  if (code.attention === 'merged-open') lines.push('Merged, but the ticket is still open');
+  if (code.clean) lines.push('Clean');
+  else if (code.pending && code.pending.length > 0) {
+    lines.push(`Left: ${code.pending.map((p) => PENDING_TEXT[p] ?? p).join(', ')}`);
+  }
+  return lines.join('\n');
 }
 
 /** One trail line as the tooltip says it: "planner → platform: install the plugin",

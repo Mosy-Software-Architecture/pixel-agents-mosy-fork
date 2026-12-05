@@ -10,10 +10,19 @@ import assert from 'node:assert/strict';
 
 import { test } from 'vitest';
 
-import type { RoleAgent, Ticket, TicketTrailEntry } from '../../core/src/messages.js';
+import type {
+  CodeState,
+  CodeTicket,
+  RoleAgent,
+  Ticket,
+  TicketTrailEntry,
+} from '../../core/src/messages.js';
 import { TICKETS_STALE_MS } from '../src/constants.js';
 import { currentTickets, handleTicketsMessage } from '../src/tickets/ticketsStore.js';
 import {
+  attentionLabel,
+  codeIcons,
+  codeTooltip,
   cutTitle,
   involvedFaces,
   kindLabel,
@@ -291,4 +300,205 @@ test('the store takes ticketsLoaded only, and none without tickets', () => {
   assert.equal(currentTickets()?.userLabel, 'Moisés');
   handleTicketsMessage({ type: 'ticketsLoaded', sessionAgents: {} });
   assert.equal(currentTickets(), null);
+});
+
+// ── Code icons (MOS-1128) ────────────────────────────────────
+
+const mergedOpen: CodeTicket = {
+  branches: [
+    {
+      repo: 'pixel-agents-mosy-fork',
+      name: 'mos-1121-franja-tickets',
+      local: true,
+      remote: true,
+      pushed: true,
+      merged: true,
+      worktree: '_worktrees/pixel-agents-mosy-fork/mos-1121-franja-tickets',
+    },
+  ],
+  mergeCommit: { repo: 'pixel-agents-mosy-fork', sha: '36c9ea3', subject: 'Merge: strip' },
+  merged: true,
+  sessions: { total: 3, done: 2 },
+  clean: false,
+  pending: ['worktree', 'branch', 'registry'],
+  attention: 'merged-open',
+};
+
+test('code icons: branch, merged, sessions; clean only once nothing is left', () => {
+  assert.deepEqual(
+    codeIcons(mergedOpen).map((i) => [i.icon, i.tone, i.text ?? '']),
+    [
+      ['gitBranch', 'active', ''],
+      ['merged', 'warn', ''],
+      ['check', 'muted', '2/3'],
+    ],
+  );
+  const clean: CodeTicket = {
+    branches: [],
+    mergeCommit: { repo: 'r', sha: 'abc' },
+    merged: true,
+    sessions: { total: 2, done: 2 },
+    clean: true,
+    pending: [],
+  };
+  assert.deepEqual(
+    codeIcons(clean).map((i) => [i.icon, i.tone]),
+    [
+      ['merged', 'ok'],
+      ['check', 'ok'],
+      ['clean', 'ok'],
+    ],
+  );
+  // No code at all: nothing but the sessions.
+  assert.deepEqual(
+    codeIcons({ branches: [], sessions: { total: 1, done: 0 } }).map((i) => i.icon),
+    ['check'],
+  );
+});
+
+test('code icons: a branch known only from its PR is gone, no branch icon', () => {
+  const gone: CodeTicket = {
+    branches: [
+      {
+        repo: 'propuestas',
+        name: 'mos-1095-x',
+        local: false,
+        remote: false,
+        merged: true,
+        pr: { number: 23, state: 'merged', url: 'https://github.com/x/pull/23' },
+      },
+    ],
+    merged: true,
+    clean: false,
+    pending: ['sessions'],
+  };
+  assert.deepEqual(
+    codeIcons(gone).map((i) => i.icon),
+    ['pullRequest', 'merged'],
+  );
+  assert.match(codeTooltip(gone), /propuestas · mos-1095-x · deleted · merged/);
+});
+
+test('code icons: an unpushed branch warns, a PR links, two branches count', () => {
+  const icons = codeIcons({
+    branches: [
+      { repo: 'propuestas', name: 'mos-5-a', local: true, pushed: false, ahead: 2, merged: false },
+      {
+        repo: 'propuestas',
+        name: 'mos-5-b',
+        remote: true,
+        merged: false,
+        pr: { number: 12, state: 'draft', url: 'https://github.com/x/pull/12' },
+      },
+    ],
+    merged: false,
+  });
+  assert.deepEqual(
+    icons.map((i) => [i.icon, i.tone, i.text ?? '', i.href ?? '']),
+    [
+      ['gitBranch', 'warn', '2', ''],
+      ['pullRequest', 'muted', '', 'https://github.com/x/pull/12'],
+      ['merged', 'muted', '', ''],
+    ],
+  );
+  assert.equal(icons[1].label, 'PR #12 draft');
+});
+
+test('the code tooltip: branches, merge, sessions and what is left', () => {
+  assert.equal(
+    codeTooltip(mergedOpen),
+    [
+      'pixel-agents-mosy-fork · mos-1121-franja-tickets · local+origin · merged',
+      '  worktree _worktrees/pixel-agents-mosy-fork/mos-1121-franja-tickets',
+      'Merge: pixel-agents-mosy-fork 36c9ea3 Merge: strip',
+      'Sessions done: 2/3',
+      'Merged, but the ticket is still open',
+      'Left: remove the worktree, delete the branch, close its feature-flow entry',
+    ].join('\n'),
+  );
+});
+
+test('code joins by ticket id; a merged open ticket carries the attention', () => {
+  const t = ticket('MOS-1121', {
+    stateType: 'started',
+    holder: { agent: 'platform', pending: true },
+  });
+  const [item] = stripModel([t], {}, noStatus, {
+    updatedAt: '2026-12-05T07:00:00Z',
+    tickets: { 'MOS-1121': mergedOpen },
+  }).shown;
+  assert.equal(item.code, mergedOpen);
+  assert.equal(item.attention, 'merged-open');
+  assert.equal(attentionLabel('merged-open'), 'merged, still open');
+});
+
+test('Done tickets: shown only while their code is not clean, last, never held', () => {
+  const done = (id: string, extra: Partial<Ticket> = {}) =>
+    ticket(id, {
+      stateType: 'completed',
+      completedAt: '2026-12-04T20:00:00Z',
+      holder: { agent: 'platform', pending: true },
+      trail: [line('development', { sessionId: 'dev' })],
+      ...extra,
+    });
+  const tickets = [
+    done('DIRTY'),
+    done('CLEAN'),
+    done('UNKNOWN'),
+    ticket('OPEN', { holder: { agent: 'platform', pending: true } }),
+  ];
+  const code: CodeState = {
+    updatedAt: '2026-12-05T07:00:00Z',
+    tickets: {
+      DIRTY: { ...mergedOpen, attention: 'done-leftovers' },
+      CLEAN: { branches: [], merged: true, clean: true, pending: [] },
+    },
+  };
+  const model = stripModel(tickets, { dev: 1 }, noStatus, code);
+  assert.deepEqual(
+    model.shown.map((t) => [t.ticket.id, t.kind]),
+    [['OPEN', 'pending']],
+  );
+  assert.deepEqual(
+    model.toClean.map((t) => [t.ticket.id, t.kind]),
+    [['DIRTY', 'cleanup']],
+  );
+  assert.equal(model.toClean[0].holder, undefined);
+  assert.equal(model.heldCount, 1);
+  assert.equal(kindLabel('cleanup', 'You'), 'done · to clean');
+  // Without the code file, no Done ticket shows.
+  assert.deepEqual(
+    stripModel(tickets, {}, noStatus).shown.map((t) => t.ticket.id),
+    ['OPEN'],
+  );
+  assert.deepEqual(stripModel(tickets, {}, noStatus).toClean, []);
+});
+
+test('an open ticket nobody holds shows when its code is already merged', () => {
+  const t = ticket('MOS-1095', { stateType: 'started' });
+  const code: CodeState = {
+    updatedAt: '2026-12-05T07:00:00Z',
+    tickets: { 'MOS-1095': { ...mergedOpen } },
+  };
+  const [item] = stripModel([t], {}, noStatus, code).shown;
+  assert.equal(item.kind, 'trail');
+  assert.equal(item.attention, 'merged-open');
+  assert.deepEqual(stripModel([t], {}, noStatus).shown, []);
+});
+
+test('the store keeps the code state beside the tickets', () => {
+  handleTicketsMessage({
+    type: 'ticketsLoaded',
+    tickets: { updatedAt: '2026-12-04T13:00:00Z', tickets: [] },
+    code: { updatedAt: '2026-12-05T07:00:00Z', tickets: { 'MOS-1121': mergedOpen } },
+    sessionAgents: {},
+  });
+  assert.equal(currentTickets()?.code?.tickets['MOS-1121'], mergedOpen);
+  handleTicketsMessage({
+    type: 'ticketsLoaded',
+    tickets: { updatedAt: '2026-12-04T13:00:00Z', tickets: [] },
+    code: { tickets: [] },
+    sessionAgents: {},
+  });
+  assert.equal(currentTickets()?.code, undefined);
 });

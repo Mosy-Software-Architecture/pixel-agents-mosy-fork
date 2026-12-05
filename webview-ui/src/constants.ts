@@ -998,7 +998,9 @@ export const GOALS_EXPANDED_KEY = 'pixel-agents.goalsExpanded';
 /** A ticket's title is cut to this many characters (the whole of it in the tooltip). */
 export const TICKET_TITLE_MAX_CHARS = 28;
 /** A chip's width in the strip. */
-export const TICKET_CHIP_WIDTH_PX = 240;
+export const TICKET_CHIP_WIDTH_PX = 280;
+/** The code icons on a chip's first row: whole screen pixels per icon pixel (16 px). */
+export const TICKET_CODE_ICON_SCALE = 2;
 /** The data is this old or older: the strip says so (the sync rewrites at least every 15 min). */
 export const TICKETS_STALE_MS = 20 * 60_000;
 /** How often the strip re-reads the clock for that age. */
@@ -1007,6 +1009,8 @@ export const TICKETS_TICK_MS = 60_000;
 export const TICKET_STRIP_DEFAULT_USER_LABEL = 'You';
 /** The strip folded (remembered per browser). */
 export const TICKET_STRIP_SHUT_KEY = 'pixel-agents.ticketStripShut';
+/** The Done tickets left to clean unfolded (remembered per browser; folded by default). */
+export const TICKET_STRIP_TO_CLEAN_KEY = 'pixel-agents.ticketStripToClean';
 /** Trail faces at 1x, the holder's at 2x (the mug shot's crop side times this). */
 export const TICKET_TRAIL_FACE_ZOOM = 1;
 export const TICKET_HOLDER_FACE_ZOOM = 2;

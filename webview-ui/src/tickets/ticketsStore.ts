@@ -7,7 +7,7 @@
 
 import { useSyncExternalStore } from 'react';
 
-import type { Tickets } from '../../../core/src/messages.js';
+import type { CodeState, Tickets } from '../../../core/src/messages.js';
 
 export interface TicketsState {
   tickets: Tickets;
@@ -15,6 +15,8 @@ export interface TicketsState {
   sessionAgents: Readonly<Record<string, number>>;
   /** config.json `ticketStrip.userLabel`, when set. */
   userLabel?: string;
+  /** code-state.json (MOS-1128): each ticket's code, for the icons. None: no icons. */
+  code?: CodeState;
 }
 
 let state: TicketsState | null = null;
@@ -27,6 +29,13 @@ function sessionMapOf(value: unknown): Record<string, number> {
     if (typeof id === 'number' && Number.isInteger(id)) map[session] = id;
   }
   return map;
+}
+
+/** The code state when it has the shape the strip walks (the server validated it). */
+function codeStateOf(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const tickets = (value as { tickets?: unknown }).tickets;
+  return typeof tickets === 'object' && tickets !== null && !Array.isArray(tickets);
 }
 
 /** Take a tickets message (useExtensionMessages). Returns whether it was one. The server
@@ -42,6 +51,7 @@ export function handleTicketsMessage(msg: { type?: unknown; [key: string]: unkno
           ...(typeof msg.userLabel === 'string' && msg.userLabel
             ? { userLabel: msg.userLabel }
             : {}),
+          ...(codeStateOf(msg.code) ? { code: msg.code as CodeState } : {}),
         }
       : null;
   for (const listener of listeners) listener();

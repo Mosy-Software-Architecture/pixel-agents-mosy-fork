@@ -254,6 +254,9 @@ export const GOALS_FILE_NAME = 'goals.json';
 /** Who holds each ticket, in the persistence dir: written by another tool (the toolkit's
  *  ticket-token sync), only read and watched by the office (MOS-1121). */
 export const TICKETS_FILE_NAME = 'tickets.json';
+/** The state of each ticket's code, beside it: written by feature-flow's `code-state`
+ *  script, only read and watched by the office (MOS-1128). */
+export const CODE_STATE_FILE_NAME = 'code-state.json';
 /** Agents coming or going within this long send one `ticketsLoaded`. */
 export const TICKETS_AGENTS_COALESCE_MS = 500;
 /** How often the session → agent map is compared while the office has agents (a

@@ -1146,6 +1146,159 @@ components:
           description: |
             What the strip calls the user a ticket waits on (config.json
             `ticketStrip.userLabel`). Absent: the client's default.
+        code:
+          $ref: '#/components/schemas/CodeState'
+
+    CodeState:
+      description: |
+        ~/.pixel-agents/code-state.json as validated (core/src/codeState.ts
+        `parseCodeStateOrThrow`), written by feature-flow's `code-state`
+        script from git and the worktree registry, never by the office. The
+        strip joins it to `tickets` by ticket id (MOS-1128). Absent: no code
+        icons (the file is absent or does not validate).
+      type: object
+      additionalProperties: false
+      required: [updatedAt, tickets]
+      properties:
+        source:
+          type: string
+        updatedAt:
+          type: string
+          description: When the script last wrote it (ISO 8601 date-time).
+        tickets:
+          type: object
+          description: Ticket id → the state of its code.
+          additionalProperties:
+            $ref: '#/components/schemas/CodeTicket'
+
+    CodeTicket:
+      description: |
+        One ticket's code: its branches, whether every one is merged, how many
+        of its trail's sessions are marked done, and whether nothing is left
+        to clean (`clean`, worked out by the script; `pending` says what is
+        left: unmerged, unpushed, worktree, branch, pr-open, registry; the
+        sessions done are their own field and never count for `clean`).
+        `attention` is the script's flag for what the strip marks: code
+        merged on a ticket still open, or a completed ticket not clean.
+      type: object
+      additionalProperties: false
+      required: [branches]
+      properties:
+        branches:
+          type: array
+          items:
+            $ref: '#/components/schemas/CodeBranch'
+        mergeCommit:
+          $ref: '#/components/schemas/CodeMergeCommit'
+        merged:
+          type: boolean
+          description: |
+            Every branch merged, or no branch and a merge commit naming the
+            ticket. Absent: no branch and no merge commit (no code).
+        registry:
+          $ref: '#/components/schemas/CodeRegistry'
+        attention:
+          $ref: '#/components/schemas/CodeAttention'
+        sessions:
+          $ref: '#/components/schemas/CodeSessions'
+        clean:
+          type: boolean
+        pending:
+          type: array
+          items:
+            type: string
+
+    CodeBranch:
+      description: One branch of the ticket in one repo of the workspace.
+      type: object
+      additionalProperties: false
+      required: [repo, name]
+      properties:
+        repo:
+          type: string
+        name:
+          type: string
+        local:
+          type: boolean
+          description: The branch exists in the local repo.
+        remote:
+          type: boolean
+          description: The branch exists on origin.
+        pushed:
+          type: boolean
+          description: |
+            The local tip is on origin (false: not pushed, or commits ahead).
+            Absent with no local branch.
+        ahead:
+          type: integer
+          description: Local commits not on origin.
+        merged:
+          type: boolean
+          description: Its tip (local, else origin's) is in origin/main.
+        worktree:
+          type: string
+          description: The worktree's path, workspace-relative, while one exists.
+        pr:
+          $ref: '#/components/schemas/CodePullRequest'
+
+    CodePullRequest:
+      description: The branch's pull request, only in repos that publish by draft PR.
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        number:
+          type: integer
+        state:
+          $ref: '#/components/schemas/CodePullRequestState'
+        url:
+          type: string
+
+    CodePullRequestState:
+      type: string
+      enum: [open, draft, merged, closed]
+
+    CodeMergeCommit:
+      description: The newest origin/main commit naming the ticket id.
+      type: object
+      additionalProperties: false
+      required: [repo, sha]
+      properties:
+        repo:
+          type: string
+        sha:
+          type: string
+        subject:
+          type: string
+
+    CodeRegistry:
+      description: The ticket's entry in feature-flow's worktree registry.
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+        sessionId:
+          type: string
+
+    CodeAttention:
+      description: |
+        `merged-open`: the code is merged and the ticket is still open.
+        `done-leftovers`: the ticket is completed and something is left to
+        clean.
+      type: string
+      enum: [merged-open, done-leftovers]
+
+    CodeSessions:
+      description: The trail's sessions, and how many are marked done.
+      type: object
+      additionalProperties: false
+      required: [done, total]
+      properties:
+        done:
+          type: integer
+        total:
+          type: integer
 
     Tickets:
       description: |
@@ -1184,7 +1337,13 @@ components:
           type: string
         stateType:
           type: string
-          description: The tracker's state type (`started` = In Progress).
+          description: |
+            The tracker's state type (`started` = In Progress; `completed` for
+            a Done ticket of the last 7 days, sent only so the strip can show
+            one with code left to clean).
+        completedAt:
+          type: string
+          description: When it was completed (ISO 8601), for a completed one.
         project:
           type: string
         holder:

@@ -11,14 +11,20 @@ import { PixelText } from '../components/ui/PixelText.js';
 import {
   MUGSHOT_CROP_SIDE_PX,
   TICKET_CHIP_WIDTH_PX,
+  TICKET_CODE_ICON_SCALE,
   TICKET_HOLDER_FACE_ZOOM,
   TICKET_STRIP_DEFAULT_USER_LABEL,
   TICKET_STRIP_SHUT_KEY,
+  TICKET_STRIP_TO_CLEAN_KEY,
   TICKET_TRAIL_FACE_ZOOM,
   TICKETS_TICK_MS,
 } from '../constants.js';
 import { useTickets } from './ticketsStore.js';
 import {
+  attentionLabel,
+  type CodeIcon,
+  codeIcons,
+  codeTooltip,
   cutTitle,
   isUser,
   kindLabel,
@@ -48,20 +54,30 @@ const KIND_COLOR: Record<TicketKind, string> = {
   pending: 'var(--color-warning)',
   user: 'var(--color-accent)',
   trail: 'var(--color-border)',
+  cleanup: 'var(--color-warning)',
 };
 
-function readShut(): boolean {
+/** A code icon's colour, by its tone. */
+const TONE_CLASS: Record<CodeIcon['tone'], string> = {
+  ok: 'text-status-success',
+  active: 'text-accent-bright',
+  warn: 'text-warning',
+  muted: 'text-text-muted',
+};
+
+/** A flag remembered per browser ('1' or nothing). */
+function readFlag(key: string): boolean {
   try {
-    return localStorage.getItem(TICKET_STRIP_SHUT_KEY) === '1';
+    return localStorage.getItem(key) === '1';
   } catch {
     return false;
   }
 }
 
-function writeShut(shut: boolean): void {
+function writeFlag(key: string, on: boolean): void {
   try {
-    if (shut) localStorage.setItem(TICKET_STRIP_SHUT_KEY, '1');
-    else localStorage.removeItem(TICKET_STRIP_SHUT_KEY);
+    if (on) localStorage.setItem(key, '1');
+    else localStorage.removeItem(key);
   } catch {
     // Not remembered; it still works for this page.
   }
@@ -197,6 +213,11 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
   const holderWorking =
     holder?.agentId !== undefined && ctx.statusFor(holder.agentId) === 'working';
   const since = item.since ? formatAt(item.since) : '';
+  const { code, attention } = item;
+  // Code merged on a ticket still open: the state says so too, in amber.
+  const mergedOpen = attention === 'merged-open';
+  const pillColor = mergedOpen ? 'var(--color-warning)' : color;
+  const pillText = kindLabel(kind, ctx.userLabel);
   return (
     <li
       className="shrink-0 box-border flex flex-col gap-4 p-6 bg-bg-dark border-2 shadow-pixel min-w-0"
@@ -204,35 +225,49 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
         width: TICKET_CHIP_WIDTH_PX,
         borderColor: color,
         borderStyle: kind === 'pending' ? 'dashed' : 'solid',
+        // Code merged on an open ticket, or a Done one left to clean: it stands out.
+        ...(attention ? { outline: '2px solid var(--color-warning)', outlineOffset: 2 } : {}),
       }}
       title={chain}
       data-testid="ticket-chip"
       data-ticket-id={ticket.id}
       data-kind={kind}
+      data-attention={attention}
     >
-      <a
-        href={ticket.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex flex-col gap-2 no-underline text-text hover:text-accent-bright min-w-0"
-        data-testid="ticket-link"
-      >
-        <span className="flex items-center gap-6">
-          <span className="text-xs text-accent-bright">
-            <PixelText text={ticket.id} />
-          </span>
-          <span
-            className="ml-auto text-2xs px-4 whitespace-nowrap"
-            style={{ color, border: `1px solid ${color}` }}
-            data-testid="ticket-kind"
-          >
-            {kindLabel(kind, ctx.userLabel)}
-          </span>
-        </span>
-        <span className="text-sm whitespace-nowrap overflow-hidden" data-testid="ticket-title">
+      {/* First row: the id (a link to the ticket) and the code icons (MOS-1128), alone so
+          they always fit. Second row: the title, cut with an ellipsis, and the state, which
+          keeps its whole width at any length. */}
+      <span className="flex items-center gap-6 min-w-0">
+        <a
+          href={ticket.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="shrink-0 text-xs text-accent-bright no-underline hover:text-text"
+          data-testid="ticket-link"
+        >
+          <PixelText text={ticket.id} />
+        </a>
+        {code && <CodeIcons code={code} />}
+      </span>
+      <span className="flex items-center gap-6 min-w-0">
+        <a
+          href={ticket.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex-1 min-w-0 text-sm whitespace-nowrap overflow-hidden text-ellipsis no-underline text-text hover:text-accent-bright"
+          data-testid="ticket-title"
+        >
           {cutTitle(ticket.title)}
+        </a>
+        <span
+          className="shrink-0 text-2xs px-4 whitespace-nowrap"
+          style={{ color: pillColor, border: `1px solid ${pillColor}` }}
+          title={mergedOpen ? attentionLabel(attention) : undefined}
+          data-testid="ticket-kind"
+        >
+          {pillText}
         </span>
-      </a>
+      </span>
       {/* The agents involved, once each, in the order they first appeared; the holder's
           face ringed and larger where it falls. The chain is the chip's tooltip. */}
       <span className="flex items-center gap-4 min-h-0" data-testid="ticket-faces">
@@ -280,6 +315,47 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
   );
 }
 
+/** The ticket's code as icons on the chip's first row, its detail in their tooltip; the
+ *  PR icon links to the PR. */
+function CodeIcons({ code }: { code: NonNullable<StripTicket['code']> }) {
+  const icons = codeIcons(code);
+  if (icons.length === 0) return null;
+  return (
+    <span
+      className="flex items-center gap-4 min-w-0"
+      title={codeTooltip(code)}
+      data-testid="ticket-code"
+    >
+      {icons.map((icon) => (
+        <CodeIconView key={icon.icon} icon={icon} />
+      ))}
+    </span>
+  );
+}
+
+function CodeIconView({ icon }: { icon: CodeIcon }) {
+  const body = (
+    <>
+      <PixelIcon name={icon.icon} scale={TICKET_CODE_ICON_SCALE} />
+      {icon.text && <PixelText text={icon.text} smaller className="text-2xs" />}
+    </>
+  );
+  const common = {
+    className: `flex shrink-0 items-center gap-1 ${TONE_CLASS[icon.tone]}`,
+    'aria-label': icon.label,
+    'data-testid': 'ticket-code-icon',
+    'data-icon': icon.icon,
+    'data-tone': icon.tone,
+  };
+  return icon.href ? (
+    <a {...common} href={icon.href} target="_blank" rel="noopener noreferrer">
+      {body}
+    </a>
+  ) : (
+    <span {...common}>{body}</span>
+  );
+}
+
 /** The folded counter's list: In Progress tickets nobody holds. */
 function UnheldList({ tickets }: { tickets: readonly Ticket[] }) {
   return (
@@ -318,12 +394,13 @@ export function TicketStrip({ statusFor, getAppearance, onFocusAgent }: TicketSt
   const data = useTickets();
   const roles = useSyncExternalStore(subscribeRoleAgents, roleAgents);
   const cast = useCast();
-  const [shut, setShut] = useState(readShut);
+  const [shut, setShut] = useState(() => readFlag(TICKET_STRIP_SHUT_KEY));
   const [unheldOpen, setUnheldOpen] = useState(false);
+  const [toCleanOpen, setToCleanOpen] = useState(() => readFlag(TICKET_STRIP_TO_CLEAN_KEY));
   const now = useNow(TICKETS_TICK_MS, data?.tickets.updatedAt ?? '');
   if (!data) return null;
   const userLabel = data.userLabel ?? TICKET_STRIP_DEFAULT_USER_LABEL;
-  const model = stripModel(data.tickets.tickets, data.sessionAgents, statusFor);
+  const model = stripModel(data.tickets.tickets, data.sessionAgents, statusFor, data.code);
   const stale = staleText(data.tickets.updatedAt, now);
   const ctx: FaceContext = {
     roles,
@@ -334,9 +411,14 @@ export function TicketStrip({ statusFor, getAppearance, onFocusAgent }: TicketSt
     onFocusAgent,
   };
   const toggleShut = () => {
-    writeShut(!shut);
+    writeFlag(TICKET_STRIP_SHUT_KEY, !shut);
     setShut(!shut);
   };
+  const toggleToClean = () => {
+    writeFlag(TICKET_STRIP_TO_CLEAN_KEY, !toCleanOpen);
+    setToCleanOpen(!toCleanOpen);
+  };
+  const chips = toCleanOpen ? [...model.shown, ...model.toClean] : model.shown;
   return (
     <section
       aria-label="Tickets"
@@ -369,6 +451,18 @@ export function TicketStrip({ statusFor, getAppearance, onFocusAgent }: TicketSt
             No holder (<PixelText text={`${model.unheld.length}`} smaller />)
           </button>
         )}
+        {model.toClean.length > 0 && (
+          <button
+            type="button"
+            className="text-2xs bg-btn-bg border-0 shadow-pixel px-6 py-1 cursor-pointer text-warning hover:bg-btn-hover"
+            aria-expanded={toCleanOpen}
+            title="Done tickets of the last 7 days with code or sessions left to clean"
+            data-testid="ticket-to-clean"
+            onClick={toggleToClean}
+          >
+            To clean (<PixelText text={`${model.toClean.length}`} smaller />)
+          </button>
+        )}
         {stale && (
           <span
             className="text-2xs"
@@ -391,9 +485,9 @@ export function TicketStrip({ statusFor, getAppearance, onFocusAgent }: TicketSt
         </button>
       </header>
       {!shut && unheldOpen && model.unheld.length > 0 && <UnheldList tickets={model.unheld} />}
-      {!shut && model.shown.length > 0 && (
+      {!shut && chips.length > 0 && (
         <ul className="list-none m-0 p-0 pb-2 flex gap-8 overflow-x-auto" data-testid="ticket-list">
-          {model.shown.map((item) => (
+          {chips.map((item) => (
             <TicketChip key={item.ticket.id} item={item} ctx={ctx} />
           ))}
         </ul>
