@@ -30,6 +30,7 @@ import {
   rolePalette,
   staleText,
   stripModel,
+  sumCode,
   ticketChainText,
   trailLineText,
 } from '../src/tickets/ticketStripView.js';
@@ -501,4 +502,179 @@ test('the store keeps the code state beside the tickets', () => {
     sessionAgents: {},
   });
   assert.equal(currentTickets()?.code, undefined);
+});
+
+// ── Ticket groups (MOS-1136) ─────────────────────────────────
+
+test('a parent with no lines of its own and its sub-tickets are one group card', () => {
+  const parent = ticket('MOS-1134', {
+    stateType: 'unstarted',
+    children: { ids: ['MOS-1135', 'MOS-1136', 'MOS-1137'], total: 3, done: 1 },
+  });
+  const subs = [
+    ticket('MOS-1135', {
+      parent: 'MOS-1134',
+      stateType: 'completed',
+      trail: [line('development', { sessionId: 'a', at: '2026-12-05T08:00:00Z' })],
+    }),
+    ticket('MOS-1136', {
+      parent: 'MOS-1134',
+      stateType: 'started',
+      holder: { agent: 'development', sessionId: 'b', since: '2026-12-05T09:00:00Z' },
+      trail: [
+        line('platform', { sessionId: 'p', at: '2026-12-05T07:00:00Z' }),
+        line('development', { sessionId: 'b', at: '2026-12-05T09:00:00Z', token: 'take' }),
+      ],
+    }),
+  ];
+  const model = stripModel([parent, ...subs], { b: 4 }, (id) => (id === 4 ? 'working' : null));
+  assert.deepEqual(
+    model.shown.map((t) => t.ticket.id),
+    ['MOS-1134'],
+  );
+  const [card] = model.shown;
+  assert.equal(card.kind, 'working');
+  assert.deepEqual(
+    card.faces.map((f) => f.agent),
+    ['platform', 'development'],
+  );
+  assert.equal(card.holderIndex, 1);
+  assert.equal(card.holder?.agentId, 4);
+  assert.deepEqual(
+    card.group?.rows.map((r) => [r.id, r.segment, r.label]),
+    [
+      ['MOS-1135', 'done', 'done'],
+      ['MOS-1136', 'wip', 'working'],
+      ['MOS-1137', 'todo', 'open'],
+    ],
+  );
+  assert.equal(card.group?.rows[2].item, undefined);
+  assert.equal(card.group?.total, 3);
+  assert.equal(card.group?.done, 1);
+  assert.equal(model.workingCount, 1);
+  // The parent with no holder is not counted as an In Progress ticket nobody holds.
+  assert.deepEqual(model.unheld, []);
+});
+
+test('ids absent from the file: the tracker done count marks them done first', () => {
+  const parent = ticket('P', {
+    stateType: 'started',
+    holder: { agent: 'platform', pending: true },
+    children: { ids: ['S1', 'S2', 'S3'], total: 3, done: 2 },
+  });
+  const s3 = ticket('S3', { parent: 'P', stateType: 'started' });
+  const [card] = stripModel([parent, s3], {}, noStatus).shown;
+  assert.deepEqual(card.group?.progress, ['done', 'done', 'todo']);
+});
+
+test('groups order like tickets, by the member that ranks first', () => {
+  const tickets = [
+    ticket('LOOSE', {
+      holder: { agent: 'platform', pending: true, since: '2026-12-05T10:00:00Z' },
+    }),
+    ticket('G', { children: { ids: ['G1'], total: 1, done: 0 } }),
+    ticket('G1', { parent: 'G', holder: { agent: 'development', sessionId: 'x' } }),
+  ];
+  const model = stripModel(tickets, { x: 1 }, () => 'idle');
+  assert.deepEqual(
+    model.shown.map((t) => [t.ticket.id, t.kind, Boolean(t.group)]),
+    [
+      ['G', 'live', true],
+      ['LOOSE', 'pending', false],
+    ],
+  );
+});
+
+test('a completed group goes to To clean while a member is not clean, else it hides', () => {
+  const parent = ticket('MOS-1105', {
+    stateType: 'completed',
+    children: { ids: ['MOS-1118', 'MOS-1121'], total: 2, done: 2 },
+  });
+  const subs = [
+    ticket('MOS-1118', { parent: 'MOS-1105', stateType: 'completed' }),
+    ticket('MOS-1121', { parent: 'MOS-1105', stateType: 'completed' }),
+  ];
+  const code = (clean: boolean): CodeState => ({
+    updatedAt: '2026-12-05T07:00:00Z',
+    tickets: {
+      'MOS-1118': { branches: [], merged: true, clean: true, pending: [] },
+      'MOS-1121': { branches: [], merged: true, clean, pending: clean ? [] : ['branch'] },
+    },
+  });
+  const dirty = stripModel([parent, ...subs], {}, noStatus, code(false));
+  assert.deepEqual(dirty.shown, []);
+  assert.deepEqual(
+    dirty.toClean.map((t) => [t.ticket.id, t.kind]),
+    [['MOS-1105', 'cleanup']],
+  );
+  assert.deepEqual(
+    dirty.toClean[0].group?.rows.map((r) => [r.id, r.segment]),
+    [
+      ['MOS-1118', 'done'],
+      ['MOS-1121', 'attn'],
+    ],
+  );
+  const clean = stripModel([parent, ...subs], {}, noStatus, code(true));
+  assert.deepEqual([...clean.shown, ...clean.toClean], []);
+});
+
+test('one level: a sub-ticket that has its own sub-tickets stays a row, theirs go loose', () => {
+  const tickets = [
+    ticket('TOP', {
+      holder: { agent: 'platform', pending: true },
+      children: { ids: ['MID'], total: 1, done: 0 },
+    }),
+    ticket('MID', { parent: 'TOP', children: { ids: ['LOW'], total: 1, done: 0 } }),
+    ticket('LOW', { parent: 'MID', holder: { agent: 'planner', pending: true } }),
+  ];
+  const model = stripModel(tickets, {}, noStatus);
+  assert.deepEqual(
+    model.shown.map((t) => [t.ticket.id, Boolean(t.group)]),
+    [
+      ['TOP', true],
+      ['LOW', false],
+    ],
+  );
+  assert.deepEqual(
+    model.shown[0].group?.rows.map((r) => r.id),
+    ['MID'],
+  );
+});
+
+test('a sub-ticket whose parent is not in the file is a loose ticket', () => {
+  const t = ticket('S', { parent: 'GONE', holder: { agent: 'platform', pending: true } });
+  const model = stripModel([t], {}, noStatus);
+  assert.deepEqual(
+    model.shown.map((x) => [x.ticket.id, Boolean(x.group)]),
+    [['S', false]],
+  );
+});
+
+test('the group code is the sum of its members', () => {
+  const summed = sumCode([
+    {
+      branches: [{ repo: 'r', name: 'a', local: true, pushed: false }],
+      merged: false,
+      sessions: { total: 2, done: 1 },
+      clean: false,
+      pending: ['unpushed'],
+    },
+    {
+      branches: [],
+      merged: true,
+      sessions: { total: 1, done: 1 },
+      clean: true,
+      pending: [],
+      attention: 'merged-open',
+    },
+  ]);
+  assert.deepEqual(summed, {
+    branches: [{ repo: 'r', name: 'a', local: true, pushed: false }],
+    merged: false,
+    sessions: { total: 3, done: 2 },
+    clean: false,
+    pending: ['unpushed'],
+    attention: 'merged-open',
+  });
+  assert.equal(sumCode([]), undefined);
 });

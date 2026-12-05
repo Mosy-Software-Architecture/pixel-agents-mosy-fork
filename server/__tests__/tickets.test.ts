@@ -176,6 +176,46 @@ describe('parseTicketsOrThrow', () => {
     expect(ticket.trail).toEqual([{ agent: 'planner' }]);
   });
 
+  it('reads parent and children; children with more done than total are dropped', () => {
+    const tickets = parseTicketsOrThrow(
+      sampleFile({
+        tickets: [
+          {
+            id: 'MOS-1134',
+            title: 'Grupos',
+            url: 'https://linear.app/x',
+            trail: [],
+            holder: null,
+            parent: null,
+            children: { ids: ['MOS-1135', 'MOS-1136', 7], total: 3, done: 1 },
+          },
+          {
+            id: 'MOS-1135',
+            title: 'S',
+            url: 'https://linear.app/y',
+            trail: [],
+            parent: 'MOS-1134',
+          },
+          {
+            id: 'MOS-9',
+            title: 'Bad',
+            url: 'https://linear.app/z',
+            trail: [],
+            children: { ids: ['MOS-10'], total: 1, done: 2 },
+          },
+        ],
+      }),
+    );
+    expect(tickets.tickets[0].children).toEqual({
+      ids: ['MOS-1135', 'MOS-1136'],
+      total: 3,
+      done: 1,
+    });
+    expect(tickets.tickets[0].parent).toBeUndefined();
+    expect(tickets.tickets[1].parent).toBe('MOS-1134');
+    expect(tickets.tickets[2].children).toBeUndefined();
+  });
+
   it('a holder without an agent counts as none', () => {
     expect(parseTicketsOrThrow(withTicket({ holder: { pending: true } })).tickets[0].holder).toBe(
       undefined,

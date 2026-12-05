@@ -7,7 +7,7 @@
  *
  *   { version: 1, source?, team?, updatedAt (ISO 8601), tickets: [...] }
  *   ticket: { id, title, url (http(s)), state?, stateType?, completedAt?, project?,
- *     holder?: {...} | null,
+ *     parent?: id | null, children?: { ids, total, done } | null, holder?: {...} | null,
  *     trail: [...] }
  *   holder: { agent, sessionId?, sessionName?, since?, pending?, from?, why?,
  *     conflictWith?: { agent, sessionId? } | null }
@@ -22,6 +22,7 @@
 import { isRecord } from './isRecord.js';
 import type {
   Ticket,
+  TicketChildren,
   TicketConflict,
   TicketHolder,
   Tickets,
@@ -37,6 +38,8 @@ export const TICKETS_FILE_VERSION = 1;
 export const MAX_TICKETS = 200;
 /** The newest this many trail entries are kept (the writer keeps 12). */
 export const MAX_TICKET_TRAIL = 20;
+/** At most this many sub-ticket ids are kept per parent. */
+export const MAX_TICKET_CHILDREN = 50;
 const MAX_TEXT_CHARS = 300;
 const MAX_URL_CHARS = 2048;
 const TOKENS: readonly TicketToken[] = ['take', 'pass', 'release'];
@@ -108,6 +111,22 @@ function parseHolder(value: unknown): TicketHolder | undefined {
   });
 }
 
+/** A parent's sub-tickets, or undefined when absent or not of this shape. */
+function parseChildren(value: unknown): TicketChildren | undefined {
+  if (!isRecord(value) || !Array.isArray(value.ids)) return undefined;
+  const ids = value.ids
+    .map(optionalText)
+    .filter((id): id is string => id !== undefined)
+    .slice(0, MAX_TICKET_CHILDREN);
+  const total = value.total;
+  const done = value.done;
+  if (typeof total !== 'number' || !Number.isInteger(total) || total < 0) return undefined;
+  if (typeof done !== 'number' || !Number.isInteger(done) || done < 0 || done > total) {
+    return undefined;
+  }
+  return { ids, total, done };
+}
+
 /** A trail entry, or undefined when it names no agent (left out of the trail). */
 function parseTrailEntry(value: unknown): TicketTrailEntry | undefined {
   if (!isRecord(value)) return undefined;
@@ -149,6 +168,8 @@ function parseTicket(value: unknown, where: string): Ticket {
     state: optionalText(value.state),
     stateType: optionalText(value.stateType),
     completedAt: optionalDate(value.completedAt),
+    parent: optionalText(value.parent),
+    children: parseChildren(value.children),
     project: optionalText(value.project),
     holder: parseHolder(value.holder),
     trail,

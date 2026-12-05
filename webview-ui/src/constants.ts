@@ -1001,6 +1001,15 @@ export const TICKET_TITLE_MAX_CHARS = 28;
 export const TICKET_CHIP_WIDTH_PX = 280;
 /** The code icons on a chip's first row: whole screen pixels per icon pixel (16 px). */
 export const TICKET_CODE_ICON_SCALE = 2;
+/** A parent with its sub-tickets (MOS-1136): the group card's width, its progress bar's
+ *  height, and each sub-ticket row's columns (id, icons, title, state, holder). */
+export const TICKET_GROUP_WIDTH_PX = 600;
+export const TICKET_GROUP_PROGRESS_HEIGHT_PX = 5;
+/** A group card shows about five sub-ticket rows, then scrolls them. */
+export const TICKET_GROUP_ROWS_MAX_HEIGHT_PX = 140;
+/** The strip takes at most this share of the office region's height, then scrolls. */
+export const TICKET_STRIP_MAX_HEIGHT = '50%';
+export const TICKET_GROUP_ROW_COLUMNS = '78px 84px minmax(0, 1fr) 110px 24px';
 /** The data is this old or older: the strip says so (the sync rewrites at least every 15 min). */
 export const TICKETS_STALE_MS = 20 * 60_000;
 /** How often the strip re-reads the clock for that age. */
