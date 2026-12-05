@@ -998,7 +998,9 @@ export const GOALS_EXPANDED_KEY = 'pixel-agents.goalsExpanded';
 /** A ticket's title is cut to this many characters (the whole of it in the tooltip). */
 export const TICKET_TITLE_MAX_CHARS = 28;
 /** A chip's width in the strip. */
-export const TICKET_CHIP_WIDTH_PX = 240;
+export const TICKET_CHIP_WIDTH_PX = 280;
+/** The code icons on a chip's first row: whole screen pixels per icon pixel (16 px). */
+export const TICKET_CODE_ICON_SCALE = 2;
 /** The data is this old or older: the strip says so (the sync rewrites at least every 15 min). */
 export const TICKETS_STALE_MS = 20 * 60_000;
 /** How often the strip re-reads the clock for that age. */

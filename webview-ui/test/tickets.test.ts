@@ -329,7 +329,7 @@ test('code icons: branch, merged, sessions; clean only once nothing is left', ()
     codeIcons(mergedOpen).map((i) => [i.icon, i.tone, i.text ?? '']),
     [
       ['gitBranch', 'active', ''],
-      ['merged', 'ok', ''],
+      ['merged', 'warn', ''],
       ['check', 'muted', '2/3'],
     ],
   );
@@ -412,6 +412,7 @@ test('the code tooltip: branches, merge, sessions and what is left', () => {
       '  worktree _worktrees/pixel-agents-mosy-fork/mos-1121-franja-tickets',
       'Merge: pixel-agents-mosy-fork 36c9ea3 Merge: strip',
       'Sessions done: 2/3',
+      'Merged, but the ticket is still open',
       'Left: remove the worktree, delete the branch, close its feature-flow entry',
     ].join('\n'),
   );

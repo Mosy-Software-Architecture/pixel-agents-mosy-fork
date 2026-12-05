@@ -11,6 +11,7 @@ import { PixelText } from '../components/ui/PixelText.js';
 import {
   MUGSHOT_CROP_SIDE_PX,
   TICKET_CHIP_WIDTH_PX,
+  TICKET_CODE_ICON_SCALE,
   TICKET_HOLDER_FACE_ZOOM,
   TICKET_STRIP_DEFAULT_USER_LABEL,
   TICKET_STRIP_SHUT_KEY,
@@ -213,6 +214,10 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
     holder?.agentId !== undefined && ctx.statusFor(holder.agentId) === 'working';
   const since = item.since ? formatAt(item.since) : '';
   const { code, attention } = item;
+  // Code merged on a ticket still open: the state says so too, in amber.
+  const mergedOpen = attention === 'merged-open';
+  const pillColor = mergedOpen ? 'var(--color-warning)' : color;
+  const pillText = kindLabel(kind, ctx.userLabel);
   return (
     <li
       className="shrink-0 box-border flex flex-col gap-4 p-6 bg-bg-dark border-2 shadow-pixel min-w-0"
@@ -229,30 +234,36 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
       data-kind={kind}
       data-attention={attention}
     >
+      {/* First row: the id (a link to the ticket), the code icons (MOS-1128) and the state. */}
+      <span className="flex items-center gap-6 min-w-0">
+        <a
+          href={ticket.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="shrink-0 text-xs text-accent-bright no-underline hover:text-text"
+          data-testid="ticket-link"
+        >
+          <PixelText text={ticket.id} />
+        </a>
+        {code && <CodeIcons code={code} />}
+        <span
+          className="ml-auto shrink-0 text-2xs px-4 whitespace-nowrap"
+          style={{ color: pillColor, border: `1px solid ${pillColor}` }}
+          title={mergedOpen ? attentionLabel(attention) : undefined}
+          data-testid="ticket-kind"
+        >
+          {pillText}
+        </span>
+      </span>
       <a
         href={ticket.url}
         target="_blank"
         rel="noopener noreferrer"
-        className="flex flex-col gap-2 no-underline text-text hover:text-accent-bright min-w-0"
-        data-testid="ticket-link"
+        className="text-sm whitespace-nowrap overflow-hidden no-underline text-text hover:text-accent-bright"
+        data-testid="ticket-title"
       >
-        <span className="flex items-center gap-6">
-          <span className="text-xs text-accent-bright">
-            <PixelText text={ticket.id} />
-          </span>
-          <span
-            className="ml-auto text-2xs px-4 whitespace-nowrap"
-            style={{ color, border: `1px solid ${color}` }}
-            data-testid="ticket-kind"
-          >
-            {kindLabel(kind, ctx.userLabel)}
-          </span>
-        </span>
-        <span className="text-sm whitespace-nowrap overflow-hidden" data-testid="ticket-title">
-          {cutTitle(ticket.title)}
-        </span>
+        {cutTitle(ticket.title)}
       </a>
-      {code && <CodeRow code={code} attention={kind === 'cleanup' ? undefined : attention} />}
       {/* The agents involved, once each, in the order they first appeared; the holder's
           face ringed and larger where it falls. The chain is the chip's tooltip. */}
       <span className="flex items-center gap-4 min-h-0" data-testid="ticket-faces">
@@ -300,35 +311,20 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
   );
 }
 
-/** The ticket's code as small icons, its detail in the row's tooltip; the PR icon links
- *  to the PR. `attention` adds its warning label at the row's end. */
-function CodeRow({
-  code,
-  attention,
-}: {
-  code: NonNullable<StripTicket['code']>;
-  attention?: StripTicket['attention'];
-}) {
+/** The ticket's code as icons on the chip's first row, its detail in their tooltip; the
+ *  PR icon links to the PR. */
+function CodeIcons({ code }: { code: NonNullable<StripTicket['code']> }) {
   const icons = codeIcons(code);
-  if (icons.length === 0 && !attention) return null;
+  if (icons.length === 0) return null;
   return (
     <span
-      className="flex items-center gap-6 min-h-0"
+      className="flex items-center gap-4 min-w-0 overflow-hidden"
       title={codeTooltip(code)}
       data-testid="ticket-code"
     >
       {icons.map((icon) => (
         <CodeIconView key={icon.icon} icon={icon} />
       ))}
-      {attention && (
-        <span
-          className="ml-auto text-2xs px-4 whitespace-nowrap text-warning"
-          style={{ border: '1px solid var(--color-warning)' }}
-          data-testid="ticket-attention"
-        >
-          {attentionLabel(attention)}
-        </span>
-      )}
     </span>
   );
 }
@@ -336,12 +332,12 @@ function CodeRow({
 function CodeIconView({ icon }: { icon: CodeIcon }) {
   const body = (
     <>
-      <PixelIcon name={icon.icon} scale={1} />
+      <PixelIcon name={icon.icon} scale={TICKET_CODE_ICON_SCALE} />
       {icon.text && <PixelText text={icon.text} smaller className="text-2xs" />}
     </>
   );
   const common = {
-    className: `flex items-center gap-2 ${TONE_CLASS[icon.tone]}`,
+    className: `flex shrink-0 items-center gap-1 ${TONE_CLASS[icon.tone]}`,
     'aria-label': icon.label,
     'data-testid': 'ticket-code-icon',
     'data-icon': icon.icon,

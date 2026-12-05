@@ -345,7 +345,8 @@ export interface CodeIcon {
  * A ticket's code as small icons, in a fixed order: branch (only while one exists, local
  * or on origin; amber
  * when some local branch is not pushed), PR (only in repos that publish by PR, when there
- * is one), merged (green when everything is in main, grey while not; none without code),
+ * is one), merged (green when everything is in main, amber when it is and the ticket is
+ * still open, grey while not; none without code),
  * sessions done N/M, and clean (only once nothing is left).
  */
 export function codeIcons(code: CodeTicket): CodeIcon[] {
@@ -374,10 +375,16 @@ export function codeIcons(code: CodeTicket): CodeIcon[] {
     });
   }
   if (code.merged !== undefined) {
+    // Merged while the ticket is still open: amber, there is something to close.
+    const open = code.attention === 'merged-open';
     icons.push({
       icon: 'merged',
-      tone: code.merged ? 'ok' : 'muted',
-      label: code.merged ? 'Merged into main' : 'Not merged yet',
+      tone: code.merged ? (open ? 'warn' : 'ok') : 'muted',
+      label: code.merged
+        ? open
+          ? 'Merged into main, ticket still open'
+          : 'Merged into main'
+        : 'Not merged yet',
     });
   }
   if (code.sessions && code.sessions.total > 0) {
@@ -436,6 +443,7 @@ export function codeTooltip(code: CodeTicket): string {
   if (code.sessions && code.sessions.total > 0) {
     lines.push(`Sessions done: ${code.sessions.done}/${code.sessions.total}`);
   }
+  if (code.attention === 'merged-open') lines.push('Merged, but the ticket is still open');
   if (code.clean) lines.push('Clean');
   else if (code.pending && code.pending.length > 0) {
     lines.push(`Left: ${code.pending.map((p) => PENDING_TEXT[p] ?? p).join(', ')}`);
