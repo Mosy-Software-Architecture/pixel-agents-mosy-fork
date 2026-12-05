@@ -234,7 +234,9 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
       data-kind={kind}
       data-attention={attention}
     >
-      {/* First row: the id (a link to the ticket), the code icons (MOS-1128) and the state. */}
+      {/* First row: the id (a link to the ticket) and the code icons (MOS-1128), alone so
+          they always fit. Second row: the title, cut with an ellipsis, and the state, which
+          keeps its whole width at any length. */}
       <span className="flex items-center gap-6 min-w-0">
         <a
           href={ticket.url}
@@ -246,8 +248,19 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
           <PixelText text={ticket.id} />
         </a>
         {code && <CodeIcons code={code} />}
+      </span>
+      <span className="flex items-center gap-6 min-w-0">
+        <a
+          href={ticket.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex-1 min-w-0 text-sm whitespace-nowrap overflow-hidden text-ellipsis no-underline text-text hover:text-accent-bright"
+          data-testid="ticket-title"
+        >
+          {cutTitle(ticket.title)}
+        </a>
         <span
-          className="ml-auto shrink-0 text-2xs px-4 whitespace-nowrap"
+          className="shrink-0 text-2xs px-4 whitespace-nowrap"
           style={{ color: pillColor, border: `1px solid ${pillColor}` }}
           title={mergedOpen ? attentionLabel(attention) : undefined}
           data-testid="ticket-kind"
@@ -255,15 +268,6 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
           {pillText}
         </span>
       </span>
-      <a
-        href={ticket.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-sm whitespace-nowrap overflow-hidden no-underline text-text hover:text-accent-bright"
-        data-testid="ticket-title"
-      >
-        {cutTitle(ticket.title)}
-      </a>
       {/* The agents involved, once each, in the order they first appeared; the holder's
           face ringed and larger where it falls. The chain is the chip's tooltip. */}
       <span className="flex items-center gap-4 min-h-0" data-testid="ticket-faces">
@@ -318,7 +322,7 @@ function CodeIcons({ code }: { code: NonNullable<StripTicket['code']> }) {
   if (icons.length === 0) return null;
   return (
     <span
-      className="flex items-center gap-4 min-w-0 overflow-hidden"
+      className="flex items-center gap-4 min-w-0"
       title={codeTooltip(code)}
       data-testid="ticket-code"
     >
