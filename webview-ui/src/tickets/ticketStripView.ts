@@ -1,8 +1,8 @@
 /**
  * The ticket strip's rules, pure (Node-tested): which tickets show and in what order, each
- * one's kind, the trail's faces (a role repeated in a row is one face), the holder's face,
- * who works on it now, the counter of In Progress tickets nobody holds, the words and the
- * tooltip. The strip itself is TicketStrip.tsx.
+ * one's kind, the agents involved (one face per role, in the order each first appeared),
+ * which of them holds the token, the counter of In Progress tickets nobody holds, the words
+ * and the tooltip (the hop-by-hop chain). The strip itself is TicketStrip.tsx.
  */
 
 import type { RoleAgent, Ticket, TicketTrailEntry } from '../../../core/src/messages.js';
@@ -49,13 +49,26 @@ export interface StripFace {
   agentId?: number;
 }
 
+/** Who holds the token: the role, its session, and the office agent running that very
+ *  session (none: not running here, or pending with no session named). */
+export interface StripHolder {
+  agent: string;
+  sessionId?: string;
+  agentId?: number;
+  pending: boolean;
+}
+
 export interface StripTicket {
   ticket: Ticket;
   kind: TicketKind;
-  /** The trail's faces in order, a role repeated in a row merged; the holder's own last
-   *  face left out (the holder shows it), unless the ticket is pending (that face passed it). */
-  trail: StripFace[];
-  holder?: StripFace & { pending: boolean };
+  /** The agents involved, one face per role, in the order each first appeared on the
+   *  ticket; the holder's role is among them (added last when it never wrote a line). The
+   *  hop-by-hop chain is only in the tooltip (ticketChainText). */
+  faces: StripFace[];
+  /** Which face is the holder's (highlighted); none without a holder. Its `agentId` is
+   *  the holder's own session's, never another session of the same role. */
+  holderIndex?: number;
+  holder?: StripHolder;
   /** The session it was taken from without a clean take. */
   conflictWith?: StripFace;
   /** When the holder got it, else the trail's last line, else 0 (ms since the epoch). */
@@ -78,7 +91,8 @@ function isDevelopment(agent: string): boolean {
   return a === 'development' || a === 'desarrollo';
 }
 
-/** The key two trail lines must share to be one face. */
+/** The key two lines must share to be the same agent: the role, with or without its
+ *  plugin, development under any of its spellings. */
 function roleKey(agent: string): string {
   if (isDevelopment(agent)) return 'development';
   return agentBaseName(agent).toLowerCase();
@@ -104,22 +118,25 @@ function face(
   return agentId === undefined ? { agent, sessionIds } : { agent, sessionIds, agentId };
 }
 
-/** The trail as faces: lines in a row by the same role are one face. */
-export function trailFaces(
+/** The agents involved: one face per role, in the order each first wrote a line, with
+ *  every session of that role (so a live one can be focused). */
+export function involvedFaces(
   trail: readonly TicketTrailEntry[],
   sessionAgents: Readonly<Record<string, number>>,
 ): StripFace[] {
-  const groups: Array<{ agent: string; sessionIds: string[] }> = [];
+  const groups = new Map<string, { agent: string; sessionIds: string[] }>();
   for (const entry of trail) {
-    const last = groups.at(-1);
-    const sessions = entry.sessionId ? [entry.sessionId] : [];
-    if (last && roleKey(last.agent) === roleKey(entry.agent)) {
-      for (const s of sessions) if (!last.sessionIds.includes(s)) last.sessionIds.push(s);
-    } else {
-      groups.push({ agent: entry.agent, sessionIds: sessions });
+    const key = roleKey(entry.agent);
+    let group = groups.get(key);
+    if (!group) {
+      group = { agent: entry.agent, sessionIds: [] };
+      groups.set(key, group);
+    }
+    if (entry.sessionId && !group.sessionIds.includes(entry.sessionId)) {
+      group.sessionIds.push(entry.sessionId);
     }
   }
-  return groups.map((g) => face(g.agent, g.sessionIds, sessionAgents));
+  return [...groups.values()].map((g) => face(g.agent, g.sessionIds, sessionAgents));
 }
 
 function timeOf(value: string | undefined): number {
@@ -130,12 +147,12 @@ function timeOf(value: string | undefined): number {
 /** What one ticket is in; undefined when it does not show (no holder, no live session). */
 function kindOf(
   ticket: Ticket,
-  trail: readonly StripFace[],
-  holder: StripTicket['holder'],
+  faces: readonly StripFace[],
+  holder: StripHolder | undefined,
   statusOf: (agentId: number) => string | null,
 ): TicketKind | undefined {
   const h = ticket.holder;
-  if (!h || !holder) return trail.some((f) => f.agentId !== undefined) ? 'trail' : undefined;
+  if (!h || !holder) return faces.some((f) => f.agentId !== undefined) ? 'trail' : undefined;
   if (h.conflictWith) return 'conflict';
   if (roleKey(h.agent) === USER_AGENT) return 'user';
   if (h.pending) return 'pending';
@@ -158,27 +175,39 @@ export function stripModel(
 ): StripModel {
   const shown: StripTicket[] = [];
   for (const ticket of tickets) {
-    let trail = trailFaces(ticket.trail, sessionAgents);
+    const faces = involvedFaces(ticket.trail, sessionAgents);
     const h = ticket.holder;
-    const holder = h
-      ? {
-          ...face(h.agent, h.sessionId ? [h.sessionId] : [], sessionAgents),
-          pending: h.pending === true,
-        }
-      : undefined;
-    // The holder's own last face is the holder: drawn once, at the end.
-    const last = trail.at(-1);
-    if (holder && !holder.pending && last && roleKey(last.agent) === roleKey(holder.agent)) {
-      trail = trail.slice(0, -1);
+    let holder: StripHolder | undefined;
+    let holderIndex: number | undefined;
+    if (h) {
+      const agentId = h.sessionId ? sessionAgents[h.sessionId] : undefined;
+      holder = {
+        agent: h.agent,
+        ...(h.sessionId ? { sessionId: h.sessionId } : {}),
+        ...(agentId !== undefined ? { agentId } : {}),
+        pending: h.pending === true,
+      };
+      holderIndex = faces.findIndex((f) => roleKey(f.agent) === roleKey(h.agent));
+      if (holderIndex < 0) {
+        holderIndex = faces.length;
+        faces.push({ agent: h.agent, sessionIds: h.sessionId ? [h.sessionId] : [] });
+      }
+      // The highlighted face is the holder's own session, not another of its role.
+      const base = faces[holderIndex];
+      faces[holderIndex] = {
+        agent: base.agent,
+        sessionIds: base.sessionIds,
+        ...(agentId !== undefined ? { agentId } : {}),
+      };
     }
-    const kind = kindOf(ticket, trail, holder, statusOf);
+    const kind = kindOf(ticket, faces, holder, statusOf);
     if (!kind) continue;
     const conflict = h?.conflictWith;
     shown.push({
       ticket,
       kind,
-      trail,
-      ...(holder ? { holder } : {}),
+      faces,
+      ...(holder ? { holder, holderIndex } : {}),
       ...(conflict
         ? {
             conflictWith: face(

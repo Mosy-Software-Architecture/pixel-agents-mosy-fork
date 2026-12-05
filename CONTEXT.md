@@ -238,7 +238,7 @@ The stroll a character takes away from its seat while its agent is done. Charact
 _Avoid_: roam, patrol
 
 **Ticket strip**:
-The band under the office map (desktop) that shows who holds each open ticket: the faces of the sessions that touched it, in order, and the holder last, highlighted. Its data comes from a file another tool writes from the tracker (`tickets.json`); the office only adds which of its agents runs each session, so a face whose session runs here carries the activity dot and focuses that agent when pressed. A session the office does not run is never joined by name.
+The band under the office map (desktop) that shows who holds each open ticket: the agents involved, one face each in the order they first appeared, the holder's highlighted, and the hop-by-hop chain only on hover. Its data comes from a file another tool writes from the tracker (`tickets.json`); the office only adds which of its agents runs each session, so a face whose session runs here focuses that agent when pressed, and the holder's carries the activity dot while its session works. A session the office does not run is never joined by name.
 _Avoid_: ticket bar, board, kanban
 
 **Holder**:

@@ -15,13 +15,13 @@ import { TICKETS_STALE_MS } from '../src/constants.js';
 import { currentTickets, handleTicketsMessage } from '../src/tickets/ticketsStore.js';
 import {
   cutTitle,
+  involvedFaces,
   kindLabel,
   roleName,
   rolePalette,
   staleText,
   stripModel,
   ticketChainText,
-  trailFaces,
   trailLineText,
 } from '../src/tickets/ticketStripView.js';
 
@@ -57,8 +57,8 @@ const MOS_1105 = ticket('MOS-1105', {
 
 const noStatus = (): string | null => null;
 
-test('the trail merges a role repeated in a row, and marks live faces', () => {
-  const faces = trailFaces(
+test('the agents involved: one face per role, in the order each first appeared', () => {
+  const faces = involvedFaces(
     [
       line('platform', { sessionId: 'a' }),
       line('mosy-orchestration:planner', { sessionId: 'b' }),
@@ -66,6 +66,7 @@ test('the trail merges a role repeated in a row, and marks live faces', () => {
       line('desarrollo'),
       line('development', { sessionId: 'd' }),
       line('platform', { sessionId: 'a' }),
+      line('planner', { sessionId: 'b' }),
     ],
     { c: 7 },
   );
@@ -73,38 +74,63 @@ test('the trail merges a role repeated in a row, and marks live faces', () => {
     { agent: 'platform', sessionIds: ['a'] },
     { agent: 'mosy-orchestration:planner', sessionIds: ['b', 'c'], agentId: 7 },
     { agent: 'desarrollo', sessionIds: ['d'] },
-    { agent: 'platform', sessionIds: ['a'] },
   ]);
 });
 
-test('a pending ticket: platform and planner, then platform dimmed and not taken', () => {
-  const model = stripModel([MOS_1105], {}, noStatus);
+test('MOS-1105 pending: platform and planner once each, platform highlighted and not taken', () => {
+  const model = stripModel([MOS_1105], { pf: 9 }, noStatus);
   assert.equal(model.shown.length, 1);
   const item = model.shown[0];
   assert.equal(item.kind, 'pending');
   assert.deepEqual(
-    item.trail.map((f) => f.agent),
+    item.faces.map((f) => f.agent),
     ['platform', 'planner'],
   );
-  assert.deepEqual(item.holder, { agent: 'platform', sessionIds: [], pending: true });
+  assert.equal(item.holderIndex, 0);
+  // Pending with no session named: the platform session that made it is not the holder.
+  assert.deepEqual(item.faces[0], { agent: 'platform', sessionIds: ['pf'] });
+  assert.deepEqual(item.holder, { agent: 'platform', pending: true });
   assert.equal(kindLabel(item.kind, 'You'), 'not taken');
 });
 
-test('a holder that took it is drawn once, at the end', () => {
+test('the holder is one of the faces, live only through its own session', () => {
   const t = ticket('MOS-2', {
-    holder: { agent: 'development', sessionId: 'dev' },
+    holder: { agent: 'development', sessionId: 'dev2' },
     trail: [
+      line('development', { sessionId: 'dev1' }),
       line('planner', { sessionId: 'pl', token: 'pass', to: 'development' }),
-      line('development', { sessionId: 'dev', token: 'take' }),
+      line('development', { sessionId: 'dev2', token: 'take' }),
     ],
+  });
+  const [item] = stripModel([t], { dev1: 1, dev2: 2 }, (id) =>
+    id === 2 ? 'working' : 'idle',
+  ).shown;
+  assert.deepEqual(
+    item.faces.map((f) => f.agent),
+    ['development', 'planner'],
+  );
+  assert.equal(item.holderIndex, 0);
+  assert.equal(item.faces[0].agentId, 2);
+  assert.deepEqual(item.holder, {
+    agent: 'development',
+    sessionId: 'dev2',
+    agentId: 2,
+    pending: false,
+  });
+  assert.equal(item.kind, 'working');
+});
+
+test('a holder that never wrote a line is added last', () => {
+  const t = ticket('MOS-3', {
+    holder: { agent: 'cloud-infra', pending: true },
+    trail: [line('development', { sessionId: 'd', token: 'pass', to: 'cloud-infra' })],
   });
   const [item] = stripModel([t], {}, noStatus).shown;
   assert.deepEqual(
-    item.trail.map((f) => f.agent),
-    ['planner'],
+    item.faces.map((f) => f.agent),
+    ['development', 'cloud-infra'],
   );
-  assert.equal(item.holder?.agent, 'development');
-  assert.equal(item.kind, 'stopped');
+  assert.equal(item.holderIndex, 1);
 });
 
 test('order: working, conflict, live, stopped, pending and user, trail-only; newest first', () => {
@@ -151,7 +177,11 @@ test('a conflict carries both faces', () => {
   });
   const [item] = stripModel([t], { a: 4 }, noStatus).shown;
   assert.equal(item.kind, 'conflict');
-  assert.deepEqual(item.holder, { agent: 'development', sessionIds: ['b'], pending: false });
+  assert.deepEqual(item.holder, { agent: 'development', sessionId: 'b', pending: false });
+  assert.deepEqual(
+    item.faces.map((f) => f.agent),
+    ['development'],
+  );
   assert.deepEqual(item.conflictWith, { agent: 'development', sessionIds: ['a'], agentId: 4 });
   assert.equal(kindLabel('conflict', 'You'), 'conflict');
 });

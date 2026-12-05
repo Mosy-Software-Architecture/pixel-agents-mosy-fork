@@ -97,17 +97,20 @@ interface FaceContext {
 }
 
 /** One face: the live agent's own look, else the role's character, else a silhouette
- *  with the role's name; the user a square with their initial. A live face carries the
- *  card's status dot and focuses its agent when pressed. */
+ *  with the role's name; the user a square with their initial. A face whose session runs
+ *  in the office focuses its agent when pressed; only the holder's carries the activity
+ *  dot, and only while that session works (`dot`). */
 function TicketFace({
   face,
   zoom,
   dim = false,
+  dot = false,
   ctx,
 }: {
   face: StripFace;
   zoom: number;
   dim?: boolean;
+  dot?: boolean;
   ctx: FaceContext;
 }) {
   const name = roleName(face.agent, ctx.roles, ctx.userLabel);
@@ -146,7 +149,7 @@ function TicketFace({
   const body = (
     <span className="relative flex" style={{ opacity: dim ? 0.45 : 1 }}>
       {picture}
-      {live !== undefined && (
+      {live !== undefined && dot && (
         <span
           className={`absolute -top-2 -right-2 flex bg-bg-dark ${status ? STATUS_DOT[status] : 'text-text-muted'}`}
           data-testid="ticket-face-now"
@@ -187,10 +190,12 @@ function TicketFace({
 }
 
 function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
-  const { ticket, kind, trail, holder, conflictWith } = item;
+  const { ticket, kind, faces, holder, holderIndex, conflictWith } = item;
   const color = KIND_COLOR[kind];
   const chain = ticketChainText(ticket, ctx.roles, ctx.userLabel, formatAt);
   const holderName = holder ? roleName(holder.agent, ctx.roles, ctx.userLabel) : undefined;
+  const holderWorking =
+    holder?.agentId !== undefined && ctx.statusFor(holder.agentId) === 'working';
   const since = item.since ? formatAt(item.since) : '';
   return (
     <li
@@ -228,48 +233,47 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
           {cutTitle(ticket.title)}
         </span>
       </a>
-      <span className="flex items-center gap-3 min-h-0" data-testid="ticket-faces">
-        {trail.map((f, i) => (
-          <span key={`${f.agent}-${i}`} className="flex items-center gap-3">
-            {i > 0 && <span className="text-text-muted text-xs">›</span>}
-            <TicketFace face={f} zoom={TICKET_TRAIL_FACE_ZOOM} ctx={ctx} />
-          </span>
-        ))}
+      {/* The agents involved, once each, in the order they first appeared; the holder's
+          face ringed and larger where it falls. The chain is the chip's tooltip. */}
+      <span className="flex items-center gap-4 min-h-0" data-testid="ticket-faces">
+        {faces.map((f, i) =>
+          holder && i === holderIndex ? (
+            <span key={`${f.agent}-${i}`} className="flex items-center gap-2">
+              <span
+                className="flex p-1 border-2"
+                style={{ borderColor: color, borderStyle: holder.pending ? 'dashed' : 'solid' }}
+                data-testid="ticket-holder"
+                data-pending={holder.pending || undefined}
+              >
+                <TicketFace
+                  face={f}
+                  zoom={TICKET_HOLDER_FACE_ZOOM}
+                  dim={holder.pending && !isUser(holder.agent)}
+                  dot={holderWorking}
+                  ctx={ctx}
+                />
+              </span>
+              {conflictWith && (
+                <span
+                  className="flex p-1 border-2"
+                  style={{ borderColor: color }}
+                  data-testid="ticket-conflict-with"
+                >
+                  <TicketFace face={conflictWith} zoom={TICKET_TRAIL_FACE_ZOOM} ctx={ctx} />
+                </span>
+              )}
+            </span>
+          ) : (
+            <TicketFace key={`${f.agent}-${i}`} face={f} zoom={TICKET_TRAIL_FACE_ZOOM} ctx={ctx} />
+          ),
+        )}
         {holder && (
-          <>
-            {(trail.length > 0 || holder.pending) && (
-              <span className="text-text text-sm px-1" data-testid="ticket-arrow">
-                →
-              </span>
-            )}
-            <span
-              className="flex p-1 border-2"
-              style={{
-                borderColor: color,
-                borderStyle: holder.pending ? 'dashed' : 'solid',
-              }}
-              data-testid="ticket-holder"
-              data-pending={holder.pending || undefined}
-            >
-              <TicketFace
-                face={holder}
-                zoom={TICKET_HOLDER_FACE_ZOOM}
-                dim={holder.pending && !isUser(holder.agent)}
-                ctx={ctx}
-              />
+          <span className="flex flex-col min-w-0 leading-tight ml-2">
+            <span className="text-xs text-text whitespace-nowrap overflow-hidden">
+              {holderName}
             </span>
-            {conflictWith && (
-              <span className="flex p-1 border-2" style={{ borderColor: color }}>
-                <TicketFace face={conflictWith} zoom={TICKET_TRAIL_FACE_ZOOM} ctx={ctx} />
-              </span>
-            )}
-            <span className="flex flex-col min-w-0 leading-tight ml-2">
-              <span className="text-xs text-text whitespace-nowrap overflow-hidden">
-                {holderName}
-              </span>
-              {since && <span className="text-2xs text-text-muted whitespace-nowrap">{since}</span>}
-            </span>
-          </>
+            {since && <span className="text-2xs text-text-muted whitespace-nowrap">{since}</span>}
+          </span>
         )}
       </span>
     </li>
