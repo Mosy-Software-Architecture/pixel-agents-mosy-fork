@@ -47,6 +47,7 @@ export type ServerMessage =
   | UsageLimits
   | CliUsage
   | GoalsLoaded
+  | TicketsLoaded
   | ExternalAssetDirectoriesUpdated
   | AreaMappingsLoaded
   | CardOrderLoaded
@@ -597,6 +598,62 @@ export interface GoalKeyResult {
   unit?: string;
   currentText?: string;
 }
+
+export interface TicketsLoaded {
+  type: 'ticketsLoaded';
+  tickets?: Tickets;
+  sessionAgents: Record<string, number>;
+  userLabel?: string;
+}
+
+export interface Tickets {
+  source?: string;
+  team?: string;
+  updatedAt: string;
+  tickets: Ticket[];
+}
+
+export interface Ticket {
+  id: string;
+  title: string;
+  url: string;
+  state?: string;
+  stateType?: string;
+  project?: string;
+  holder?: TicketHolder;
+  trail: TicketTrailEntry[];
+}
+
+export interface TicketHolder {
+  agent: string;
+  sessionId?: string;
+  sessionName?: string;
+  since?: string;
+  pending?: boolean;
+  from?: string;
+  why?: string;
+  conflictWith?: TicketConflict;
+}
+
+export interface TicketConflict {
+  agent: string;
+  sessionId?: string;
+}
+
+export interface TicketTrailEntry {
+  commentId?: string;
+  agent: string;
+  sessionId?: string;
+  sessionName?: string;
+  did?: string;
+  at?: string;
+  token?: TicketToken;
+  to?: string;
+  toSession?: string;
+  why?: string;
+}
+
+export type TicketToken = 'take' | 'pass' | 'release';
 
 export interface ExternalAssetDirectoriesUpdated {
   type: 'externalAssetDirectoriesUpdated';

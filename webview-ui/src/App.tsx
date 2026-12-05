@@ -64,6 +64,7 @@ import { getPetCount } from './office/sprites/petSpriteData.js';
 import { EditTool, type OfficeLayout, TILE_SIZE } from './office/types.js';
 import { isBrowserRuntime, isE2E } from './runtime.js';
 import { installTestHooks } from './testHooks.js';
+import { TicketStrip } from './tickets/TicketStrip.js';
 import { transport } from './transport/index.js';
 import { UsageBars } from './usage/UsageBars.js';
 import { useCliUsage, useUsageBridge } from './usage/useUsageBridge.js';
@@ -642,7 +643,7 @@ function App() {
   const officeRegion = (
     <div
       ref={containerRef}
-      className={`relative h-full overflow-hidden ${isMobile ? 'w-full' : 'flex-1 min-w-0'}`}
+      className={`relative overflow-hidden ${isMobile ? 'h-full w-full' : 'flex-1 min-h-0 w-full'}`}
     >
       <OfficeCanvas
         officeState={officeState}
@@ -952,7 +953,17 @@ function App() {
           {/* The month's goals, left of the office (goals.json; nothing without it). */}
           <GoalsColumn />
 
-          {officeRegion}
+          {/* The office with the ticket strip at its foot (tickets.json; nothing without it). */}
+          <div className="flex flex-col flex-1 min-w-0 h-full">
+            {officeRegion}
+            {!isDebugMode && (
+              <TicketStrip
+                statusFor={terminalDrawer.statusFor}
+                getAppearance={terminalDrawer.getAppearance}
+                onFocusAgent={openAgentFromSidebar}
+              />
+            )}
+          </div>
 
           {/* The same cards, in the same order, as the phone's bar: every
               main agent, external sessions included. A card with a terminal

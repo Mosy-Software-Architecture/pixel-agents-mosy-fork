@@ -89,6 +89,7 @@ import {
   resumeInBackground,
 } from './terminal/standaloneAgentLauncher.js';
 import type { TerminalSessions } from './terminal/terminalSessions.js';
+import { ticketsLoadedMessage } from './tickets.js';
 import { applyUsageBridgeChoice, usageSnapshotMessages } from './usageLimits.js';
 
 type WsSend = (message: Record<string, unknown>) => void;
@@ -1200,10 +1201,12 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
       });
   }
 
-  // 4a-ter. Usage bars and the goals panel: the operator's own data, privileged clients only.
+  // 4a-ter. Usage bars, the goals panel and the ticket strip: the operator's own data,
+  // privileged clients only.
   if (ctx.privileged) {
     for (const message of usageSnapshotMessages()) send({ ...message });
     send({ ...goalsLoadedMessage() });
+    send({ ...ticketsLoadedMessage(ctx.store) });
   }
 
   // 4b. Directory→Area mappings (must arrive before existingAgents so the
