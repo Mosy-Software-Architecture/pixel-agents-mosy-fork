@@ -298,12 +298,11 @@ function openConversation(
         },
       };
       // A session nothing runs resumes in the CLI's background service
-      // (attached to, never a child of this server); one running in
-      // another terminal, a Headless agent's or a background one keeps
-      // its own path.
+      // (attached to, never a child of this server), a Headless agent's
+      // too: its card pressed after its session stopped (MOS-1143). One
+      // running in another terminal or in the background keeps its own path.
       const runsSomewhere =
         resume.attach !== undefined ||
-        resume.agentId !== undefined ||
         liveElsewhere(store, ptyManager, provider).has(resume.sessionId);
       return runsSomewhere
         ? launchStandaloneAgent(deps, options)

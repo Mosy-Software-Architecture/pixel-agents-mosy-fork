@@ -264,9 +264,11 @@ export function launchBackgroundAgent(
  * flag: on a session that ran in the background before, any flag makes the
  * CLI start a copy under a new id), then `claude attach <short id>`. When
  * the CLI cannot (an older one with no --bg, an untrusted folder), the
- * session resumes in the terminal as before. Only for a session nothing runs:
- * one in another terminal or a Headless agent's takes the terminal path
- * (resumeRequest decides), and one in the background is attached to.
+ * session resumes in the terminal as before. Only for a session nothing runs
+ * (openConversation decides): one in another terminal takes the terminal
+ * path, and one in the background is attached to. A Headless agent whose
+ * session stopped (`resume.agentId`) takes the attached terminal: same id,
+ * character, seat and card (MOS-1143).
  */
 export function resumeInBackground(
   deps: LaunchStandaloneAgentDeps,
@@ -276,7 +278,7 @@ export function resumeInBackground(
 ): number | null | Promise<number | null> {
   const { provider, ptyManager, store } = deps;
   const { resume } = options;
-  if (!ptyManager.isAvailable() || resume.attach || resume.agentId !== undefined) {
+  if (!ptyManager.isAvailable() || resume.attach) {
     return launchStandaloneAgent(deps, options);
   }
   const cwd = resume.cwd ?? options.directoryPath ?? process.cwd();

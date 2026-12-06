@@ -335,7 +335,8 @@ export interface ResumeRequest {
  * becomes a CLI argument), the Directory isn't a string, an agent with a
  * terminal in the office already runs the session, or its transcript doesn't
  * exist. A session run by a Headless agent is resumed into that agent
- * (`agentId`): the CLI runs a second process on the same session id. A
+ * (`agentId`): a second process on the same session id when another
+ * terminal runs it, else in the background (openConversation). A
  * session live in the CLI's background service is attached to (`attach`),
  * never resumed: a resume would start a copy beside it. The transcript may
  * be filed below the Directory (a session that moved into a worktree or a
