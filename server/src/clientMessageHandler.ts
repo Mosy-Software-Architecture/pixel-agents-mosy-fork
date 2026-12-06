@@ -65,6 +65,7 @@ import {
   remoteHostConversations,
   remoteSessionOf,
 } from './remoteHosts.js';
+import { forgetRemoteOpen } from './remoteOpens.js';
 import { agentSessionMarksMessage, doneSessionsOf, setSessionDone } from './sessionMarks.js';
 import {
   liveSessionNames,
@@ -725,6 +726,10 @@ export function handleClientMessage(
       // an agentClosed broadcast.
       const id = msg.id as number;
       const agent = store.get(id);
+      // The user is done with a remote session: not opened again after a
+      // restart (MOS-1144). Before the terminal ends: ssh killed exits with
+      // the status a lost connection has.
+      if (agent?.remoteHost !== undefined) forgetRemoteOpen(agent.remoteHost, agent.sessionId);
       // A terminal on a session another terminal runs too: closing it ends
       // only the office's process, and its exit leaves the agent Headless
       // (admitTerminalAgent), as it was before the resume.

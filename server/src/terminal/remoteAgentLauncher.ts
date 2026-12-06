@@ -12,6 +12,7 @@ import {
   remoteCanOpen,
   remoteTailArgs,
 } from '../remoteHosts.js';
+import { rememberRemoteOpen, remoteTerminalEnded } from '../remoteOpens.js';
 import { admitTerminalAgent, type LaunchStandaloneAgentDeps } from './standaloneAgentLauncher.js';
 import { inheritedEnv, terminalEnv } from './terminalEnv.js';
 
@@ -21,6 +22,9 @@ import { inheritedEnv, terminalEnv } from './terminalEnv.js';
  * character works off a local copy of the transcript, fed by an ssh tail.
  * Closing the terminal ends both; the remote tmux and its session live on.
  * A service (`svc-` name) attaches to the tmux it runs in and nothing else.
+ * The office remembers it (remoteOpens.ts) until the user is done with it,
+ * to open it again after a restart or a lost connection (`restore`: the
+ * seat and Directory name it had, MOS-1144).
  * Returns the agent id, or null when the terminal is unavailable, the
  * session is already open, or it is a service outside tmux.
  */
@@ -30,6 +34,7 @@ export function launchRemoteAgent(
   session: RemoteSession,
   tailCommand = 'ssh',
   look: LaunchLook = {},
+  restore: { seatId?: string; directoryName?: string } = {},
 ): number | null {
   const { store, runtime, ptyManager, provider } = deps;
   if (!ptyManager.isAvailable()) {
@@ -81,8 +86,9 @@ export function launchRemoteAgent(
     jsonlFile: file,
     // A launch into one of the host's Directories wears its name (Areas are
     // keyed by it); an opened past session, its folder's.
-    directoryName: look.directory?.name ?? path.basename(session.cwd),
+    directoryName: look.directory?.name ?? restore.directoryName ?? path.basename(session.cwd),
     providerId: provider.id,
+    seatId: restore.seatId,
     remoteHost: host.name,
     ...(session.service ? { remoteService: true } : {}),
   });
@@ -90,6 +96,12 @@ export function launchRemoteAgent(
   agent.fileOffset = mirror.seedBytes;
   assignPaletteIfNeeded(agent, store, look);
   admitTerminalAgent(deps, agent, terminal);
+  rememberRemoteOpen({
+    host: host.name,
+    sessionId: session.sessionId,
+    directoryName: agent.directoryName,
+  });
+  terminal.onExit((exit) => remoteTerminalEnded(host.name, session.sessionId, exit));
   runtime.activeAgentId.current = id;
   store.persist();
   console.log(`[Pixel Agents] Terminal: Agent ${id} - opened ${session.sessionId} on ${host.name}`);

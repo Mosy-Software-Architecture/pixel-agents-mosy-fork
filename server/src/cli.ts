@@ -46,6 +46,8 @@ import {
   hookProviderById,
   hookProviders,
 } from './providers/index.js';
+import { holdRemoteOpens } from './remoteOpens.js';
+import { watchRemoteReconnects } from './remoteReconnect.js';
 import { watchRoleCopies } from './roleCopies.js';
 import { PixelAgentsServer } from './server.js';
 import { watchSessionMarks } from './sessionMarks.js';
@@ -381,6 +383,15 @@ async function main(): Promise<void> {
     // Agents whose session outlived the last server in Claude Code's
     // background service (+ Agent starts sessions there): back, Headless.
     await restoreBackgroundAgents({ store, runtime, provider: claudeProvider }, savedAgents);
+    // Remote sessions the office had open (a remote host's tmux or background
+    // service keeps them): opened again now, and after a lost connection once
+    // their host answers (MOS-1144).
+    const stopRemoteReconnects = watchRemoteReconnects({
+      store,
+      runtime,
+      ptyManager,
+      provider: claudeProvider,
+    });
     // A role's oldest agent alive wears its character as designed; the rest are its copies.
     const stopRoleCopies = watchRoleCopies(store);
     // Which agents' sessions run in the background (their cards can stop
@@ -585,6 +596,10 @@ async function main(): Promise<void> {
       if (shuttingDown) return;
       shuttingDown = true;
       console.log('\nShutting down...');
+      // The remote terminals end with the server: their sessions stay open
+      // for the next one.
+      stopRemoteReconnects();
+      holdRemoteOpens();
       // In process: kill child terminals and wait for them (each exit closes
       // its agent): exiting now would cancel the SIGKILL escalation and leave
       // a child that ignores SIGHUP orphaned on a dead server. With the PTY
