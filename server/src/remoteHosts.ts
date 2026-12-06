@@ -11,6 +11,8 @@ import {
   REMOTE_LISTING_MAX_AGE_MS,
   REMOTE_LISTING_TIMEOUT_MS,
   REMOTE_MIRROR_DIR_NAME,
+  REMOTE_SSH_ALIVE_COUNT_MAX,
+  REMOTE_SSH_ALIVE_INTERVAL_S,
   REMOTE_SSH_CONNECT_TIMEOUT_S,
 } from './constants.js';
 import {
@@ -274,17 +276,20 @@ export function remoteBackgroundAttachCommand(backgroundId: string): string {
  * (`-A` attaches when it exists, and then ignores the directory and the
  * command). A service only attaches (`=` matches the name
  * exactly): it runs under its own supervisor, and the office must never start
- * a second one beside it.
+ * a second one beside it. With a keepalive (aliveOptions): a connection lost
+ * while the laptop slept ends ssh with its own status, and the office opens
+ * the session again once the host answers (remoteReconnect.ts).
  */
 export function remoteAttachArgs(host: RemoteHost, session: RemoteSession): string[] {
+  const ssh = ['-t', ...aliveOptions(), host.ssh];
   // A session in the host's background service is attached to as the
   // laptop's are: a client of that service, so closing the terminal only
   // detaches. Never a resume, which would start a copy beside it.
   if (session.background) {
-    return ['-t', host.ssh, remoteBackgroundAttachCommand(session.background)];
+    return [...ssh, remoteBackgroundAttachCommand(session.background)];
   }
   if (session.service) {
-    return ['-t', host.ssh, `tmux attach-session -t ${shellQuote(`=${session.tmux ?? ''}`)}`];
+    return [...ssh, `tmux attach-session -t ${shellQuote(`=${session.tmux ?? ''}`)}`];
   }
   const tmux = [
     'tmux new-session -A',
@@ -292,7 +297,18 @@ export function remoteAttachArgs(host: RemoteHost, session: RemoteSession): stri
     `-c ${shellQuote(session.cwd)}`,
     shellQuote(remoteResumeCommand(session.sessionId)),
   ].join(' ');
-  return ['-t', host.ssh, tmux];
+  return [...ssh, tmux];
+}
+
+/** ssh's keepalive for the agent terminal: a connection that stops answering
+ *  ends after REMOTE_SSH_ALIVE_INTERVAL_S × REMOTE_SSH_ALIVE_COUNT_MAX. */
+function aliveOptions(): string[] {
+  return [
+    '-o',
+    `ServerAliveInterval=${REMOTE_SSH_ALIVE_INTERVAL_S}`,
+    '-o',
+    `ServerAliveCountMax=${REMOTE_SSH_ALIVE_COUNT_MAX}`,
+  ];
 }
 
 /**

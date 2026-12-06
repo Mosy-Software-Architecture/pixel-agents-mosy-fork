@@ -65,6 +65,7 @@ import {
   remoteHostConversations,
   remoteSessionOf,
 } from './remoteHosts.js';
+import { forgetRemoteOpen } from './remoteOpens.js';
 import { agentSessionMarksMessage, doneSessionsOf, setSessionDone } from './sessionMarks.js';
 import {
   liveSessionNames,
@@ -298,12 +299,11 @@ function openConversation(
         },
       };
       // A session nothing runs resumes in the CLI's background service
-      // (attached to, never a child of this server); one running in
-      // another terminal, a Headless agent's or a background one keeps
-      // its own path.
+      // (attached to, never a child of this server), a Headless agent's
+      // too: its card pressed after its session stopped (MOS-1143). One
+      // running in another terminal or in the background keeps its own path.
       const runsSomewhere =
         resume.attach !== undefined ||
-        resume.agentId !== undefined ||
         liveElsewhere(store, ptyManager, provider).has(resume.sessionId);
       return runsSomewhere
         ? launchStandaloneAgent(deps, options)
@@ -726,6 +726,10 @@ export function handleClientMessage(
       // an agentClosed broadcast.
       const id = msg.id as number;
       const agent = store.get(id);
+      // The user is done with a remote session: not opened again after a
+      // restart (MOS-1144). Before the terminal ends: ssh killed exits with
+      // the status a lost connection has.
+      if (agent?.remoteHost !== undefined) forgetRemoteOpen(agent.remoteHost, agent.sessionId);
       // A terminal on a session another terminal runs too: closing it ends
       // only the office's process, and its exit leaves the agent Headless
       // (admitTerminalAgent), as it was before the resume.

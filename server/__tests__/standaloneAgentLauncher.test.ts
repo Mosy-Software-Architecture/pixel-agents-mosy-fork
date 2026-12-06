@@ -578,6 +578,43 @@ describe('launchStandaloneAgent', () => {
       expect(store.get(id!)).toMatchObject({ sessionId, jsonlFile: transcript, isExternal: false });
     });
 
+    it("a Headless agent's stopped session resumes in the background, and that agent takes the attach (MOS-1143)", async () => {
+      const harness = workingPtyManager();
+      fs.writeFileSync(transcript, '{"type":"user"}\n');
+      const adopted = createAgentState({
+        id: 9,
+        sessionId,
+        isExternal: true,
+        projectDir,
+        jsonlFile: transcript,
+        palette: 4,
+      });
+      store.set(9, adopted);
+      store.nextAgentId.current = 10;
+      const starts: Array<string | undefined> = [];
+
+      const id = await resumeInBackground(
+        {
+          store,
+          runtime,
+          ptyManager: harness.manager,
+          provider: inBackground({
+            startBackgroundSession: (_cwd, opts) => {
+              starts.push(opts.resume);
+              return Promise.resolve({ sessionId, backgroundId });
+            },
+          }),
+        },
+        { directoryPath: tempDir, resume: { sessionId, transcript, agentId: 9 } },
+      );
+
+      expect(starts).toEqual([sessionId]);
+      expect(harness.spawnArgs[0].args).toEqual(['attach', backgroundId]);
+      expect(id).toBe(9);
+      expect(store.size).toBe(1);
+      expect(adopted).toMatchObject({ isExternal: false, palette: 4 });
+    });
+
     it('a resume falls back to the terminal (`--resume`) when the CLI cannot run it in the background', async () => {
       const harness = workingPtyManager();
       fs.writeFileSync(transcript, '{"type":"user"}\n');

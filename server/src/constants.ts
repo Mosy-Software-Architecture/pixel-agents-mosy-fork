@@ -307,6 +307,20 @@ export const REMOTE_SSH_CONNECT_TIMEOUT_S = 6;
 /** Under ~/.pixel-agents: the local copies of the remote transcripts open in
  *  the office (remote/<host>/<sessionId>.jsonl). */
 export const REMOTE_MIRROR_DIR_NAME = 'remote';
+/** Under ~/.pixel-agents: the remote sessions the office has open, to open
+ *  again after a restart or a lost connection (remoteOpens.ts, MOS-1144). */
+export const REMOTE_OPENS_FILE_NAME = 'remote-agents.json';
+/** How often the office asks a host again for the remote sessions it lost
+ *  (remoteReconnect.ts): only while there are some. */
+export const REMOTE_RECONNECT_CHECK_MS = 20_000;
+/** The agent terminal's ssh keepalive: a connection that stopped answering
+ *  (the laptop slept, the network changed) ends after interval × count
+ *  seconds instead of hanging, so it can be opened again. */
+export const REMOTE_SSH_ALIVE_INTERVAL_S = 15;
+export const REMOTE_SSH_ALIVE_COUNT_MAX = 3;
+/** ssh's exit status when the connection failed or was lost (any other is
+ *  the remote command's). */
+export const SSH_CONNECTION_LOST_EXIT_CODE = 255;
 /** The longest the ssh check of a remote Directory's path may take before the
  *  save is refused as unreachable (remoteDirectories.ts). */
 export const REMOTE_DIRECTORY_CHECK_TIMEOUT_MS = 20_000;

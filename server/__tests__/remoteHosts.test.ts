@@ -17,6 +17,9 @@ import {
   tmuxSessionName,
 } from '../src/remoteHosts.js';
 
+/** The agent terminal's ssh keepalive (remoteAttachArgs, MOS-1144). */
+const ALIVE = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'];
+
 const casita: RemoteHost = { name: 'casita', ssh: 'minipc' };
 const ID = '5c849872-d975-4bda-8c86-64d926e54fa6';
 
@@ -64,6 +67,7 @@ describe('the commands run over ssh', () => {
   it('attaches to the tmux session the session runs in', () => {
     expect(remoteAttachArgs(casita, session({ tmux: 'mos-884-outreach' }))).toEqual([
       '-t',
+      ...ALIVE,
       'minipc',
       `tmux new-session -A -s 'mos-884-outreach' -c '/home/u/dev' 'exec "\${SHELL:-/bin/sh}" -lc "claude --resume ${ID}"'`,
     ]);
@@ -79,6 +83,7 @@ describe('the commands run over ssh', () => {
     const svc = session({ service: true, tmux: 'charalanda-bot', live: { name: 'svc-x' } });
     expect(remoteAttachArgs(casita, svc)).toEqual([
       '-t',
+      ...ALIVE,
       'minipc',
       `tmux attach-session -t '=charalanda-bot'`,
     ]);
@@ -99,7 +104,7 @@ describe('the commands run over ssh', () => {
   });
 
   it('quotes a directory the shell would split or expand', () => {
-    const [, , command] = remoteAttachArgs(casita, session({ cwd: "/home/u/it's $HOME" }));
+    const command = remoteAttachArgs(casita, session({ cwd: "/home/u/it's $HOME" })).at(-1);
     expect(command).toContain(`-c '/home/u/it'\\''s $HOME'`);
   });
 

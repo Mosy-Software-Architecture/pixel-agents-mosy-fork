@@ -9,9 +9,13 @@ import type { RemoteHost } from '../src/configPersistence.js';
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
 import type { RemoteSession } from '../src/providers/hook/claude/remoteListing.js';
 import { mirrorPath } from '../src/remoteHosts.js';
+import { readRemoteOpens, releaseRemoteOpens } from '../src/remoteOpens.js';
 import type { IPty, PtyModule } from '../src/terminal/ptyModule.js';
 import { PtySessionManager } from '../src/terminal/ptySessionManager.js';
 import { launchRemoteAgent } from '../src/terminal/remoteAgentLauncher.js';
+
+/** The agent terminal's ssh keepalive (remoteAttachArgs, MOS-1144). */
+const ALIVE = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'];
 
 /**
  * A remote host's session opened in the office: an ssh terminal into the
@@ -30,6 +34,10 @@ class FakePty implements IPty {
   resize(): void {}
   kill(): void {
     this.exitListener?.({ exitCode: 0 });
+  }
+  /** The process ends on its own with `exitCode` (255: ssh lost the connection). */
+  exit(exitCode: number): void {
+    this.exitListener?.({ exitCode });
   }
 }
 
@@ -117,7 +125,7 @@ describe('launchRemoteAgent', () => {
 
     expect(spawned[0]).toEqual({
       file: 'ssh',
-      args: ['-t', 'minipc', 'exec "${SHELL:-/bin/sh}" -lc "claude attach 1f40a2d1"'],
+      args: ['-t', ...ALIVE, 'minipc', 'exec "${SHELL:-/bin/sh}" -lc "claude attach 1f40a2d1"'],
     });
     expect(store.get(id)).toMatchObject({ palette: 2, directoryName: 'charalanda' });
     // No transcript yet, so nothing to read: the host still shows.
@@ -144,6 +152,7 @@ describe('launchRemoteAgent', () => {
       file: 'ssh',
       args: [
         '-t',
+        ...ALIVE,
         'minipc',
         `tmux new-session -A -s 'mos-884-outreach' -c '/home/u/dev' 'exec "\${SHELL:-/bin/sh}" -lc "claude --resume ${ID}"'`,
       ],
@@ -192,7 +201,7 @@ describe('launchRemoteAgent', () => {
     const id = launchRemoteAgent(deps, casita, service, tail([]))!;
     expect(spawned[0]).toEqual({
       file: 'ssh',
-      args: ['-t', 'minipc', `tmux attach-session -t '=charalanda-bot'`],
+      args: ['-t', ...ALIVE, 'minipc', `tmux attach-session -t '=charalanda-bot'`],
     });
     expect(spawned[0].args.join(' ')).not.toContain('--resume');
     expect(store.get(id)).toMatchObject({ remoteHost: 'casita', remoteService: true });
@@ -208,4 +217,26 @@ describe('launchRemoteAgent', () => {
     manager.dispose(id);
     await until(() => !store.has(id));
   }, 10_000);
+
+  // ── Opened again after a restart or a lost connection (MOS-1144) ──
+
+  it('remembers what it opened; a lost connection keeps it, a detach forgets it', () => {
+    releaseRemoteOpens();
+    const deps = { store, runtime, ptyManager: manager, provider: claudeProvider };
+    const id = launchRemoteAgent(deps, casita, session, tail([]))!;
+    expect(readRemoteOpens()).toMatchObject([
+      { host: 'casita', sessionId: ID, directoryName: 'dev' },
+    ]);
+
+    // The laptop slept: ssh's keepalive gave up (255). The agent goes, the
+    // session stays on the list, to be opened again once casita answers.
+    ptys[0].exit(255);
+    expect(store.has(id)).toBe(false);
+    expect(readRemoteOpens()).toHaveLength(1);
+
+    // Opened again, then left on purpose (a tmux detach, `/exit`): forgotten.
+    launchRemoteAgent(deps, casita, session, tail([]));
+    ptys[1].exit(0);
+    expect(readRemoteOpens()).toEqual([]);
+  });
 });

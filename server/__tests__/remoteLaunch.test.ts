@@ -11,6 +11,9 @@ import {
   startRemoteSession,
 } from '../src/terminal/remoteLaunch.js';
 
+/** The agent terminal's ssh keepalive (remoteAttachArgs, MOS-1144). */
+const ALIVE = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'];
+
 /**
  * A new session on a remote host from the office's + (MOS-1043): started in
  * the host's background service out of the ssh session, found by its short
@@ -165,6 +168,7 @@ describe('starting a session on a host', () => {
     expect(runs[0]).toContain(`--agent 'lead'`);
     expect(remoteAttachArgs(casita, session!)).toEqual([
       '-t',
+      ...ALIVE,
       'minipc',
       'exec "${SHELL:-/bin/sh}" -lc "claude attach 1f40a2d1"',
     ]);
@@ -210,6 +214,6 @@ describe('a background session in the host listing', () => {
     });
     const [session] = parseRemoteListing(listing)!;
     expect(session.background).toBe('1f40a2d1');
-    expect(remoteAttachArgs(casita, session)[2]).toContain('claude attach 1f40a2d1');
+    expect(remoteAttachArgs(casita, session).at(-1)).toContain('claude attach 1f40a2d1');
   });
 });

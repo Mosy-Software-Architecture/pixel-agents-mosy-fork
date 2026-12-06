@@ -1593,6 +1593,34 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
       expect(spawnArgs).toHaveLength(1);
     });
 
+    it('pressing the card of an agent whose session stopped resumes it in the background and attaches (MOS-1143)', async () => {
+      const { manager, spawnArgs } = workingPtyManager();
+      fileUnderHostDirectory();
+      store.set(9, { ...makeAgent(9), sessionId, isExternal: true });
+      // Nothing runs it until `claude --bg --resume` brings it back.
+      let running = false;
+      const calls: string[][] = [];
+      enableClaudeAgentsList(async (args) => {
+        calls.push([...args]);
+        if (args[0] === '--bg') {
+          running = true;
+          return 'backgrounded · 7fdcf719 (idle)\n';
+        }
+        return JSON.stringify(
+          running ? [{ pid: 25624, id: '7fdcf719', kind: 'background', sessionId }] : [],
+        );
+      });
+
+      dispatch({ type: 'openAgentSession', id: 9 }, ctx({ runtime, ptyManager: manager }));
+      for (let i = 0; i < 5 && spawnArgs.length === 0; i++) await flush();
+
+      // No --agent, --model or bypass flag: any of them makes the CLI start a copy.
+      expect(calls).toContainEqual(['--bg', '--resume', sessionId]);
+      expect(spawnArgs).toEqual([['attach', '7fdcf719']]);
+      expect([...store.keys()]).toEqual([9]);
+      expect(manager.has(9)).toBe(true);
+    });
+
     it('openAgentSession opens nothing for a session no Directory lists, an unknown agent or an untokened client', async () => {
       const { manager, spawnArgs } = workingPtyManager();
       store.set(9, { ...makeAgent(9), sessionId, isExternal: true });
