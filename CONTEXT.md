@@ -240,6 +240,10 @@ _Avoid_: roam, patrol
 **Ticket strip**:
 The band under the office map (desktop) that shows who holds each open ticket: the agents involved, one face each in the order they first appeared, the holder's highlighted, and the hop-by-hop chain only on hover. Its data comes from a file another tool writes from the tracker (`tickets.json`); the office only adds which of its agents runs each session, so a face whose session runs here focuses that agent when pressed, and the holder's carries the activity dot while its session works. A session the office does not run is never joined by name.
 Under each ticket, small code icons say where its code is (branch, PR, merged, sessions done, clean), from a second file a script writes from git (`code-state.json`); a Done ticket stays in the strip while its code is left to clean.
+
+**Ticket group**:
+A parent ticket and its sub-tickets, drawn in the ticket strip as one wide card: the parent on top with the whole group's faces and holder, a progress bar, and a row per sub-ticket. One level only. The rule that the work of one topic is a parent with sub-tickets lives in the toolkit's `linear-ops`.
+_Avoid_: epic, bundle, cluster
 _Avoid_: ticket bar, board, kanban
 
 **Holder**:

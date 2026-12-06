@@ -621,9 +621,17 @@ export interface Ticket {
   state?: string;
   stateType?: string;
   completedAt?: string;
+  parent?: string;
+  children?: TicketChildren;
   project?: string;
   holder?: TicketHolder;
   trail: TicketTrailEntry[];
+}
+
+export interface TicketChildren {
+  ids: string[];
+  total: number;
+  done: number;
 }
 
 export interface TicketHolder {

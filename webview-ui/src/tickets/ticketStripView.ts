@@ -89,6 +89,8 @@ export interface StripTicket {
   /** What the strip marks: code merged on a ticket still open, or a completed ticket with
    *  something left to clean (the script's `attention`, never worked out here). */
   attention?: CodeAttention;
+  /** A parent with its sub-tickets (MOS-1136): the group card's rows and progress. */
+  group?: StripGroupInfo;
 }
 
 export interface StripModel {
@@ -195,77 +197,294 @@ function kindOf(
   return 'stopped';
 }
 
+/** One ticket as the strip reads it, whether it shows or not (`kind` undefined: it does
+ *  not show on its own). */
+function ticketItem(
+  ticket: Ticket,
+  sessionAgents: Readonly<Record<string, number>>,
+  statusOf: (agentId: number) => string | null,
+  code: CodeTicket | undefined,
+): Omit<StripTicket, 'kind'> & { kind: TicketKind | undefined } {
+  const faces = involvedFaces(ticket.trail, sessionAgents);
+  const h = isClosed(ticket) ? undefined : ticket.holder;
+  let holder: StripHolder | undefined;
+  let holderIndex: number | undefined;
+  if (h) {
+    const agentId = h.sessionId ? sessionAgents[h.sessionId] : undefined;
+    holder = {
+      agent: h.agent,
+      ...(h.sessionId ? { sessionId: h.sessionId } : {}),
+      ...(agentId !== undefined ? { agentId } : {}),
+      pending: h.pending === true,
+    };
+    holderIndex = placeHolder(faces, holder);
+  }
+  const conflict = h?.conflictWith;
+  return {
+    ticket,
+    kind: kindOf(ticket, faces, holder, statusOf, code),
+    faces,
+    ...(holder ? { holder, holderIndex } : {}),
+    ...(conflict
+      ? {
+          conflictWith: face(
+            conflict.agent,
+            conflict.sessionId ? [conflict.sessionId] : [],
+            sessionAgents,
+          ),
+        }
+      : {}),
+    since: timeOf(h?.since) || timeOf(ticket.completedAt) || timeOf(ticket.trail.at(-1)?.at),
+    ...(code ? { code } : {}),
+    ...(code?.attention ? { attention: code.attention } : {}),
+  };
+}
+
+/** Put the holder among `faces` (its role's face, else a new one at the end) and make that
+ *  face live only through the holder's own session. Returns its index. */
+function placeHolder(faces: StripFace[], holder: StripHolder): number {
+  let index = faces.findIndex((f) => roleKey(f.agent) === roleKey(holder.agent));
+  if (index < 0) {
+    index = faces.length;
+    faces.push({ agent: holder.agent, sessionIds: holder.sessionId ? [holder.sessionId] : [] });
+  }
+  const base = faces[index];
+  faces[index] = {
+    agent: base.agent,
+    sessionIds: base.sessionIds,
+    ...(holder.agentId !== undefined ? { agentId: holder.agentId } : {}),
+  };
+  return index;
+}
+
+/** The code of several tickets as one entry: every branch, merged only when all are (and
+ *  none known: absent), sessions summed, clean only when all are, the attention of any
+ *  (merged-open first), what is left from all. */
+export function sumCode(entries: readonly CodeTicket[]): CodeTicket | undefined {
+  if (entries.length === 0) return undefined;
+  const merged = entries.map((e) => e.merged).filter((m): m is boolean => m !== undefined);
+  const sessions = entries.reduce(
+    (acc, e) =>
+      e.sessions ? { total: acc.total + e.sessions.total, done: acc.done + e.sessions.done } : acc,
+    { total: 0, done: 0 },
+  );
+  const pending = [...new Set(entries.flatMap((e) => e.pending ?? []))];
+  const attention = entries.some((e) => e.attention === 'merged-open')
+    ? 'merged-open'
+    : entries.find((e) => e.attention)?.attention;
+  return {
+    branches: entries.flatMap((e) => e.branches),
+    ...(merged.length > 0 ? { merged: merged.every(Boolean) } : {}),
+    ...(sessions.total > 0 ? { sessions } : {}),
+    clean: entries.every((e) => e.clean === true),
+    pending,
+    ...(attention ? { attention } : {}),
+  };
+}
+
+/** One segment of a group's progress bar, per sub-ticket: done (completed, nothing left),
+ *  attn (something to close: merged and open, or completed and not clean), wip (open and
+ *  someone on it), todo (open, nobody on it, or not in the file). */
+export type ProgressSegment = 'done' | 'attn' | 'wip' | 'todo';
+
+/** One row of a group card: a sub-ticket, by its position among the parent's children. */
+export interface StripRow {
+  id: string;
+  /** The sub-ticket as the strip reads it; none when it is not in the file. */
+  item?: StripTicket;
+  /** The row's state word: the strip's kind, or "done" / "done · to clean" / "open". */
+  label: string;
+  segment: ProgressSegment;
+}
+
+export interface StripGroupInfo {
+  rows: StripRow[];
+  /** How many sub-tickets, and how many completed (the tracker's count when it has one). */
+  total: number;
+  done: number;
+  /** One per sub-ticket, in their order. */
+  progress: ProgressSegment[];
+}
+
+/** A row's word and segment for a sub-ticket in the file. */
+function rowState(
+  item: Omit<StripTicket, 'kind'> & { kind: TicketKind | undefined },
+  userLabel: string,
+): { label: string; segment: ProgressSegment } {
+  if (isClosed(item.ticket)) {
+    return item.code?.clean === false
+      ? { label: 'done · to clean', segment: 'attn' }
+      : { label: 'done', segment: 'done' };
+  }
+  if (item.attention === 'merged-open') {
+    return { label: item.kind ? kindLabel(item.kind, userLabel) : 'merged', segment: 'attn' };
+  }
+  if (!item.kind) return { label: 'open', segment: 'todo' };
+  return {
+    label: kindLabel(item.kind, userLabel),
+    segment: item.kind === 'pending' || item.kind === 'user' ? 'todo' : 'wip',
+  };
+}
+
+/** Ticket ids by number ("MOS-1134" < "MOS-1135"), else by text. */
+function byNumber(a: string, b: string): number {
+  const na = Number(a.match(/(\d+)$/)?.[1]);
+  const nb = Number(b.match(/(\d+)$/)?.[1]);
+  return Number.isNaN(na) || Number.isNaN(nb) ? a.localeCompare(b) : na - nb;
+}
+
 /**
  * The strip: the open tickets with a holder, those nobody holds with a session of their
- * trail running in the office, and the completed ones whose code is not clean yet
- * (code-state.json; the sync sends Done tickets of the last 7 days); ordered holder
- * working, conflict, holder live, holder stopped, pending (to a role or to the user),
- * trail-only; within a group, newest `since` first. The completed ones go apart, in
- * `toClean`.
+ * trail running in the office or with their code already merged, and the completed ones
+ * whose code is not clean yet (code-state.json; the sync sends Done tickets of the last
+ * 7 days); ordered holder working, conflict, holder live, holder stopped, pending (to a
+ * role or to the user), trail-only; within a group, newest `since` first. The completed
+ * ones go apart, in `toClean`.
+ *
+ * A parent in the file with sub-tickets (MOS-1136) is one entry, a group card: its
+ * `ticket` is the parent, `group` holds a row per sub-ticket and the progress, its faces
+ * are the whole group's (each role once, in the order it first appeared), its holder the
+ * one of the member that ranks first (the parent's on a tie), its code the sum of the
+ * members'. Its sub-tickets never show on their own. It shows while any member would; one
+ * whose members are all completed goes to `toClean` while any is not clean. A sub-ticket
+ * whose parent is not in the file shows as a loose ticket.
  */
 export function stripModel(
   tickets: readonly Ticket[],
   sessionAgents: Readonly<Record<string, number>>,
   statusOf: (agentId: number) => string | null,
   codeState?: CodeState,
+  userLabel: string = 'You',
 ): StripModel {
-  const shown: StripTicket[] = [];
-  for (const ticket of tickets) {
-    const code = codeState?.tickets[ticket.id];
-    const faces = involvedFaces(ticket.trail, sessionAgents);
-    const h = isClosed(ticket) ? undefined : ticket.holder;
-    let holder: StripHolder | undefined;
-    let holderIndex: number | undefined;
-    if (h) {
-      const agentId = h.sessionId ? sessionAgents[h.sessionId] : undefined;
-      holder = {
-        agent: h.agent,
-        ...(h.sessionId ? { sessionId: h.sessionId } : {}),
-        ...(agentId !== undefined ? { agentId } : {}),
-        pending: h.pending === true,
-      };
-      holderIndex = faces.findIndex((f) => roleKey(f.agent) === roleKey(h.agent));
-      if (holderIndex < 0) {
-        holderIndex = faces.length;
-        faces.push({ agent: h.agent, sessionIds: h.sessionId ? [h.sessionId] : [] });
-      }
-      // The highlighted face is the holder's own session, not another of its role.
-      const base = faces[holderIndex];
-      faces[holderIndex] = {
-        agent: base.agent,
-        sessionIds: base.sessionIds,
-        ...(agentId !== undefined ? { agentId } : {}),
-      };
-    }
-    const kind = kindOf(ticket, faces, holder, statusOf, code);
-    if (!kind) continue;
-    const conflict = h?.conflictWith;
-    shown.push({
-      ticket,
-      kind,
-      faces,
-      ...(holder ? { holder, holderIndex } : {}),
-      ...(conflict
-        ? {
-            conflictWith: face(
-              conflict.agent,
-              conflict.sessionId ? [conflict.sessionId] : [],
-              sessionAgents,
-            ),
-          }
-        : {}),
-      since: timeOf(h?.since) || timeOf(ticket.completedAt) || timeOf(ticket.trail.at(-1)?.at),
-      ...(code ? { code } : {}),
-      ...(code?.attention ? { attention: code.attention } : {}),
-    });
+  const byId = new Map(tickets.map((t) => [t.id, t]));
+  const childrenOf = new Map<string, Ticket[]>();
+  for (const t of tickets) {
+    if (!t.parent || !byId.has(t.parent) || t.parent === t.id) continue;
+    const list = childrenOf.get(t.parent) ?? [];
+    list.push(t);
+    childrenOf.set(t.parent, list);
   }
-  shown.sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || b.since - a.since);
+  const hasChildren = (t: Ticket) =>
+    childrenOf.has(t.id) || (t.children !== undefined && t.children.ids.length > 0);
+  // One level of grouping: a ticket inside a group is never a group itself (its own
+  // sub-tickets then show as loose tickets).
+  const insideGroup = (t: Ticket): boolean => {
+    const parent = t.parent ? byId.get(t.parent) : undefined;
+    return parent !== undefined && parent !== t && hasChildren(parent) && !insideGroup(parent);
+  };
+  const isGroupParent = (t: Ticket) => hasChildren(t) && !insideGroup(t);
+  const membersOf = new Map<string, Ticket[]>();
+  for (const [parentId, list] of childrenOf) {
+    const parent = byId.get(parentId);
+    if (parent && isGroupParent(parent)) membersOf.set(parentId, list);
+  }
+  const grouped = new Set<string>();
+  for (const list of membersOf.values()) for (const m of list) grouped.add(m.id);
+
+  const itemOf = (t: Ticket) => ticketItem(t, sessionAgents, statusOf, codeState?.tickets[t.id]);
+  const all: StripTicket[] = [];
+  for (const ticket of tickets) {
+    if (grouped.has(ticket.id)) continue;
+    if (!isGroupParent(ticket)) {
+      const item = itemOf(ticket);
+      if (item.kind) all.push(item as StripTicket);
+      continue;
+    }
+    const group = groupItem(
+      ticket,
+      membersOf.get(ticket.id) ?? [],
+      itemOf,
+      sessionAgents,
+      userLabel,
+    );
+    if (group) all.push(group);
+  }
+  all.sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || b.since - a.since);
   return {
-    shown: shown.filter((t) => t.kind !== 'cleanup'),
-    toClean: shown.filter((t) => t.kind === 'cleanup'),
-    unheld: tickets.filter((t) => t.stateType === 'started' && !t.holder),
-    workingCount: shown.filter((t) => t.kind === 'working').length,
+    shown: all.filter((t) => t.kind !== 'cleanup'),
+    toClean: all.filter((t) => t.kind === 'cleanup'),
+    unheld: tickets.filter((t) => t.stateType === 'started' && !t.holder && !isGroupParent(t)),
+    workingCount: all.filter((t) => t.kind === 'working').length,
     heldCount: tickets.filter((t) => t.holder && !isClosed(t)).length,
+  };
+}
+
+/** A parent and its sub-tickets as one strip entry, or undefined when none of them shows. */
+function groupItem(
+  parent: Ticket,
+  members: readonly Ticket[],
+  itemOf: (t: Ticket) => Omit<StripTicket, 'kind'> & { kind: TicketKind | undefined },
+  sessionAgents: Readonly<Record<string, number>>,
+  userLabel: string,
+): StripTicket | undefined {
+  const parentItem = itemOf(parent);
+  const memberItems = new Map(members.map((m) => [m.id, itemOf(m)]));
+  const ids = parent.children?.ids.length
+    ? [
+        ...parent.children.ids,
+        ...members.map((m) => m.id).filter((id) => !parent.children?.ids.includes(id)),
+      ]
+    : members.map((m) => m.id).sort(byNumber);
+  const rows: StripRow[] = ids.map((id) => {
+    const item = memberItems.get(id);
+    if (!item) return { id, label: '', segment: 'todo' };
+    const state = rowState(item, userLabel);
+    return { id, item: { ...item, kind: item.kind ?? 'trail' }, ...state };
+  });
+  // Rows for ids not in the file: the tracker's done count says how many of them are done.
+  const doneInFile = rows.filter((r) => r.item && isClosed(r.item.ticket)).length;
+  let absentDone = Math.max(0, (parent.children?.done ?? doneInFile) - doneInFile);
+  for (const row of rows) {
+    if (row.item) continue;
+    if (absentDone > 0) {
+      row.segment = 'done';
+      row.label = 'done';
+      absentDone -= 1;
+    } else {
+      row.label = 'open';
+    }
+  }
+
+  const everyone = [parentItem, ...memberItems.values()];
+  const closedAll = isClosed(parent) && members.every(isClosed);
+  const kinds = everyone.filter((i) => i.kind && i.kind !== 'cleanup');
+  let kind: TicketKind | undefined;
+  let lead = parentItem;
+  if (closedAll) {
+    kind = everyone.some((i) => i.kind === 'cleanup') ? 'cleanup' : undefined;
+  } else if (kinds.length > 0) {
+    lead = kinds.reduce((best, i) =>
+      KIND_RANK[i.kind as TicketKind] < KIND_RANK[best.kind as TicketKind] ? i : best,
+    );
+    kind = lead.kind;
+  } else if (everyone.some((i) => i.kind === 'cleanup')) {
+    // Open parent, only completed members left to clean: still a group to look at.
+    kind = 'trail';
+  }
+  if (!kind) return undefined;
+
+  // The whole group's faces, each role once, in the order it first wrote a line.
+  const trail = everyone
+    .flatMap((i) => i.ticket.trail)
+    .map((entry, order) => ({ entry, order }))
+    .sort((a, b) => timeOf(a.entry.at) - timeOf(b.entry.at) || a.order - b.order)
+    .map((x) => x.entry);
+  const faces = involvedFaces(trail, sessionAgents);
+  const holder = lead.holder;
+  const holderIndex = holder ? placeHolder(faces, holder) : undefined;
+  const code = sumCode(everyone.map((i) => i.code).filter((c): c is CodeTicket => c !== undefined));
+  const total = parent.children?.total ?? rows.length;
+  const done = parent.children?.done ?? rows.filter((r) => r.segment === 'done').length;
+  return {
+    ticket: parent,
+    kind,
+    faces,
+    ...(holder ? { holder, holderIndex } : {}),
+    ...(lead.conflictWith ? { conflictWith: lead.conflictWith } : {}),
+    since: Math.max(...everyone.map((i) => i.since)),
+    ...(code ? { code } : {}),
+    ...(code?.attention ? { attention: code.attention } : {}),
+    group: { rows, total, done, progress: rows.map((r) => r.segment) },
   };
 }
 

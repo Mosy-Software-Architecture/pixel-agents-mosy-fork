@@ -12,8 +12,13 @@ import {
   MUGSHOT_CROP_SIDE_PX,
   TICKET_CHIP_WIDTH_PX,
   TICKET_CODE_ICON_SCALE,
+  TICKET_GROUP_PROGRESS_HEIGHT_PX,
+  TICKET_GROUP_ROW_COLUMNS,
+  TICKET_GROUP_ROWS_MAX_HEIGHT_PX,
+  TICKET_GROUP_WIDTH_PX,
   TICKET_HOLDER_FACE_ZOOM,
   TICKET_STRIP_DEFAULT_USER_LABEL,
+  TICKET_STRIP_MAX_HEIGHT,
   TICKET_STRIP_SHUT_KEY,
   TICKET_STRIP_TO_CLEAN_KEY,
   TICKET_TRAIL_FACE_ZOOM,
@@ -28,11 +33,13 @@ import {
   cutTitle,
   isUser,
   kindLabel,
+  type ProgressSegment,
   roleName,
   rolePalette,
   staleText,
   type StripFace,
   stripModel,
+  type StripRow,
   type StripTicket,
   ticketChainText,
   type TicketKind,
@@ -317,7 +324,13 @@ function TicketChip({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
 
 /** The ticket's code as icons on the chip's first row, its detail in their tooltip; the
  *  PR icon links to the PR. */
-function CodeIcons({ code }: { code: NonNullable<StripTicket['code']> }) {
+function CodeIcons({
+  code,
+  scale = TICKET_CODE_ICON_SCALE,
+}: {
+  code: NonNullable<StripTicket['code']>;
+  scale?: number;
+}) {
   const icons = codeIcons(code);
   if (icons.length === 0) return null;
   return (
@@ -327,16 +340,16 @@ function CodeIcons({ code }: { code: NonNullable<StripTicket['code']> }) {
       data-testid="ticket-code"
     >
       {icons.map((icon) => (
-        <CodeIconView key={icon.icon} icon={icon} />
+        <CodeIconView key={icon.icon} icon={icon} scale={scale} />
       ))}
     </span>
   );
 }
 
-function CodeIconView({ icon }: { icon: CodeIcon }) {
+function CodeIconView({ icon, scale }: { icon: CodeIcon; scale: number }) {
   const body = (
     <>
-      <PixelIcon name={icon.icon} scale={TICKET_CODE_ICON_SCALE} />
+      <PixelIcon name={icon.icon} scale={scale} />
       {icon.text && <PixelText text={icon.text} smaller className="text-2xs" />}
     </>
   );
@@ -356,11 +369,214 @@ function CodeIconView({ icon }: { icon: CodeIcon }) {
   );
 }
 
+/** A progress segment's colour. */
+const SEGMENT_COLOR: Record<ProgressSegment, string> = {
+  done: 'var(--color-status-success)',
+  attn: 'var(--color-warning)',
+  wip: 'var(--color-accent-bright)',
+  todo: 'var(--color-border)',
+};
+
+/** A sub-ticket's row: id, code icons, title, state, and its holder small with the
+ *  activity dot while that session works. Absent from the file: the id alone. */
+function GroupRow({ row, ctx }: { row: StripRow; ctx: FaceContext }) {
+  const item = row.item;
+  const holder = item?.holder;
+  const holderFace = item && holder !== undefined ? item.faces[item.holderIndex ?? -1] : undefined;
+  const working = holder?.agentId !== undefined && ctx.statusFor(holder.agentId) === 'working';
+  const attn = row.segment === 'attn';
+  return (
+    <li
+      className="grid items-center gap-8 px-4 py-1 bg-bg"
+      style={{
+        gridTemplateColumns: TICKET_GROUP_ROW_COLUMNS,
+        boxShadow: attn ? 'inset 3px 0 0 var(--color-warning)' : undefined,
+      }}
+      title={item ? ticketChainText(item.ticket, ctx.roles, ctx.userLabel, formatAt) : row.id}
+      data-testid="ticket-group-row"
+      data-ticket-id={row.id}
+      data-segment={row.segment}
+    >
+      {item ? (
+        <a
+          href={item.ticket.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-xs text-accent-bright no-underline hover:text-text"
+        >
+          <PixelText text={row.id} />
+        </a>
+      ) : (
+        <span className="text-xs text-text-muted">
+          <PixelText text={row.id} />
+        </span>
+      )}
+      <span className="flex min-w-0 overflow-hidden">
+        {item?.code && <CodeIcons code={item.code} scale={1} />}
+      </span>
+      {item ? (
+        <a
+          href={item.ticket.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`min-w-0 text-xs whitespace-nowrap overflow-hidden text-ellipsis no-underline hover:text-accent-bright ${row.segment === 'done' ? 'text-text-muted' : 'text-text'}`}
+        >
+          {item.ticket.title}
+        </a>
+      ) : (
+        <span className="text-xs text-text-muted">not in the strip</span>
+      )}
+      <span
+        className="text-2xs whitespace-nowrap overflow-hidden text-ellipsis text-right"
+        style={{ color: attn ? 'var(--color-warning)' : undefined }}
+        data-testid="ticket-group-row-state"
+      >
+        {row.label}
+      </span>
+      <span className="flex justify-end">
+        {holderFace && holder && (
+          <TicketFace
+            face={holderFace}
+            zoom={TICKET_TRAIL_FACE_ZOOM}
+            dim={holder.pending && !isUser(holder.agent)}
+            dot={working}
+            ctx={ctx}
+          />
+        )}
+      </span>
+    </li>
+  );
+}
+
+/** A parent with its sub-tickets (MOS-1136): the parent on top (id, the group's code
+ *  icons summed, title, state, the whole group's faces with the holder ringed), the
+ *  progress bar, then a row per sub-ticket. */
+function GroupCard({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
+  const group = item.group;
+  if (!group) return null;
+  const { ticket, kind, faces, holder, holderIndex, conflictWith, code, attention } = item;
+  const color = KIND_COLOR[kind];
+  const holderWorking =
+    holder?.agentId !== undefined && ctx.statusFor(holder.agentId) === 'working';
+  const mergedOpen = attention === 'merged-open';
+  const pillColor = mergedOpen ? 'var(--color-warning)' : color;
+  const inProgress = group.progress.filter((s) => s === 'wip').length;
+  return (
+    <li
+      className="shrink-0 box-border flex flex-col gap-4 p-6 bg-bg-dark border-2 shadow-pixel min-w-0"
+      style={{
+        width: TICKET_GROUP_WIDTH_PX,
+        borderColor: color,
+        borderStyle: kind === 'pending' ? 'dashed' : 'solid',
+        ...(attention ? { outline: '2px solid var(--color-warning)', outlineOffset: 2 } : {}),
+      }}
+      title={ticketChainText(ticket, ctx.roles, ctx.userLabel, formatAt)}
+      data-testid="ticket-group"
+      data-ticket-id={ticket.id}
+      data-kind={kind}
+      data-attention={attention}
+    >
+      <span className="flex items-center gap-6 min-w-0">
+        <a
+          href={ticket.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="shrink-0 text-xs text-accent-bright no-underline hover:text-text"
+          data-testid="ticket-link"
+        >
+          <PixelText text={ticket.id} />
+        </a>
+        {code && <CodeIcons code={code} />}
+        <a
+          href={ticket.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex-1 min-w-0 text-sm whitespace-nowrap overflow-hidden text-ellipsis no-underline text-text hover:text-accent-bright"
+          data-testid="ticket-title"
+        >
+          {ticket.title}
+        </a>
+        <span
+          className="shrink-0 text-2xs px-4 whitespace-nowrap"
+          style={{ color: pillColor, border: `1px solid ${pillColor}` }}
+          title={mergedOpen ? attentionLabel('merged-open') : undefined}
+          data-testid="ticket-kind"
+        >
+          {kindLabel(kind, ctx.userLabel)}
+        </span>
+      </span>
+      <span className="flex items-center gap-4 min-h-0" data-testid="ticket-faces">
+        {faces.map((f, i) =>
+          holder && i === holderIndex ? (
+            <span key={`${f.agent}-${i}`} className="flex items-center gap-2">
+              <span
+                className="flex p-1 border-2"
+                style={{ borderColor: color, borderStyle: holder.pending ? 'dashed' : 'solid' }}
+                data-testid="ticket-holder"
+                data-pending={holder.pending || undefined}
+              >
+                <TicketFace
+                  face={f}
+                  zoom={TICKET_HOLDER_FACE_ZOOM}
+                  dim={holder.pending && !isUser(holder.agent)}
+                  dot={holderWorking}
+                  ctx={ctx}
+                />
+              </span>
+              {conflictWith && (
+                <span className="flex p-1 border-2" style={{ borderColor: color }}>
+                  <TicketFace face={conflictWith} zoom={TICKET_TRAIL_FACE_ZOOM} ctx={ctx} />
+                </span>
+              )}
+            </span>
+          ) : (
+            <TicketFace key={`${f.agent}-${i}`} face={f} zoom={TICKET_TRAIL_FACE_ZOOM} ctx={ctx} />
+          ),
+        )}
+        <span
+          className="ml-4 text-2xs text-text-muted whitespace-nowrap"
+          data-testid="ticket-group-count"
+        >
+          <PixelText text={`${group.total}`} smaller /> sub-tickets:{' '}
+          <PixelText text={`${group.done}`} smaller /> done,{' '}
+          <PixelText text={`${inProgress}`} smaller /> in progress
+          {holder && ` · ${roleName(holder.agent, ctx.roles, ctx.userLabel)}`}
+        </span>
+      </span>
+      <span className="flex gap-1" aria-hidden="true" data-testid="ticket-group-progress">
+        {group.progress.map((segment, i) => (
+          <span
+            key={i}
+            className="flex-1"
+            style={{ height: TICKET_GROUP_PROGRESS_HEIGHT_PX, background: SEGMENT_COLOR[segment] }}
+            data-segment={segment}
+          />
+        ))}
+      </span>
+      {/* A long group scrolls its rows, so it never makes the strip tall. */}
+      <ul
+        className="list-none m-0 p-0 flex flex-col gap-1 overflow-y-auto"
+        style={{ maxHeight: TICKET_GROUP_ROWS_MAX_HEIGHT_PX }}
+        data-testid="ticket-group-rows"
+      >
+        {group.rows.map((row) => (
+          <GroupRow key={row.id} row={row} ctx={ctx} />
+        ))}
+      </ul>
+    </li>
+  );
+}
+
+/** A strip entry: a group card, or a single ticket's chip. */
+function StripEntryView({ item, ctx }: { item: StripTicket; ctx: FaceContext }) {
+  return item.group ? <GroupCard item={item} ctx={ctx} /> : <TicketChip item={item} ctx={ctx} />;
+}
+
 /** The folded counter's list: In Progress tickets nobody holds. */
 function UnheldList({ tickets }: { tickets: readonly Ticket[] }) {
   return (
     <ul
-      className="list-none m-0 p-6 flex flex-col gap-2 bg-bg-dark border-2 border-border max-h-[120px] overflow-y-auto"
+      className="shrink-0 list-none m-0 p-6 flex flex-col gap-2 bg-bg-dark border-2 border-border max-h-[120px] overflow-y-auto"
       data-testid="ticket-unheld-list"
     >
       {tickets.map((t) => (
@@ -400,7 +616,13 @@ export function TicketStrip({ statusFor, getAppearance, onFocusAgent }: TicketSt
   const now = useNow(TICKETS_TICK_MS, data?.tickets.updatedAt ?? '');
   if (!data) return null;
   const userLabel = data.userLabel ?? TICKET_STRIP_DEFAULT_USER_LABEL;
-  const model = stripModel(data.tickets.tickets, data.sessionAgents, statusFor, data.code);
+  const model = stripModel(
+    data.tickets.tickets,
+    data.sessionAgents,
+    statusFor,
+    data.code,
+    userLabel,
+  );
   const stale = staleText(data.tickets.updatedAt, now);
   const ctx: FaceContext = {
     roles,
@@ -418,15 +640,16 @@ export function TicketStrip({ statusFor, getAppearance, onFocusAgent }: TicketSt
     writeFlag(TICKET_STRIP_TO_CLEAN_KEY, !toCleanOpen);
     setToCleanOpen(!toCleanOpen);
   };
-  const chips = toCleanOpen ? [...model.shown, ...model.toClean] : model.shown;
   return (
     <section
       aria-label="Tickets"
       data-testid="ticket-strip"
       data-state={shut ? 'shut' : 'open'}
-      className="shrink-0 flex flex-col gap-6 px-8 py-6 bg-bg border-t-2 border-border"
+      className="shrink-0 flex flex-col gap-6 px-8 py-6 bg-bg border-t-2 border-border overflow-y-auto"
+      // Never more than part of the office region: the map stays in view.
+      style={{ maxHeight: TICKET_STRIP_MAX_HEIGHT }}
     >
-      <header className="flex flex-wrap items-center gap-8">
+      <header className="shrink-0 flex flex-wrap items-center gap-8">
         <span className="text-sm text-text">Tickets</span>
         {model.workingCount > 0 && (
           <span
@@ -485,12 +708,35 @@ export function TicketStrip({ statusFor, getAppearance, onFocusAgent }: TicketSt
         </button>
       </header>
       {!shut && unheldOpen && model.unheld.length > 0 && <UnheldList tickets={model.unheld} />}
-      {!shut && chips.length > 0 && (
-        <ul className="list-none m-0 p-0 pb-2 flex gap-8 overflow-x-auto" data-testid="ticket-list">
-          {chips.map((item) => (
-            <TicketChip key={item.ticket.id} item={item} ctx={ctx} />
+      {!shut && model.shown.length > 0 && (
+        <ul
+          className="shrink-0 list-none m-0 p-0 pb-2 flex items-start gap-8 overflow-x-auto"
+          data-testid="ticket-list"
+        >
+          {model.shown.map((item) => (
+            <StripEntryView key={item.ticket.id} item={item} ctx={ctx} />
           ))}
         </ul>
+      )}
+      {/* To clean, unfolded: a row of its own under the strip (MOS-1136), never at the far
+          end of the row above where it could not be seen. */}
+      {!shut && toCleanOpen && model.toClean.length > 0 && (
+        <div
+          className="shrink-0 flex flex-col gap-4 pt-6 border-t-2 border-dashed border-border"
+          data-testid="ticket-to-clean-row"
+        >
+          <span className="text-2xs text-warning">
+            To clean · Done in the last 7 days with something left
+          </span>
+          <ul
+            className="shrink-0 list-none m-0 p-0 pb-2 flex items-start gap-8 overflow-x-auto"
+            data-testid="ticket-to-clean-list"
+          >
+            {model.toClean.map((item) => (
+              <StripEntryView key={item.ticket.id} item={item} ctx={ctx} />
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );

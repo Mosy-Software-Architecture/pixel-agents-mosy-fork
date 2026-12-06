@@ -1344,6 +1344,13 @@ components:
         completedAt:
           type: string
           description: When it was completed (ISO 8601), for a completed one.
+        parent:
+          type: string
+          description: |
+            Its direct parent's id (MOS-1136). The strip draws a parent and its
+            sub-tickets as one group card when the parent is in the file.
+        children:
+          $ref: '#/components/schemas/TicketChildren'
         project:
           type: string
         holder:
@@ -1353,6 +1360,25 @@ components:
           description: The sessions that touched it, oldest first.
           items:
             $ref: '#/components/schemas/TicketTrailEntry'
+
+    TicketChildren:
+      description: |
+        A parent's sub-tickets in the tracker, canceled and duplicate left
+        out, ascending by number (a sub-ticket's position is its index). Some
+        may be absent from the file (Done long ago, or never touched).
+      type: object
+      additionalProperties: false
+      required: [ids, total, done]
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+        total:
+          type: integer
+        done:
+          type: integer
+          description: How many of them are completed.
 
     TicketHolder:
       description: |
