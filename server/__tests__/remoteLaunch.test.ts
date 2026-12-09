@@ -8,6 +8,7 @@ import {
   type RemoteRunner,
   remoteStartScript,
   remoteTranscriptPath,
+  resumeRemoteSession,
   startRemoteSession,
 } from '../src/terminal/remoteLaunch.js';
 
@@ -215,5 +216,68 @@ describe('a background session in the host listing', () => {
     const [session] = parseRemoteListing(listing)!;
     expect(session.background).toBe('1f40a2d1');
     expect(remoteAttachArgs(casita, session).at(-1)).toContain('claude attach 1f40a2d1');
+  });
+});
+
+describe('a past session of a host, resumed in its background service (MOS-1170)', () => {
+  const past = {
+    sessionId: SID,
+    transcript: `/home/moises/.claude/projects/-home-moises-charalanda/${SID}.jsonl`,
+    cwd: '/home/moises/charalanda',
+    updatedAt: 1,
+    title: 'Past work',
+    labelLines: [],
+  };
+
+  it('runs `claude --bg --resume <id>` in its folder, with no other flag', () => {
+    const script = remoteStartScript(past.cwd, undefined, undefined, SID);
+    expect(script).toContain(`claude --bg --resume ${SID} 2>&1`);
+    expect(script).not.toMatch(/--agent|--name|--dangerously/);
+    expect(script.split('\n')[0]).toBe(`cd '/home/moises/charalanda' || exit 3`);
+    expect(() => remoteStartScript(past.cwd, undefined, undefined, '-rf')).toThrow();
+  });
+
+  it('is attached to under the same id once the host lists the job', async () => {
+    const run: RemoteRunner = async (_h, _c, stdin) =>
+      stdin.startsWith('cd ')
+        ? 'pixel-agents-cwd=/home/moises/charalanda\npixel-agents-config=/home/moises/.claude\nbackgrounded · 5e6f7a8b\n'
+        : JSON.stringify([{ id: '5e6f7a8b', kind: 'background', sessionId: SID, status: 'busy' }]);
+    expect(await resumeRemoteSession(casita, past, run, async () => {})).toEqual({
+      ...past,
+      live: { status: 'busy' },
+      background: '5e6f7a8b',
+    });
+  });
+
+  it('gives up (the tmux resume follows) when the host refuses or lists another session', async () => {
+    expect(
+      await resumeRemoteSession(
+        casita,
+        past,
+        async () => null,
+        async () => {},
+      ),
+    ).toBeNull();
+    const copy: RemoteRunner = async (_h, _c, stdin) =>
+      stdin.startsWith('cd ')
+        ? 'pixel-agents-cwd=/a\npixel-agents-config=/b\nbackgrounded · 5e6f7a8b\n'
+        : JSON.stringify([
+            {
+              id: '5e6f7a8b',
+              kind: 'background',
+              sessionId: '00000000-0000-4000-8000-000000000000',
+            },
+          ]);
+    expect(await resumeRemoteSession(casita, past, copy, async () => {})).toBeNull();
+  });
+
+  it('never starts a service, nor a session named like one', async () => {
+    const run: RemoteRunner = async () => {
+      throw new Error('ran');
+    };
+    expect(
+      await resumeRemoteSession(casita, { ...past, service: true }, run, async () => {}),
+    ).toBeNull();
+    expect(() => remoteStartScript('~', undefined, 'svc-charalanda')).toThrow();
   });
 });

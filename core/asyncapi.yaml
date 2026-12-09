@@ -2216,7 +2216,7 @@ components:
           type: boolean
           description: >-
             The session runs on a remote host: its mark is that host's (read
-            with its listing) and the office does not change it. Absent for a
+            with its listing, written there with setSessionDone). Absent for a
             local session.
 
     AgentSessionStopFailed:
@@ -2350,12 +2350,15 @@ components:
 
     SetSessionDone:
       description: >-
-        Mark a local session done (`done: true`) or take the mark off: the
-        server writes the coding agent's session-marks file (Claude Code -
+        Mark a session done (`done: true`) or take the mark off. A local one:
+        the server writes the coding agent's session-marks file (Claude Code -
         $CLAUDE_CONFIG_DIR/session-marks.json, `by: office`), dropping the
-        marks of sessions whose transcript is gone, then broadcasts
-        agentSessionMarks. The id must be a session UUID. Standalone only;
-        refused from a read-only client like every other change.
+        marks of sessions whose transcript is gone. A remote host's (`host`,
+        or the session of a remote agent in the office): the server runs the
+        host's own agent-grid session-marks.py over ssh, never a service's
+        session (MOS-1170). Then it broadcasts agentSessionMarks. The id must
+        be a session UUID. Standalone only; refused from a read-only client
+        like every other change.
       type: object
       additionalProperties: false
       required: [type, sessionId, done]
@@ -2366,6 +2369,12 @@ components:
           type: string
         done:
           type: boolean
+        host:
+          type: string
+          description: >-
+            The remote host (config.json remoteHosts name) the session runs
+            on; absent for a local session or a remote agent's (the server
+            finds its host).
 
     StopAgentSession:
       description: >-

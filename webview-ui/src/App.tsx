@@ -440,9 +440,10 @@ function App() {
   }, []);
 
   // A card's or a search row's check: mark the session done, or take the
-  // mark off (the server writes session-marks.json and tells every office).
-  const handleMarkDone = useCallback((sessionId: string, done: boolean) => {
-    transport.send({ type: 'setSessionDone', sessionId, done });
+  // mark off (the server writes session-marks.json, or a remote host's with
+  // its own session-marks.py, and tells every office).
+  const handleMarkDone = useCallback((sessionId: string, done: boolean, host?: string) => {
+    transport.send({ type: 'setSessionDone', sessionId, done, ...(host ? { host } : {}) });
   }, []);
 
   const { reveal: revealTerminal } = terminalDrawer;

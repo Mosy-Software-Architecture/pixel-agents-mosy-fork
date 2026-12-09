@@ -91,6 +91,7 @@ export function launchRemoteAgent(
     seatId: restore.seatId,
     remoteHost: host.name,
     ...(session.service ? { remoteService: true } : {}),
+    ...(session.background && !session.service ? { remoteBackground: session.background } : {}),
   });
   // Only what the session does from now on: its past is the seed's titles.
   agent.fileOffset = mirror.seedBytes;

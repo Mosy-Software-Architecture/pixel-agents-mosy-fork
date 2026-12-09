@@ -62,11 +62,18 @@ import {
   cachedRemoteSessions,
   configuredRemoteHosts,
   refreshRemoteHosts,
+  remoteAgentOf,
   remoteHostConversations,
   remoteSessionOf,
 } from './remoteHosts.js';
 import { forgetRemoteOpen } from './remoteOpens.js';
-import { agentSessionMarksMessage, doneSessionsOf, setSessionDone } from './sessionMarks.js';
+import {
+  agentSessionMarksMessage,
+  doneSessionsOf,
+  remoteMarkHost,
+  setRemoteSessionDone,
+  setSessionDone,
+} from './sessionMarks.js';
 import {
   liveSessionNames,
   readStandingAgents,
@@ -82,7 +89,7 @@ import {
   transcriptOfSession,
 } from './supersededSessions.js';
 import { launchRemoteAgent } from './terminal/remoteAgentLauncher.js';
-import { startRemoteSession } from './terminal/remoteLaunch.js';
+import { resumeRemoteSession, startRemoteSession } from './terminal/remoteLaunch.js';
 import { terminalSessionOpenedMessage } from './terminal/standaloneAgentLauncher.js';
 import {
   launchBackgroundAgent,
@@ -165,6 +172,10 @@ const conversationProvider = hookProviders.find(
 /** Sessions a `resumeConversation` is opening right now (it waits for the
  *  CLI's list before it launches). */
 const resumesInFlight = new Set<string>();
+
+/** Remote sessions an `openRemoteConversation` is resuming in their host's
+ *  background service right now (`host:sessionId`): a second press waits. */
+const remoteResumesInFlight = new Set<string>();
 
 /** Agents whose session a `stopAgentSession` is stopping right now (it waits
  *  for the CLI twice): a second press meanwhile stops nothing more. */
@@ -619,11 +630,34 @@ export function handleClientMessage(
       if (!runtime || !ctx.ptyManager) break;
       const found = remoteSessionOf(configuredRemoteHosts(), msg.host, msg.sessionId);
       if (!found) break;
-      launchRemoteAgent(
-        { store, runtime, ptyManager: ctx.ptyManager, provider: claudeProvider },
-        found.host,
-        found.session,
-      );
+      const { host, session } = found;
+      const deps = { store, runtime, ptyManager: ctx.ptyManager, provider: claudeProvider };
+      // Running (attach), a service (its tmux only) or already open: as it is.
+      if (
+        session.live ||
+        session.background ||
+        session.service ||
+        remoteAgentOf(store, host.name, session.sessionId) !== undefined
+      ) {
+        launchRemoteAgent(deps, host, session);
+        break;
+      }
+      // A past session: resumed in the host's background service and
+      // attached to, as the laptop resumes one (MOS-1170); a host that
+      // refuses gets the tmux resume it had before.
+      const key = `${host.name}:${session.sessionId}`;
+      if (remoteResumesInFlight.has(key)) break;
+      remoteResumesInFlight.add(key);
+      void resumeRemoteSession(host, session)
+        .then((resumed) => {
+          if (!resumed) {
+            console.log(
+              `[Pixel Agents] Remote: ${host.name} did not resume ${session.sessionId.slice(0, 8)} in the background; resuming it in tmux`,
+            );
+          }
+          launchRemoteAgent(deps, host, resumed ?? session);
+        })
+        .finally(() => remoteResumesInFlight.delete(key));
       break;
     }
 
@@ -682,12 +716,21 @@ export function handleClientMessage(
       break;
     }
 
-    case 'setSessionDone':
+    case 'setSessionDone': {
       // The card's and the search row's check: mark the session done or not
       // (standalone; the read-only gate above already refused a tokenless one).
+      // A remote host's session is marked on its host (MOS-1170).
       if (!ctx.ptyManager || !conversationProvider) break;
+      const host = remoteMarkHost(store, msg);
+      if (host !== undefined) {
+        void setRemoteSessionDone(store, conversationProvider, host, msg).catch((err) =>
+          console.error('[Pixel Agents] Remote: marking failed:', err),
+        );
+        break;
+      }
       setSessionDone(store, conversationProvider, msg);
       break;
+    }
 
     case 'resumeConversation':
       openConversation(ctx, send, msg);

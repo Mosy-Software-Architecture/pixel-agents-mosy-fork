@@ -70,7 +70,7 @@ export interface RemoteSession {
 const LABEL_TYPES = ['custom-title', 'ai-title', 'agent-color', 'agent-setting', 'last-prompt'];
 
 export const REMOTE_LISTING_SCRIPT = String.raw`
-import glob, json, os, re, subprocess, time
+import glob, json, os, re, shutil, subprocess, time
 SCAN = ${CONVERSATION_TITLE_SCAN_BYTES}
 SINCE = time.time() - ${REMOTE_LISTING_DAYS} * 86400
 HOME = os.path.expanduser('~/.claude')
@@ -94,7 +94,21 @@ for f in glob.glob(os.path.join(HOME, 'sessions', '*.json')):
             live.append({k: d.get(k) for k in ('sessionId', 'name', 'status', 'tmux', 'cwd', 'entrypoint', 'startedAt', 'kind', 'jobId')})
     except Exception:
         pass
-live_ids = set(s.get('sessionId') for s in live)
+
+# The CLI's own list of its background jobs, as the laptop reads it: it also
+# has a job whose worker is in a startup dialog or not running, which the
+# registry has not. The CLI is looked for where an installer puts it, since a
+# non-interactive ssh has only the system directories on its PATH.
+agents = []
+claude = shutil.which('claude') or next((c for c in (os.path.expanduser('~/.local/bin/claude'), os.path.expanduser('~/.npm-global/bin/claude')) if os.access(c, os.X_OK)), None)
+if claude:
+    try:
+        out = subprocess.run([claude, 'agents', '--json'], capture_output=True, text=True, timeout=15)
+        rows = json.loads(out.stdout) if out.returncode == 0 else []
+        agents = [{k: r.get(k) for k in ('sessionId', 'id', 'kind', 'name', 'status', 'state', 'cwd', 'startedAt')} for r in rows if isinstance(r, dict) and r.get('kind') == 'background']
+    except Exception:
+        pass
+live_ids = set(s.get('sessionId') for s in live) | set(a.get('sessionId') for a in agents)
 
 marks = {}
 try:
@@ -180,10 +194,11 @@ for p in glob.glob(os.path.join(HOME, 'projects', '*', '*.jsonl')):
 # Running, nothing written yet: where the CLI will write it (the project
 # directory is the cwd with every other character than a letter or digit as -).
 listed = set(t['sessionId'] for t in transcripts)
-for s in live:
+for s in live + agents:
     sid, cwd = s.get('sessionId'), s.get('cwd')
     if not isinstance(sid, str) or sid in listed or not isinstance(cwd, str) or s.get('entrypoint') == 'sdk-cli':
         continue
+    listed.add(sid)
     transcripts.append({
         'sessionId': sid,
         'path': os.path.join(HOME, 'projects', re.sub('[^a-zA-Z0-9]', '-', cwd), sid + '.jsonl'),
@@ -199,7 +214,7 @@ try:
 except Exception:
     tmux = []
 
-print(json.dumps({'live': live, 'transcripts': transcripts, 'tmux': tmux}))
+print(json.dumps({'live': live, 'agents': agents, 'transcripts': transcripts, 'tmux': tmux}))
 `;
 
 function str(value: unknown): string | undefined {
@@ -259,6 +274,16 @@ export function parseRemoteListing(text: string): RemoteSession[] | null {
   for (const entry of Array.isArray(raw.live) ? raw.live : []) {
     if (isRecord(entry) && typeof entry.sessionId === 'string') live.set(entry.sessionId, entry);
   }
+  // The host CLI's background jobs (`claude agents --json`), each with its
+  // short id: a job the registry has not (a worker in a startup dialog, or
+  // not running) still runs there, and is opened by attaching to it.
+  const jobs = new Map<string, Record<string, unknown>>();
+  for (const entry of Array.isArray(raw.agents) ? raw.agents : []) {
+    if (!isRecord(entry) || entry.kind !== 'background' || typeof entry.sessionId !== 'string') {
+      continue;
+    }
+    if (backgroundIdOf(str(entry.id))) jobs.set(entry.sessionId, entry);
+  }
   const sessions: RemoteSession[] = [];
   for (const t of raw.transcripts) {
     if (!isRecord(t) || t.entrypoint === 'sdk-cli') continue;
@@ -266,11 +291,17 @@ export function parseRemoteListing(text: string): RemoteSession[] | null {
     const transcript = str(t.path);
     if (!sessionId || !SESSION_ID_PATTERN.test(sessionId) || !transcript) continue;
     if (typeof t.mtime !== 'number') continue;
-    const running = live.get(sessionId);
-    const name = running && str(running.name);
+    const job = jobs.get(sessionId);
+    const running = live.get(sessionId) ?? job;
+    const name = running && (str(running.name) ?? (job && str(job.name)));
+    // A job blocked in a dialog says so over its worker's status, as on the
+    // laptop (conversations.ts).
+    const jobStatus = job && (job.state === 'blocked' ? 'blocked' : str(job.status));
+    const status = running && (str(running.status) ?? jobStatus);
     const tmux = running && tmuxSessionOf(running, tmuxListed);
     const background =
-      running && running.kind === 'bg' ? backgroundIdOf(str(running.jobId)) : undefined;
+      (running && running.kind === 'bg' ? backgroundIdOf(str(running.jobId)) : undefined) ??
+      (job && backgroundIdOf(str(job.id)));
     const labelLines = strings(t.labels);
     const label = labelFromChunk(labelLines.join('\n'));
     const title = label.title ?? name;
@@ -292,7 +323,7 @@ export function parseRemoteListing(text: string): RemoteSession[] | null {
         ? {
             live: {
               ...(name ? { name } : {}),
-              ...(str(running.status) ? { status: str(running.status) } : {}),
+              ...(status ? { status } : {}),
             },
           }
         : {}),

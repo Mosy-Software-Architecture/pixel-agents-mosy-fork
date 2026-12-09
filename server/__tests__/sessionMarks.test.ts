@@ -7,6 +7,7 @@ import type { Directory } from '../../core/src/messages.js';
 import type { HookProvider } from '../../core/src/provider.js';
 import { createAgentState } from '../src/agentState.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
+import type { RemoteHost } from '../src/configPersistence.js';
 import { listConversations, searchConversations } from '../src/conversations.js';
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
 import { parseRemoteListing } from '../src/providers/hook/claude/remoteListing.js';
@@ -19,7 +20,13 @@ import {
   transcriptIndex,
   userPromptAfter,
 } from '../src/providers/hook/claude/sessionMarks.js';
-import { agentSessionMarks, setSessionDone } from '../src/sessionMarks.js';
+import { clearRemoteListings, refreshRemoteHosts } from '../src/remoteHosts.js';
+import {
+  agentSessionMarks,
+  remoteMarkHost,
+  setRemoteSessionDone,
+  setSessionDone,
+} from '../src/sessionMarks.js';
 import {
   bashInput,
   compactSummary,
@@ -408,5 +415,107 @@ describe('remote marks', () => {
     const byId = new Map(sessions!.map((s) => [s.sessionId, s.done]));
     expect(byId.get(uuid(1))).toBe(true);
     expect(byId.get(uuid(2))).toBeUndefined();
+  });
+});
+
+describe('marking a remote session from the office (MOS-1170)', () => {
+  const casita: RemoteHost = { name: 'casita', ssh: 'minipc' };
+  const WORK = uuid(11);
+  const SVC = uuid(12);
+  afterEach(() => clearRemoteListings());
+
+  /** casita's listing: one work session and one service, nothing marked. */
+  async function listCasita(done = false): Promise<void> {
+    const t = (n: number, title: string) => ({
+      sessionId: uuid(n),
+      path: `/r/${uuid(n)}.jsonl`,
+      mtime: 1,
+      cwd: '/r',
+      entrypoint: 'cli',
+      labels: [JSON.stringify({ type: 'custom-title', customTitle: title })],
+      ...(done && n === 11 ? { done: at(0), userLines: [] } : {}),
+    });
+    await refreshRemoteHosts([casita], 0, async () =>
+      JSON.stringify({
+        live: [{ sessionId: SVC, name: 'svc-bot', status: 'idle', tmux: 'bot:@1.%1' }],
+        tmux: ['bot'],
+        transcripts: [t(11, 'work'), t(12, 'svc-bot')],
+      }),
+    );
+  }
+
+  function remoteAgent(store: AgentStateStore, id: number, sessionId: string, service = false) {
+    const a = createAgentState({
+      id,
+      sessionId,
+      isExternal: false,
+      projectDir: '/m',
+      jsonlFile: '/m/x.jsonl',
+      remoteHost: 'casita',
+      ...(service ? { remoteService: true } : {}),
+    });
+    store.set(id, a);
+  }
+
+  it("finds the host: the message's, else the remote agent's running the session", () => {
+    const store = new AgentStateStore();
+    remoteAgent(store, 1, WORK);
+    expect(remoteMarkHost(store, { sessionId: uuid(99), host: 'casita' })).toBe('casita');
+    expect(remoteMarkHost(store, { sessionId: WORK })).toBe('casita');
+    expect(remoteMarkHost(store, { sessionId: uuid(99) })).toBeUndefined();
+  });
+
+  it("writes the mark with the host's script, then shows it on the card at once", async () => {
+    await listCasita();
+    const store = new AgentStateStore();
+    remoteAgent(store, 1, WORK);
+    const broadcasts: Array<Record<string, unknown>> = [];
+    store.on('broadcast', (m) => broadcasts.push(m));
+    const writes: unknown[] = [];
+    await setRemoteSessionDone(
+      store,
+      {} as HookProvider,
+      'casita',
+      { sessionId: WORK, done: true },
+      {
+        hosts: () => [casita],
+        mark: async (host, sid, done) => {
+          writes.push([host.name, sid, done]);
+          return null;
+        },
+        refresh: () => null,
+      },
+    );
+    expect(writes).toEqual([['casita', WORK, true]]);
+    expect(broadcasts.at(-1)).toEqual({
+      type: 'agentSessionMarks',
+      agents: { 1: { sessionId: WORK, done: true, remote: true } },
+    });
+  });
+
+  it('never marks a service, an unknown session or one on an unknown host; a refusal changes nothing', async () => {
+    await listCasita();
+    const store = new AgentStateStore();
+    remoteAgent(store, 2, SVC, true);
+    const broadcasts: unknown[] = [];
+    store.on('broadcast', (m) => broadcasts.push(m));
+    const writes: unknown[] = [];
+    const deps = {
+      hosts: () => [casita],
+      mark: async (_h: RemoteHost, sid: string) => {
+        writes.push(sid);
+        return 'casita has no session-marks.py';
+      },
+      refresh: () => null,
+    };
+    const mark = (host: string, sessionId: string) =>
+      setRemoteSessionDone(store, {} as HookProvider, host, { sessionId, done: true }, deps);
+    await mark('casita', SVC);
+    await mark('casita', uuid(98));
+    await mark('elsewhere', WORK);
+    expect(writes).toEqual([]);
+    await mark('casita', WORK);
+    expect(writes).toEqual([WORK]);
+    expect(broadcasts).toEqual([]);
   });
 });

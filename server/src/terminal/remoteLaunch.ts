@@ -2,10 +2,12 @@ import { spawn } from 'child_process';
 
 import type { RemoteHost } from '../configPersistence.js';
 import { REMOTE_SSH_CONNECT_TIMEOUT_S } from '../constants.js';
+import { SESSION_ID_PATTERN } from '../conversations.js';
 import { parseAgentsList } from '../providers/hook/claude/backgroundSessions.js';
 import {
   CLAUDE_BACKGROUND_LOOKUP_ATTEMPTS,
   CLAUDE_BACKGROUND_LOOKUP_INTERVAL_MS,
+  REMOTE_SERVICE_NAME_PREFIX,
 } from '../providers/hook/claude/constants.js';
 import { backgroundIdOf, type RemoteSession } from '../providers/hook/claude/remoteListing.js';
 import { shellQuote } from '../remoteHosts.js';
@@ -53,17 +55,39 @@ function nameWords(name: string | undefined): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,127}$/.test(name)) {
     throw new Error(`Not a session name: ${JSON.stringify(name)}`);
   }
+  // A service's name: the office never starts one (its supervisor does).
+  if (name.startsWith(REMOTE_SERVICE_NAME_PREFIX)) {
+    throw new Error(`Not a name the office starts: ${JSON.stringify(name)}`);
+  }
   return ` --name ${shellQuote(name)}`;
+}
+
+/** `--resume <id>`, refusing anything but a session UUID. */
+function resumeWords(sessionId: string): string {
+  if (!SESSION_ID_PATTERN.test(sessionId)) {
+    throw new Error(`Not a session id: ${JSON.stringify(sessionId)}`);
+  }
+  return ` --resume ${sessionId}`;
 }
 
 /**
  * The POSIX shell script the host's login shell runs (on stdin) to start the
  * session: into the folder (or fail), say where it is and where the CLI keeps
  * its transcripts, then `claude --bg [--agent <agent>] [--name <name>]` out of
- * the ssh session.
+ * the ssh session. With `resume`, a past session instead: `claude --bg
+ * --resume <id>` and no other flag (any flag makes the CLI start a copy of a
+ * session that ran in the background before, as on the laptop).
  */
-export function remoteStartScript(directory: string, agent?: string, name?: string): string {
-  const claude = `claude --bg${agentWords(agent)}${nameWords(name)}`;
+export function remoteStartScript(
+  directory: string,
+  agent?: string,
+  name?: string,
+  resume?: string,
+): string {
+  const claude =
+    resume !== undefined
+      ? `claude --bg${resumeWords(resume)}`
+      : `claude --bg${agentWords(agent)}${nameWords(name)}`;
   return [
     `cd ${remoteDirectoryWord(directory)} || exit 3`,
     `printf '${CWD_MARK}%s\\n' "$(pwd -P)"`,
@@ -149,7 +173,7 @@ export const runOnHost: RemoteRunner = (host, command, stdin, timeoutMs) =>
 
 /** The host's login shell, reading a script on stdin (it puts the CLI, under
  *  the remote home, on the PATH: remoteResumeCommand says why that matters). */
-const LOGIN_SHELL_ON_STDIN = 'exec "${SHELL:-/bin/sh}" -l -s';
+export const LOGIN_SHELL_ON_STDIN = 'exec "${SHELL:-/bin/sh}" -l -s';
 
 /**
  * Start a new session on `host` in `directory` (one of its configured
@@ -165,23 +189,91 @@ export async function startRemoteSession(
   run: RemoteRunner = runOnHost,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
 ): Promise<RemoteSession | null> {
-  const out = await run(
+  const started = await startInBackground(
     host,
-    LOGIN_SHELL_ON_STDIN,
+    directory,
     remoteStartScript(directory, agent, name),
-    REMOTE_START_TIMEOUT_MS,
+    run,
+    sleep,
   );
+  if (!started) return null;
+  if (/no agent named/.test(started.out)) {
+    console.warn(
+      `[Pixel Agents] Remote: ${host.name} has no agent ${agent}; the session runs without one`,
+    );
+  }
+  return {
+    sessionId: started.sessionId,
+    transcript: remoteTranscriptPath(started.configDir, started.cwd, started.sessionId),
+    cwd: started.cwd,
+    updatedAt: Date.now(),
+    title: '',
+    labelLines: [],
+    live: { status: started.status },
+    background: started.backgroundId,
+  };
+}
+
+/**
+ * Resume a past session of `host` (one nothing runs there) in the host's
+ * background service, where it started (`claude --bg --resume <id>`), as the
+ * laptop resumes one (MOS-1143): it then outlives the office and every
+ * terminal on it. Resolves the session to attach to, or null when the host
+ * refused (an older CLI, a folder not trusted) or listed it under another id
+ * (the caller then resumes it as before, in tmux).
+ */
+export async function resumeRemoteSession(
+  host: RemoteHost,
+  session: RemoteSession,
+  run: RemoteRunner = runOnHost,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<RemoteSession | null> {
+  if (session.service) return null;
+  const started = await startInBackground(
+    host,
+    session.cwd,
+    remoteStartScript(session.cwd, undefined, undefined, session.sessionId),
+    run,
+    sleep,
+  );
+  if (!started) return null;
+  if (started.sessionId !== session.sessionId) {
+    console.warn(
+      `[Pixel Agents] Remote: ${host.name} resumed ${session.sessionId.slice(0, 8)} as ${started.sessionId.slice(0, 8)}; not opening the copy`,
+    );
+    return null;
+  }
+  return {
+    ...session,
+    live: { ...session.live, status: started.status },
+    background: started.backgroundId,
+  };
+}
+
+/** Run a start script and find the job it printed in the host's
+ *  `claude agents --json` (asked again a few times: it may not be listed
+ *  yet). Null when the host refused or never listed it. */
+async function startInBackground(
+  host: RemoteHost,
+  directory: string,
+  script: string,
+  run: RemoteRunner,
+  sleep: (ms: number) => Promise<void>,
+): Promise<{
+  out: string;
+  cwd: string;
+  configDir: string;
+  backgroundId: string;
+  sessionId: string;
+  status: string;
+} | null> {
+  const out = await run(host, LOGIN_SHELL_ON_STDIN, script, REMOTE_START_TIMEOUT_MS);
   const started = out === null ? null : parseRemoteStart(out);
-  if (!started) {
+  if (!out || !started) {
     console.warn(
       `[Pixel Agents] Remote: ${host.name} did not start a session in ${directory}: ${(out ?? '').trim().split('\n').pop() ?? ''}`,
     );
     return null;
-  }
-  if (out && /no agent named/.test(out)) {
-    console.warn(
-      `[Pixel Agents] Remote: ${host.name} has no agent ${agent}; the session runs without one`,
-    );
   }
   for (let attempt = 0; attempt < CLAUDE_BACKGROUND_LOOKUP_ATTEMPTS; attempt++) {
     const listed = await run(host, LOGIN_SHELL_ON_STDIN, 'claude agents --json\n', 15_000);
@@ -189,16 +281,7 @@ export async function startRemoteSession(
       (s) => s.kind === 'background' && s.backgroundId === started.backgroundId,
     );
     if (found) {
-      return {
-        sessionId: found.sessionId,
-        transcript: remoteTranscriptPath(started.configDir, started.cwd, found.sessionId),
-        cwd: started.cwd,
-        updatedAt: Date.now(),
-        title: '',
-        labelLines: [],
-        live: { status: found.status ?? 'idle' },
-        background: started.backgroundId,
-      };
+      return { ...started, out, sessionId: found.sessionId, status: found.status ?? 'idle' };
     }
     await sleep(CLAUDE_BACKGROUND_LOOKUP_INTERVAL_MS);
   }

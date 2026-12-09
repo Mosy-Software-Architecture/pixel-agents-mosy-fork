@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { HookProvider, LiveCliSession } from '../../core/src/provider.js';
+import type { AgentRuntime } from '../src/agentRuntime.js';
 import { AgentStateStore } from '../src/agentStateStore.js';
 import {
   backgroundSessionAgents,
+  stopBackgroundAgent,
   watchBackgroundSessionAgents,
 } from '../src/backgroundSessionAgents.js';
+import type { RemoteHost } from '../src/configPersistence.js';
+import { clearRemoteListings, refreshRemoteHosts } from '../src/remoteHosts.js';
+import { readRemoteOpens, rememberRemoteOpen } from '../src/remoteOpens.js';
+import type { TerminalSessions } from '../src/terminal/terminalSessions.js';
 import type { AgentState } from '../src/types.js';
 
 /**
@@ -84,5 +90,81 @@ describe('watchBackgroundSessionAgents', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     store.delete(2);
     expect(broadcasts).toHaveLength(2);
+  });
+});
+
+describe("a remote host's background sessions (MOS-1170)", () => {
+  const casita: RemoteHost = { name: 'casita', ssh: 'minipc' };
+  const SID = '1f40a2d1-6b8c-4d0e-9f3a-2b5c7d9e1f00';
+  const LISTED = '5e6f7a8b-0000-4000-8000-000000000001';
+  afterEach(() => clearRemoteListings());
+
+  it('gives the skull to a remote agent on a background job, never to a service', async () => {
+    // The host's listing names one job the agent was not opened on.
+    await refreshRemoteHosts([casita], 0, async () =>
+      JSON.stringify({
+        live: [],
+        agents: [{ sessionId: LISTED, id: '5e6f7a8b', kind: 'background', name: 'job', cwd: '/h' }],
+        transcripts: [{ sessionId: LISTED, path: '/h/x.jsonl', mtime: 1, cwd: '/h', labels: [] }],
+        tmux: [],
+      }),
+    );
+    const store = new AgentStateStore();
+    store.set(1, agent(1, SID, { remoteHost: 'casita', remoteBackground: '1f40a2d1' }));
+    store.set(2, agent(2, LISTED, { remoteHost: 'casita' }));
+    store.set(
+      3,
+      agent(3, 'svc', { remoteHost: 'casita', remoteService: true, remoteBackground: 'aaaaaaaa' }),
+    );
+    store.set(4, agent(4, 'tmux-one', { remoteHost: 'casita' }));
+    expect(backgroundSessionAgents(store, {} as HookProvider)).toEqual({
+      1: '1f40a2d1',
+      2: '5e6f7a8b',
+    });
+  });
+
+  function stopDeps(store: AgentStateStore, stop: () => Promise<string | null>) {
+    const runtime = { unregisterAgent: vi.fn(), closeAgent: vi.fn() };
+    const ptyManager = { dispose: vi.fn() };
+    const refresh = vi.fn(() => null);
+    return {
+      deps: {
+        store,
+        runtime: runtime as unknown as AgentRuntime,
+        ptyManager: ptyManager as unknown as TerminalSessions,
+        provider: {} as HookProvider,
+        remote: { hosts: () => [casita], stop: vi.fn(stop), refresh },
+      },
+      runtime,
+      ptyManager,
+      refresh,
+    };
+  }
+
+  it('stops it on its host, then closes the agent and stops opening it again', async () => {
+    const store = new AgentStateStore();
+    store.set(1, agent(1, SID, { remoteHost: 'casita', remoteBackground: '1f40a2d1' }));
+    rememberRemoteOpen({ host: 'casita', sessionId: SID });
+    const { deps, runtime, ptyManager, refresh } = stopDeps(store, async () => null);
+
+    expect(await stopBackgroundAgent(deps, 1)).toBeNull();
+    expect(deps.remote.stop).toHaveBeenCalledWith(casita, SID);
+    expect(ptyManager.dispose).toHaveBeenCalledWith(1);
+    expect(runtime.unregisterAgent).toHaveBeenCalledWith(SID);
+    expect(runtime.closeAgent).toHaveBeenCalledWith(1);
+    expect(refresh).toHaveBeenCalledWith([casita]);
+    expect(readRemoteOpens()).toEqual([]);
+  });
+
+  it('keeps the agent and says why when the host refused, and never asks it for a service', async () => {
+    const store = new AgentStateStore();
+    store.set(1, agent(1, SID, { remoteHost: 'casita', remoteBackground: '1f40a2d1' }));
+    store.set(2, agent(2, LISTED, { remoteHost: 'casita', remoteService: true }));
+    const { deps, runtime } = stopDeps(store, async () => "No job matching '1f40a2d1'");
+
+    expect(await stopBackgroundAgent(deps, 1)).toBe("No job matching '1f40a2d1'");
+    expect(await stopBackgroundAgent(deps, 2)).toBe('A service is not stopped from the office');
+    expect(deps.remote.stop).toHaveBeenCalledTimes(1);
+    expect(runtime.closeAgent).not.toHaveBeenCalled();
   });
 });

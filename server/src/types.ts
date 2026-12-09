@@ -37,6 +37,10 @@ export interface AgentState {
   /** Its remote session is a service (`claude --name svc-<service>`): the
    *  label says `svc @host`, its terminal attaches and never resumes. */
   remoteService?: boolean;
+  /** Its remote session runs in the host's background service under this
+   *  short id (`claude --bg`): its terminal is a `claude attach`, and the
+   *  card's skull can stop it there (`claude stop` over ssh). */
+  remoteBackground?: string;
   /** The program in the office's terminal on this agent scrolls its
    *  alternate screen by mouse wheel reports it never asks the terminal for
    *  (the launch command said so: Claude Code, launched, resumed or attached).

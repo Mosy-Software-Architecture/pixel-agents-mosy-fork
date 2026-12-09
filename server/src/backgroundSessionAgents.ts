@@ -10,8 +10,16 @@ import type { AgentBackgroundSessions } from '../../core/src/messages.js';
 import type { HookProvider } from '../../core/src/provider.js';
 import type { AgentRuntime } from './agentRuntime.js';
 import type { AgentStateStore } from './agentStateStore.js';
+import type { RemoteHost } from './configPersistence.js';
 import { BACKGROUND_SESSION_AGENTS_CHECK_MS } from './constants.js';
 import { backgroundIdOf } from './conversations.js';
+import {
+  configuredRemoteHosts,
+  refreshRemoteHosts,
+  remoteSessionBackground,
+} from './remoteHosts.js';
+import { forgetRemoteOpen } from './remoteOpens.js';
+import { stopRemoteSession } from './remoteSessionControl.js';
 import type { TerminalSessions } from './terminal/terminalSessions.js';
 
 /**
@@ -31,13 +39,25 @@ export function backgroundSessionAgents(
     }
   }
   const agents: Record<string, string> = {};
-  if (bySession.size === 0) return agents;
   for (const [id, agent] of store) {
     if (agent.spawnToolUseId || agent.leadAgentId !== undefined) continue;
-    const backgroundId = bySession.get(agent.sessionId);
+    const backgroundId = agent.remoteHost
+      ? remoteBackgroundOf(agent.remoteHost, agent)
+      : bySession.get(agent.sessionId);
     if (backgroundId) agents[String(id)] = backgroundId;
   }
   return agents;
+}
+
+/** A remote agent's background job on its host (MOS-1170): the one it was
+ *  opened on, else the one its host's last listing names. Never a service's:
+ *  the office does not stop those. */
+function remoteBackgroundOf(
+  hostName: string,
+  agent: { sessionId: string; remoteService?: boolean; remoteBackground?: string },
+): string | undefined {
+  if (agent.remoteService) return undefined;
+  return agent.remoteBackground ?? remoteSessionBackground(hostName, agent.sessionId);
 }
 
 export function agentBackgroundSessionsMessage(
@@ -89,6 +109,14 @@ export interface StopBackgroundAgentDeps {
   runtime: AgentRuntime;
   ptyManager: TerminalSessions;
   provider: HookProvider;
+  /** A remote agent's host and its stop (tests): the configured hosts, and
+   *  `claude stop` over ssh (stopRemoteSession). */
+  remote?: {
+    hosts?: () => RemoteHost[];
+    stop?: (host: RemoteHost, sessionId: string) => Promise<string | null>;
+    /** Ask the host for a new listing (refreshRemoteHosts). */
+    refresh?: (hosts: readonly RemoteHost[]) => Promise<void> | null;
+  };
 }
 
 /**
@@ -106,6 +134,7 @@ export async function stopBackgroundAgent(
   const { store, runtime, ptyManager, provider } = deps;
   const agent = store.get(id);
   if (!agent) return null;
+  if (agent.remoteHost !== undefined) return stopRemoteAgent(deps, id, agent.remoteHost);
   if (!provider.stopBackgroundSession) return 'This office cannot stop sessions';
   await provider.refreshLiveSessions?.();
   const backgroundId = backgroundIdOf(provider, agent.sessionId);
@@ -128,6 +157,44 @@ export async function stopBackgroundAgent(
   // The next conversation list must not still say "Background".
   await provider.refreshLiveSessions?.();
   // Its terminal may have exited with the session and closed it already.
+  if (store.get(id) !== agent) return null;
+  ptyManager.dispose(id);
+  runtime.unregisterAgent(agent.sessionId);
+  runtime.closeAgent(id);
+  return null;
+}
+
+/**
+ * The skull on a remote agent (MOS-1170): `claude stop` on its host, over
+ * ssh, only for a job the host's CLI lists as background when asked anew and
+ * never a service (stopRemoteSession checks both). Then as on the laptop: the
+ * office's terminal on it (a `claude attach`) and the agent close, and the
+ * office stops opening it again after a restart.
+ */
+async function stopRemoteAgent(
+  deps: StopBackgroundAgentDeps,
+  id: number,
+  hostName: string,
+): Promise<string | null> {
+  const { store, runtime, ptyManager } = deps;
+  const agent = store.get(id);
+  if (!agent) return null;
+  if (agent.remoteService) {
+    console.warn(`[Pixel Agents] Remote: Agent ${id} - not stopped: a service`);
+    return 'A service is not stopped from the office';
+  }
+  const host = (deps.remote?.hosts ?? configuredRemoteHosts)().find((h) => h.name === hostName);
+  if (!host) return `${hostName} is not a configured host`;
+  const reason = await (deps.remote?.stop ?? stopRemoteSession)(host, agent.sessionId);
+  if (reason !== null) {
+    console.warn(
+      `[Pixel Agents] Remote: Agent ${id} - session ${agent.sessionId.slice(0, 8)} on ${hostName} not stopped: ${reason}`,
+    );
+    return reason;
+  }
+  // Done with it: not opened again, and the next listing must not say it runs.
+  forgetRemoteOpen(hostName, agent.sessionId);
+  void (deps.remote?.refresh ?? ((h) => refreshRemoteHosts(h, 0)))([host]);
   if (store.get(id) !== agent) return null;
   ptyManager.dispose(id);
   runtime.unregisterAgent(agent.sessionId);
