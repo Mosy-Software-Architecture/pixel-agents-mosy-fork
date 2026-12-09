@@ -1125,6 +1125,7 @@ export interface SetSessionDone {
   type: 'setSessionDone';
   sessionId: string;
   done: boolean;
+  host?: string;
 }
 
 export interface RequestDiagnostics {

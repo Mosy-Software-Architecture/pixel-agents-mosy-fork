@@ -214,6 +214,13 @@ function hasPython(): boolean {
   }
 }
 
+/** A PATH with python3 and no `claude`: the script never runs this machine's
+ *  real CLI (it looks for one on the PATH and under the HOME). */
+const NO_CLAUDE_PATH =
+  path.dirname(
+    execFileSync('python3', ['-c', 'import sys; print(sys.executable)']).toString().trim(),
+  ) + `${path.delimiter}/usr/bin${path.delimiter}/bin`;
+
 describe.skipIf(!hasPython())('the listing script', () => {
   it('lists a running session that has not written its transcript yet', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-listing-'));
@@ -233,7 +240,7 @@ describe.skipIf(!hasPython())('the listing script', () => {
       );
       const out = execFileSync('python3', ['-'], {
         input: REMOTE_LISTING_SCRIPT,
-        env: { ...process.env, HOME: home },
+        env: { ...process.env, HOME: home, PATH: NO_CLAUDE_PATH },
       }).toString();
       expect(parseRemoteListing(out)).toEqual([
         expect.objectContaining({
@@ -272,7 +279,7 @@ describe.skipIf(!hasPython())('the listing script', () => {
       );
       const out = execFileSync('python3', ['-'], {
         input: REMOTE_LISTING_SCRIPT,
-        env: { ...process.env, HOME: home },
+        env: { ...process.env, HOME: home, PATH: NO_CLAUDE_PATH },
       }).toString();
       expect(parseRemoteListing(out)).toEqual([
         expect.objectContaining({ sessionId: id, cwd: '/r/repo/.claude/worktrees/x' }),
@@ -314,11 +321,106 @@ describe.skipIf(!hasPython())('the listing script', () => {
       );
       const out = execFileSync('python3', ['-'], {
         input: REMOTE_LISTING_SCRIPT,
-        env: { ...process.env, HOME: home },
+        env: { ...process.env, HOME: home, PATH: NO_CLAUDE_PATH },
       }).toString();
       const done = new Map(parseRemoteListing(out)!.map((s) => [s.sessionId, s.done]));
       expect(done.get(ids[0])).toBe(true);
       expect(done.get(ids[1])).toBeUndefined();
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('a background job only the host CLI lists (MOS-1170)', () => {
+  const job = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  const jobListing = (registry: unknown[]) =>
+    JSON.stringify({
+      live: registry,
+      agents: [
+        {
+          sessionId: job,
+          id: '0a1b2c3d',
+          kind: 'background',
+          name: 'mos-1147-kids-tv',
+          status: null,
+          state: 'blocked',
+          cwd: '/home/u/dev',
+        },
+      ],
+      transcripts: [
+        transcript(job, { labels: [rec({ type: 'custom-title', customTitle: 'kids tv' })] }),
+      ],
+      tmux: [],
+    });
+
+  it('is opened by attaching to the job, blocked, even with no registry entry', () => {
+    const [session] = parseRemoteListing(jobListing([])) ?? [];
+    expect(session).toMatchObject({
+      sessionId: job,
+      background: '0a1b2c3d',
+      live: { name: 'mos-1147-kids-tv', status: 'blocked' },
+    });
+    expect(session?.tmux).toBeUndefined();
+  });
+
+  it('keeps the job when an interactive copy of the session runs in tmux beside it', () => {
+    const [session] =
+      parseRemoteListing(
+        jobListing([{ sessionId: job, name: 'copy', status: 'idle', tmux: 'kids:@1.%1' }]),
+      ) ?? [];
+    expect(session).toMatchObject({ background: '0a1b2c3d', live: { status: 'idle' } });
+  });
+
+  it('ignores an entry that is not a background job, or has no short id', () => {
+    const listing = JSON.parse(jobListing([])) as { agents: Array<Record<string, unknown>> };
+    listing.agents = [
+      { sessionId: job, kind: 'interactive', name: 'x' },
+      { sessionId: job, kind: 'background', id: '--rf' },
+    ];
+    const [session] = parseRemoteListing(JSON.stringify(listing)) ?? [];
+    expect(session?.background).toBeUndefined();
+    expect(session?.live).toBeUndefined();
+  });
+});
+
+describe.skipIf(!hasPython())('the listing script and the host CLI', () => {
+  it("reads the CLI's background jobs, found under the home when not on the PATH", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-listing-'));
+    const id = '00000000-0000-4000-8000-0000000000c1';
+    try {
+      const bin = path.join(home, '.local', 'bin');
+      fs.mkdirSync(bin, { recursive: true });
+      const rows = JSON.stringify([
+        {
+          sessionId: id,
+          id: '00000000',
+          kind: 'background',
+          name: 'job',
+          state: 'blocked',
+          cwd: '/home/u/dev',
+          startedAt: 7,
+        },
+        { sessionId: 'not-listed', kind: 'interactive', name: 'tty', cwd: '/home/u/dev' },
+      ]);
+      fs.writeFileSync(
+        path.join(bin, 'claude'),
+        `#!/bin/sh\n[ "$1 $2" = "agents --json" ] && printf '%s' '${rows}'\n`,
+        { mode: 0o755 },
+      );
+      const out = execFileSync('python3', ['-'], {
+        input: REMOTE_LISTING_SCRIPT,
+        env: { ...process.env, HOME: home, PATH: NO_CLAUDE_PATH },
+      }).toString();
+      expect(parseRemoteListing(out)).toEqual([
+        expect.objectContaining({
+          sessionId: id,
+          background: '00000000',
+          live: { name: 'job', status: 'blocked' },
+          title: 'job',
+          updatedAt: 7,
+        }),
+      ]);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }

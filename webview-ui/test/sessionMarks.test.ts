@@ -34,13 +34,18 @@ describe('markMode: the card check', () => {
     expect(markMode('hidden', { mark: done, canMark: true, showLabel: false })).toBe('shown');
   });
 
-  it('no button where the office may not mark, or on a remote session: a badge when done on the phone', () => {
+  it('no button where the office may not mark: a badge when done on the phone', () => {
     expect(markMode('hover', { mark: local, canMark: false, showLabel: false })).toBe(null);
     expect(markMode('hover', { mark: done, canMark: false, showLabel: false })).toBe('badge');
     expect(markMode('hover', { mark: done, canMark: false, showLabel: true })).toBe(null);
+  });
+
+  it('a remote session is marked like a local one: its host keeps the mark (MOS-1170)', () => {
+    const remote = { sessionId: 's', remote: true };
+    expect(markMode('hover', { mark: remote, canMark: true, showLabel: true })).toBe('hover');
     expect(
-      markMode('hover', { mark: { done: true, remote: true }, canMark: true, showLabel: false }),
-    ).toBe('badge');
+      markMode('hover', { mark: { ...remote, done: true }, canMark: true, showLabel: false }),
+    ).toBe('shown');
   });
 
   it('nothing for an agent the server listed no session for', () => {

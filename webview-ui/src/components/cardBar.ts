@@ -60,8 +60,9 @@ export function stopMode(
 /**
  * How a card shows its done check (office/sessionMarks.ts), or null for none:
  * a button that marks or unmarks the session where this office may
- * (`canMark`: a tokened standalone office; never a remote session, whose mark
- * is its host's), else `badge`, a check that only shows. Not done, the button
+ * (`canMark`: a tokened standalone office, and not a remote host's service; a
+ * remote session's mark is written on its host, MOS-1170), else `badge`, a
+ * check that only shows. Not done, the button
  * follows the × (`close`). Done, the desktop label already carries a check
  * before the name (`showLabel`), so the button still follows the ×; the
  * phone row has no label, so the button (or the badge) stays shown.
@@ -80,7 +81,7 @@ export function markMode(
 ): CloseMode | 'badge' | null {
   if (!mark) return null;
   const done = mark.done === true;
-  if (!canMark || mark.remote) return done && !showLabel ? 'badge' : null;
+  if (!canMark) return done && !showLabel ? 'badge' : null;
   return done && !showLabel ? 'shown' : close;
 }
 

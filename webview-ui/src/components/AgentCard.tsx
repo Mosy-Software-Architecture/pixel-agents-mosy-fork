@@ -147,7 +147,12 @@ export function AgentCard({
   // Its session's done mark (office/sessionMarks.ts): the check.
   const mark = useSyncExternalStore(subscribeSessionMarks, () => sessionMarkOf(agentId));
   const done = mark?.done === true;
-  const check = markMode(close, { mark, canMark: onMarkDone !== undefined, showLabel });
+  // A remote host's service is never marked from here (MOS-1170).
+  const check = markMode(close, {
+    mark,
+    canMark: onMarkDone !== undefined && session?.service !== true,
+    showLabel,
+  });
   return (
     <div
       className={`group relative pointer-events-auto flex items-stretch gap-1 p-1 cursor-pointer border-2 shrink-0 ${CARD_VARIANT[variant]}`}

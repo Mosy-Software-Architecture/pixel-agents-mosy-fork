@@ -8,9 +8,17 @@
 import type { AgentSessionMark, AgentSessionMarks } from '../../core/src/messages.js';
 import type { HookProvider } from '../../core/src/provider.js';
 import type { AgentStateStore } from './agentStateStore.js';
+import type { RemoteHost } from './configPersistence.js';
 import { SESSION_MARKS_CHECK_MS } from './constants.js';
 import { SESSION_ID_PATTERN } from './conversations.js';
-import { remoteSessionDone } from './remoteHosts.js';
+import {
+  configuredRemoteHosts,
+  refreshRemoteHosts,
+  remoteSessionDone,
+  remoteSessionOf,
+  setCachedRemoteDone,
+} from './remoteHosts.js';
+import { setRemoteSessionMark } from './remoteSessionControl.js';
 
 /** The sessions marked done whose mark holds; none when the provider keeps no
  *  marks or they can't be read. */
@@ -26,7 +34,8 @@ export function doneSessionsOf(provider: HookProvider): ReadonlyMap<string, numb
 /**
  * Each main agent's session and whether it is marked done, by agent id (as a
  * string, the wire's map key). A remote agent's mark is its host's (read with
- * the host's listing) and flagged `remote`: the office only shows it.
+ * the host's listing) and flagged `remote`: the office writes it there with
+ * the host's own session-marks.py (setRemoteSessionDone).
  * Sub-agents and Teammates have no card, so none of them.
  */
 export function agentSessionMarks(
@@ -124,5 +133,83 @@ export function setSessionDone(
     return;
   }
   console.log(`[Pixel Agents] Session ${sessionId} ${done ? 'marked done' : 'unmarked'}`);
+  store.broadcast({ ...agentSessionMarksMessage(store, provider) });
+}
+
+/**
+ * The host a `setSessionDone` is for (MOS-1170): the one it names, else the
+ * host of the remote agent running that session; undefined for a local one.
+ */
+export function remoteMarkHost(
+  store: AgentStateStore,
+  msg: { sessionId?: unknown; host?: unknown },
+): string | undefined {
+  if (typeof msg.host === 'string' && msg.host) return msg.host;
+  if (typeof msg.sessionId !== 'string') return undefined;
+  for (const [, agent] of store) {
+    if (agent.remoteHost !== undefined && agent.sessionId === msg.sessionId) {
+      return agent.remoteHost;
+    }
+  }
+  return undefined;
+}
+
+export interface RemoteMarkDeps {
+  hosts?: () => RemoteHost[];
+  /** Write the mark on the host (setRemoteSessionMark: session-marks.py). */
+  mark?: (host: RemoteHost, sessionId: string, done: boolean) => Promise<string | null>;
+  /** Ask the host for a new listing (refreshRemoteHosts). */
+  refresh?: (hosts: readonly RemoteHost[]) => Promise<void> | null;
+}
+
+/**
+ * A `setSessionDone` for a remote host's session: mark it done there or take
+ * the mark off, with the host's session-marks.py (the office never writes the
+ * host's file itself), then tell every office as for a local one. Only a
+ * configured host and a session the office knows there (its last listing, or
+ * an agent running it), never a service. A refused or failed write is logged
+ * and changes nothing. Resolves once the offices were told (or not).
+ */
+export async function setRemoteSessionDone(
+  store: AgentStateStore,
+  provider: HookProvider,
+  hostName: string,
+  msg: { sessionId?: unknown; done?: unknown },
+  deps: RemoteMarkDeps = {},
+): Promise<void> {
+  const { sessionId, done } = msg;
+  if (typeof sessionId !== 'string' || !SESSION_ID_PATTERN.test(sessionId)) return;
+  if (typeof done !== 'boolean') return;
+  const hosts = (deps.hosts ?? configuredRemoteHosts)();
+  const host = hosts.find((h) => h.name === hostName);
+  if (!host) return;
+  const listed = remoteSessionOf(hosts, hostName, sessionId)?.session;
+  let agentRuns = false;
+  let service = listed?.service === true;
+  for (const [, agent] of store) {
+    if (agent.remoteHost === hostName && agent.sessionId === sessionId) {
+      agentRuns = true;
+      if (agent.remoteService) service = true;
+    }
+  }
+  if (!listed && !agentRuns) return;
+  if (service) {
+    console.warn(`[Pixel Agents] Remote: not marking ${hostName}'s service ${sessionId}`);
+    return;
+  }
+  const reason = await (deps.mark ?? setRemoteSessionMark)(host, sessionId, done);
+  if (reason !== null) {
+    console.warn(
+      `[Pixel Agents] Remote: ${done ? 'marking' : 'unmarking'} ${sessionId} on ${hostName} failed: ${reason}`,
+    );
+    return;
+  }
+  console.log(
+    `[Pixel Agents] Remote: session ${sessionId} on ${hostName} ${done ? 'marked done' : 'unmarked'}`,
+  );
+  setCachedRemoteDone(hostName, sessionId, done);
+  store.broadcast({ ...agentSessionMarksMessage(store, provider) });
+  // The host's own word, which may differ (a prompt voided it meanwhile).
+  await (deps.refresh ?? ((h) => refreshRemoteHosts(h, 0)))([host]);
   store.broadcast({ ...agentSessionMarksMessage(store, provider) });
 }

@@ -33,7 +33,7 @@ interface ConversationSearchProps {
   zIndex?: number;
   /** Mark a local conversation done or not (its row's check button); absent
    *  in a read-only office. Done conversations are listed here only. */
-  onMarkDone?: (sessionId: string, done: boolean) => void;
+  onMarkDone?: (sessionId: string, done: boolean, host?: string) => void;
 }
 
 /**
@@ -231,6 +231,12 @@ function SearchBody({
               statusFor={statusFor}
               now={hostListing?.receivedAt ?? 0}
               roomy={roomy}
+              onToggleDone={
+                // Marked on the host (MOS-1170); never a service.
+                onMarkDone && conversation.remoteKind !== 'service'
+                  ? () => onMarkDone(conversation.sessionId, !conversation.done, host.name)
+                  : undefined
+              }
             />
           ))}
         {hostResults?.length === 0 && (

@@ -150,6 +150,22 @@ export function remoteSessionDone(hostName: string, sessionId: string): boolean 
   return listings.get(hostName)?.sessions.some((s) => s.sessionId === sessionId && s.done) ?? false;
 }
 
+/** The background job a host's last listing says runs its session (its short
+ *  id), if any. */
+export function remoteSessionBackground(hostName: string, sessionId: string): string | undefined {
+  return listings.get(hostName)?.sessions.find((s) => s.sessionId === sessionId)?.background;
+}
+
+/** Set a host's session's done mark in the office's copy of its listing, after
+ *  the office wrote it there: the sidebar and the card say so at once, before
+ *  the next listing (which reads it from the host). */
+export function setCachedRemoteDone(hostName: string, sessionId: string, done: boolean): void {
+  const session = listings.get(hostName)?.sessions.find((s) => s.sessionId === sessionId);
+  if (!session) return;
+  if (done) session.done = true;
+  else delete session.done;
+}
+
 /** The agent in the office running a host's session, if any. */
 export function remoteAgentOf(
   store: AgentStateStore,
