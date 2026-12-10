@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+
 import type { StateAdapter } from '../../core/src/adapter.js';
 import type { RoleAgent } from '../../core/src/messages.js';
 import { rosterPick } from '../../core/src/paletteUtils.js';
@@ -234,11 +236,34 @@ function redirectResume(
     `[Pixel Agents] Resume: session ${sessionId.slice(0, 8)} continues as ${redirect.liveSessionId.slice(0, 8)} (${redirect.kind}), not resumed`,
   );
   if (redirect.kind === 'attach') {
+    // Nothing opened: the log and the sender are told why (MOS-1175).
+    const notOpened = (reason: string): void => {
+      console.error(
+        `[Pixel Agents] Resume: background session ${redirect.backgroundId} (${redirect.liveSessionId.slice(0, 8)}) not opened -- ${reason}`,
+      );
+      send({
+        type: 'resumeRedirected',
+        sessionId,
+        liveSessionId: redirect.liveSessionId,
+        notice: `Could not open background session ${redirect.backgroundId}: ${reason}`,
+      });
+    };
+    // A job that has written no transcript yet (blocked in a startup dialog)
+    // is attached to all the same, watching the file the CLI will write:
+    // where the job runs, else beside the transcript of the session asked for.
     const transcript =
       redirect.transcript ??
-      transcriptOfSession(deps.provider, redirect.liveSessionId, undefined, undefined);
-    if (!transcript) return;
-    launchStandaloneAgent(deps, {
+      transcriptOfSession(deps.provider, redirect.liveSessionId, redirect.besides, redirect.cwd);
+    if (!transcript) {
+      notOpened('nothing says where its transcript will be written');
+      return;
+    }
+    if (!redirect.transcript && !fs.existsSync(transcript)) {
+      console.log(
+        `[Pixel Agents] Resume: background session ${redirect.backgroundId} has no transcript yet, attaching and waiting for ${transcript}`,
+      );
+    }
+    const opened = launchStandaloneAgent(deps, {
       directoryPath: msg.directoryPath as string,
       bypassPermissions,
       palette: conversationLook(redirect.liveSessionId)?.palette,
@@ -249,6 +274,13 @@ function redirectResume(
         attach: redirect.backgroundId,
       },
     });
+    if (opened === null) {
+      notOpened(
+        deps.ptyManager.isAvailable()
+          ? 'its terminal did not start (the server log says why)'
+          : (deps.ptyManager.unavailableReason() ?? 'the terminal is unavailable'),
+      );
+    }
     return;
   }
   if (redirect.kind === 'none') return;

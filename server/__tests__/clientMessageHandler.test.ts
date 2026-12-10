@@ -1564,6 +1564,95 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
       expect(store.has(id)).toBe(true);
     });
 
+    // ── A background job with no transcript of its own yet (MOS-1175) ──
+
+    const liveId = 'f9675c6e-5d0b-4c53-9a59-3f0f4f5b8a10';
+
+    /** The pressed session is over, and its title runs as a background job
+     *  blocked in a startup dialog: listed by the CLI, no transcript written. */
+    function continuesAsBlockedJob(job: Record<string, unknown> = {}): string {
+      const projectDir = claudeProvider.getSessionDirs!(workDir)[0];
+      fs.writeFileSync(
+        path.join(projectDir, `${sessionId}.jsonl`),
+        [
+          { type: 'custom-title', customTitle: 'project-manager' },
+          { type: 'user', cwd: workDir },
+        ]
+          .map((record) => `${JSON.stringify(record)}\n`)
+          .join(''),
+      );
+      enableClaudeAgentsList(async () =>
+        JSON.stringify([
+          {
+            id: 'f9675c6e',
+            kind: 'background',
+            sessionId: liveId,
+            name: 'project-manager',
+            state: 'blocked',
+            ...job,
+          },
+        ]),
+      );
+      return path.join(projectDir, `${liveId}.jsonl`);
+    }
+
+    it.each([
+      ['where the CLI says it runs', () => ({ cwd: workDir })],
+      ['beside the transcript of the session pressed', () => ({})],
+    ])(
+      'attaches to a background job that has no transcript yet, waiting for it %s',
+      async (_where, job) => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        const expected = continuesAsBlockedJob(job());
+        const { manager, spawnArgs } = workingPtyManager();
+
+        dispatch(
+          { type: 'resumeConversation', sessionId, directoryPath: workDir },
+          ctx({ runtime, ptyManager: manager }),
+        );
+        await flush();
+
+        expect(spawnArgs).toEqual([['attach', 'f9675c6e']]);
+        const [[, agent]] = [...store];
+        expect(agent.sessionId).toBe(liveId);
+        expect(agent.jsonlFile).toBe(expected);
+        expect(fs.existsSync(expected)).toBe(false);
+        expect(sent.filter((m) => m.type === 'resumeRedirected')).toEqual([]);
+        expect(log.mock.calls.flat().join('\n')).toContain(
+          `background session f9675c6e has no transcript yet, attaching and waiting for ${expected}`,
+        );
+        log.mockRestore();
+      },
+    );
+
+    it('says why, in the office and in the log, when the background job cannot be opened', async () => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      continuesAsBlockedJob({ cwd: workDir });
+      const manager = new PtySessionManager(() => ({
+        module: null,
+        moduleId: null,
+        reason: 'node-pty is not installed',
+      }));
+
+      dispatch(
+        { type: 'resumeConversation', sessionId, directoryPath: workDir },
+        ctx({ runtime, ptyManager: manager }),
+      );
+      await flush();
+
+      expect(store.size).toBe(0);
+      const notices = sent.filter((m) => m.type === 'resumeRedirected');
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toMatchObject({ sessionId, liveSessionId: liveId });
+      expect(notices[0].notice).toMatch(/^Could not open background session f9675c6e: .+/);
+      expect(error.mock.calls.flat().join('\n')).toMatch(
+        /background session f9675c6e \(f9675c6e\) not opened -- .+/,
+      );
+      log.mockRestore();
+      error.mockRestore();
+    });
+
     /** The transcript, filed where the sidebar looks: the host Directory (the server's cwd). */
     function fileUnderHostDirectory(): void {
       const cwdSessions = claudeProvider.getSessionDirs!(process.cwd())[0];
