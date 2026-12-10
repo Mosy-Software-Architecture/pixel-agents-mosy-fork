@@ -2245,8 +2245,9 @@ components:
         under another id. Pressing the row goes there instead: to the agent
         running it in the office (`agentId`; the client focuses it), or, when
         it runs in a terminal the office did not launch, the client shows
-        `notice`. A background session is attached to instead and needs no
-        answer. Sent to the sender only.
+        `notice`. A background session is attached to instead, even one that
+        has written no transcript yet, and needs no answer; when it could not
+        be opened, `notice` says why. Sent to the sender only.
       type: object
       additionalProperties: false
       required: [type, sessionId, liveSessionId]

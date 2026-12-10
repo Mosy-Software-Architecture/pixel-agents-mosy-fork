@@ -379,8 +379,19 @@ export function resumeRequest(
 export type ResumeRedirect =
   /** An agent in the office runs it: the client goes to that agent. */
   | { kind: 'agent'; liveSessionId: string; agentId: number }
-  /** It runs in the CLI's background service: attach to it. */
-  | { kind: 'attach'; liveSessionId: string; backgroundId: string; transcript?: string }
+  /** It runs in the CLI's background service: attach to it. `transcript` is
+   *  its own when the Directory lists one. A job that has written none yet
+   *  (blocked in a startup dialog) is attached to all the same: `cwd` (where
+   *  the CLI says it runs) and `besides` (the asked session's transcript) say
+   *  where its transcript will be written. */
+  | {
+      kind: 'attach';
+      liveSessionId: string;
+      backgroundId: string;
+      transcript?: string;
+      cwd?: string;
+      besides?: string;
+    }
   /** It runs in a terminal the office did not launch, under `name`. */
   | { kind: 'elsewhere'; liveSessionId: string; name?: string }
   /** It is superseded and nothing runs what continues it: nothing to do. */
@@ -432,11 +443,14 @@ export function resumeRedirect(
   );
   if (background?.backgroundId) {
     const transcript = findTranscript(provider, directoryPath, target);
+    const besides = findTranscript(provider, directoryPath, sessionId);
     return {
       kind: 'attach',
       liveSessionId: target,
       backgroundId: background.backgroundId,
       ...(transcript ? { transcript } : {}),
+      ...(background.cwd ? { cwd: background.cwd } : {}),
+      ...(besides ? { besides } : {}),
     };
   }
   const elsewhere = live.find((s) => s.sessionId === target);
