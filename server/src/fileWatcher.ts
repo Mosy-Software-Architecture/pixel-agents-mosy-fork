@@ -48,7 +48,7 @@ import type { DismissalTracker } from './dismissalTracker.js';
 import { assignPaletteIfNeeded } from './paletteAssigner.js';
 import { pathsMatch } from './pathKey.js';
 import { flushRecency, seedRecency } from './recency.js';
-import { seedSessionInfo } from './sessionInfo.js';
+import { seedSessionInfo, settleSessionInfo } from './sessionInfo.js';
 import type { SubagentWatch } from './subagentWatch.js';
 import { cancelPermissionTimer, cancelWaitingTimer, clearAgentActivity } from './timerManager.js';
 import { getHookProvider, processTranscriptLine } from './transcriptParser.js';
@@ -141,9 +141,12 @@ export function startFileWatching(
     }
     const agent = agents.get(agentId)!;
     const prevOffset = agent.fileOffset;
+    const prevLines = agent.linesProcessed;
     readNewLines(agentId, agents, waitingTimers, permissionTimers);
     // What those lines moved, or a turn that ended since (recency.ts).
     flushRecency(agentId, agent, agents);
+    // The transcript has spoken: a stand-in agent setting it did not replace goes.
+    if (agent.linesProcessed !== prevLines) settleSessionInfo(agentId, agent, agents);
 
     // HEURISTIC FALLBACK: Per-agent /clear detection (skipped when hooks handle sessions).
     // When hooks are active, SessionEnd+SessionStart handle /clear reliably.

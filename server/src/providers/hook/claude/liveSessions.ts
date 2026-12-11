@@ -52,7 +52,7 @@ function readEntry(file: string): LiveCliSession | null {
     return null; // Gone, or caught mid-write.
   }
   if (!isRecord(raw)) return null;
-  const { pid, sessionId, name, status, kind, jobId } = raw;
+  const { pid, sessionId, name, status, kind, jobId, agent } = raw;
   if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return null;
   if (typeof sessionId !== 'string' || !sessionId) return null;
   const background = kind === CLAUDE_REGISTRY_BACKGROUND_KIND;
@@ -63,6 +63,7 @@ function readEntry(file: string): LiveCliSession | null {
     ...(typeof status === 'string' && status ? { status } : {}),
     ...(background ? { kind: 'background' as const } : {}),
     ...(background && typeof jobId === 'string' && jobId ? { backgroundId: jobId } : {}),
+    ...(typeof agent === 'string' && agent ? { agent } : {}),
     ...processFields(raw),
   };
 }

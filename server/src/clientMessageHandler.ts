@@ -69,6 +69,7 @@ import {
   remoteSessionOf,
 } from './remoteHosts.js';
 import { forgetRemoteOpen } from './remoteOpens.js';
+import { seedProvisionalAgentSetting } from './sessionInfo.js';
 import {
   agentSessionMarksMessage,
   doneSessionsOf,
@@ -722,6 +723,9 @@ export function handleClientMessage(
           directory: { ...directory, source: 'user' },
         });
         if (id === null) return;
+        // Its transcript comes with its first message: until then the card
+        // goes by the role it was launched as (MOS-1196).
+        if (agent !== undefined) seedProvisionalAgentSetting(id, store, null, agent);
         const recent = recordCharacterUse(picked);
         if (recent) store.broadcast(recent);
       });
