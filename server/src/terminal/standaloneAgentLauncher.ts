@@ -29,6 +29,7 @@ import { directoryAt } from '../directories.js';
 import { startFileWatching } from '../fileWatcher.js';
 import { directoryNameFor, hostDirectory } from '../hostDirectory.js';
 import { assignPaletteIfNeeded } from '../paletteAssigner.js';
+import { seedProvisionalAgentSetting } from '../sessionInfo.js';
 import type { AgentState } from '../types.js';
 import { inheritedEnv, terminalEnv } from './terminalEnv.js';
 import type { TerminalSession, TerminalSessions } from './terminalSessions.js';
@@ -194,6 +195,9 @@ export function launchStandaloneAgent(
   // Set before admitting: the terminal's announcement carries it.
   agent.wheelReports = launch.wheelReports || undefined;
   admitTerminalAgent(deps, agent, session);
+  // No transcript until the session's first message: its card and character
+  // go by the agent it was launched as, else the registry's (MOS-1196).
+  seedProvisionalAgentSetting(id, store, provider, options.agent);
   // A fresh session starts with an empty context: a full gauge from the spawn on.
   // A resumed one keeps its gauge, read from its transcript.
   if (!options.resume) clearContextUsage(id, store);
@@ -405,6 +409,8 @@ export async function restoreBackgroundAgents(
     .map((p) => (p.isExternal ? p : { ...p, isExternal: true }));
   runtime.restoreExternalAgents(records);
   const restored = outlived.map((p) => p.id).filter((id) => store.has(id));
+  // One that has not written its transcript yet goes by the registry's agent (MOS-1196).
+  for (const id of restored) seedProvisionalAgentSetting(id, store, provider);
   console.log(
     `[Pixel Agents] Background: ${restored.length} agent(s) still running in the background, back as Headless`,
   );

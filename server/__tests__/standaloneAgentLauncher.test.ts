@@ -829,6 +829,45 @@ describe('launchStandaloneAgent', () => {
     expect(runtime.pollingTimers.has(id)).toBe(true);
   });
 
+  it('a role launched with no prompt goes by its launch agent until its transcript says (MOS-1196)', () => {
+    vi.useFakeTimers();
+    const harness = workingPtyManager();
+    const id = launch(harness, { agent: 'casita:charalanda' })!;
+    const agent = store.get(id)!;
+    const agentSettings = () =>
+      broadcasts
+        .filter((m) => m.type === 'agentSessionInfo' && m.id === id)
+        .map((m) => m.agentSetting);
+
+    // No transcript yet (the CLI writes it with the first message).
+    expect(agent.sessionInfo?.agentSetting).toBe('casita:charalanda');
+    expect(agentSettings()).toEqual(['casita:charalanda']);
+    vi.advanceTimersByTime(JSONL_POLL_INTERVAL_MS * 10);
+    expect(agent.sessionInfo?.agentSetting).toBe('casita:charalanda');
+
+    // The first message: its header records come in one write; the transcript wins.
+    fs.writeFileSync(
+      agent.jsonlFile,
+      [
+        { type: 'custom-title', customTitle: 'charalanda' },
+        { type: 'agent-setting', agentSetting: 'charalanda-casita:charalanda' },
+        { type: 'user', message: { role: 'user', content: 'hi' } },
+      ]
+        .map((r) => JSON.stringify(r) + '\n')
+        .join(''),
+    );
+    vi.advanceTimersByTime(JSONL_POLL_INTERVAL_MS * 4);
+    expect(agent.sessionInfo).toMatchObject({ agentSetting: 'charalanda-casita:charalanda' });
+    expect(agent.sessionInfo?.agentSettingProvisional).toBeUndefined();
+    expect(agentSettings().at(-1)).toBe('charalanda-casita:charalanda');
+  });
+
+  it('a plain launch stands in with nothing', () => {
+    const harness = workingPtyManager();
+    const id = launch(harness)!;
+    expect(store.get(id)!.sessionInfo).toBeUndefined();
+  });
+
   it('does not adopt the JSONL of an agent that was closed while polling', () => {
     vi.useFakeTimers();
     const harness = workingPtyManager();

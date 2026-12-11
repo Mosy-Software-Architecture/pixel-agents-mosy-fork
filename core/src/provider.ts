@@ -152,6 +152,11 @@ export interface SessionInfo {
   color?: string;
   /** The agent definition the session runs as (Claude: `--agent`). */
   agentSetting?: string;
+  /** True while `agentSetting` is not the transcript's but a stand-in until
+   *  the transcript is written (MOS-1196): the agent the office launched the
+   *  session with, else the one the CLI's registry says it runs as. The
+   *  transcript's first lines replace it, or drop it when they name none. */
+  agentSettingProvisional?: boolean;
 }
 
 /** One transcript record's news about its session (HookProvider.sessionInfoFromRecord).
@@ -209,6 +214,10 @@ export interface LiveCliSession {
   /** When the process started (ms since the epoch), when the CLI records it:
    *  with `pid`, it tells one process from a later one given the same pid. */
   startedAt?: number;
+  /** The agent definition the process runs as, when the CLI records it
+   *  (Claude: the registry's `agent`, from `--agent`). Less sure than the
+   *  transcript: it once named another role than the session ran as. */
+  agent?: string;
 }
 
 /** Where a transcript's session starts and ends in time, and how it began

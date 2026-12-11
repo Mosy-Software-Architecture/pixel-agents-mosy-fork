@@ -94,6 +94,34 @@ describe('Claude live sessions', () => {
   });
 });
 
+describe('the agent a registered session runs as', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-claude-sessions-agent-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reads the registry's `agent` (MOS-1196), and leaves it out when there is none", () => {
+    const write = (body: Record<string, unknown>) =>
+      fs.writeFileSync(path.join(dir, `${process.pid}.json`), JSON.stringify(body));
+    const sessionId = 'a1c6abcb-944c-45bb-8818-f5f14278739f';
+    write({
+      pid: process.pid,
+      sessionId,
+      kind: 'bg',
+      jobId: 'a1c6abcb',
+      agent: 'casita:charalanda',
+    });
+    expect(liveSessions(dir)[0]).toMatchObject({ sessionId, agent: 'casita:charalanda' });
+    write({ pid: process.pid, sessionId, agent: '' });
+    expect(liveSessions(dir)[0]).not.toHaveProperty('agent');
+  });
+});
+
 describe('merging the registry with claude agents --json', () => {
   const bg = { kind: 'background' as const };
 
