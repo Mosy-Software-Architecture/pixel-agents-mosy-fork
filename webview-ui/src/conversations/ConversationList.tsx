@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
 
+import { WORKTREES_ENABLED } from '../../../core/src/constants.js';
 import type {
   Conversation,
   DirectoryConversations,
@@ -16,12 +17,14 @@ import {
   CONVERSATION_EXPANDED_KEY,
   CONVERSATION_UNFOLD_MS,
   CONVERSATIONS_PER_DIRECTORY,
+  CONVERSATIONS_REFRESH_DEBOUNCE_MS,
   CONVERSATIONS_SHOW_MORE_STEP,
   MUGSHOT_CROP_SIDE_PX,
   RECENT_CONVERSATIONS_COUNT,
 } from '../constants.js';
 import { prefersReducedMotion } from '../hooks/usePresence.js';
 import { useShowDirectoryNames } from '../hooks/useShowDirectoryNames.js';
+import { transport } from '../transport/index.js';
 import { goesToAgent, liveElsewhereBadge, liveElsewhereTitle } from './liveElsewhere.js';
 import { doneHiddenCount, recentSection } from './recent.js';
 import {
@@ -38,6 +41,16 @@ import { rowPress, supersededLabel, supersededTitle } from './superseded.js';
 import { timeAgo } from './timeAgo.js';
 import { conversationTitleColor } from './titleColor.js';
 import { type ConversationLimits, useConversations } from './useConversations.js';
+import { WorktreeList, type WorktreesListing } from './WorktreeList.js';
+
+/** Messages after which an open section's Worktrees may have changed: an agent
+ *  arrived (perhaps in a new Worktree), left, moved, or a reconnect resynced. */
+const WORKTREES_REFRESH_ON = new Set([
+  'agentCreated',
+  'agentClosed',
+  'existingAgents',
+  'agentWorktreeChanged',
+]);
 
 interface ConversationListProps {
   /** Whether it shows: the list is only fetched (and kept fresh) while it does. */
@@ -53,6 +66,9 @@ interface ConversationListProps {
   statusFor: (agentId: number) => TabStatus | null;
   /** Rows sized for a finger (the phone's panel). */
   roomy?: boolean;
+  /** Each Directory's Worktrees, listed in its section (privileged offices,
+   *  where the fork turns Worktrees on: WORKTREES_ENABLED). */
+  worktrees?: WorktreesListing;
   /** Open the search over every conversation (or one Directory's, or one
    *  remote host's). */
   onSearch?: (scope: ConversationSearchScope) => void;
@@ -86,6 +102,7 @@ export function ConversationList({
   onOpenRemote,
   statusFor,
   roomy = false,
+  worktrees,
   onSearch,
 }: ConversationListProps) {
   /** What pressing a row does: one an agent with a terminal runs opens that
@@ -179,6 +196,9 @@ export function ConversationList({
             press={press}
             statusFor={statusFor}
             roomy={roomy}
+            worktrees={WORKTREES_ENABLED ? worktrees : undefined}
+            onResume={onResume}
+            onOpenAgent={onOpenAgent}
             onShowMore={() => showMore(directory.path)}
             onSearch={
               onSearch &&
@@ -384,6 +404,9 @@ interface SectionProps {
   press: (conversation: Conversation, directory: DirectoryConversations) => () => void;
   statusFor: ConversationListProps['statusFor'];
   roomy: boolean;
+  worktrees: WorktreesListing | undefined;
+  onResume: ConversationListProps['onResume'];
+  onOpenAgent: ConversationListProps['onOpenAgent'];
   /** Lists CONVERSATIONS_SHOW_MORE_STEP more of its conversations. */
   onShowMore: () => void;
   /** Opens the search on this Directory's conversations. */
@@ -398,9 +421,34 @@ function DirectorySection({
   press,
   statusFor,
   roomy,
+  worktrees,
+  onResume,
+  onOpenAgent,
   onShowMore,
   onSearch,
 }: SectionProps) {
+  // Open: ask for its Worktrees, and again whenever an agent arrives, leaves
+  // or moves (a launch into a new Worktree, a Claude Code worktree entered:
+  // those are found only on asking; ours also arrive as broadcasts when the
+  // leave rules or a decision change them).
+  const listsWorktrees = worktrees !== undefined;
+  useEffect(() => {
+    if (!expanded || !listsWorktrees) return;
+    const request = () =>
+      transport.send({ type: 'requestWorktrees', directoryPath: directory.path });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = transport.onMessage((msg) => {
+      if (!WORKTREES_REFRESH_ON.has(msg.type)) return;
+      clearTimeout(timer);
+      timer = setTimeout(request, CONVERSATIONS_REFRESH_DEBOUNCE_MS);
+    });
+    request();
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [expanded, listsWorktrees, directory.path]);
+  const directoryWorktrees = worktrees?.byDirectory[directory.path] ?? [];
   const { conversations } = directory;
   const empty = conversations.length === 0;
   const runningIds = conversations.flatMap((c) => (c.agentId !== undefined ? [c.agentId] : []));
@@ -470,6 +518,18 @@ function DirectorySection({
               </div>
             )}
           </div>
+        )}
+        {worktrees && (
+          <WorktreeList
+            directoryPath={directory.path}
+            worktrees={directoryWorktrees}
+            cliName={worktrees.cliName}
+            error={worktrees.error}
+            onResume={onResume}
+            onOpenAgent={onOpenAgent}
+            statusFor={statusFor}
+            roomy={roomy}
+          />
         )}
       </Unfold>
     </section>

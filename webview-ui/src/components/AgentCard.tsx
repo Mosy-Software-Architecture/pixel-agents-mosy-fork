@@ -45,6 +45,8 @@ import { PixelIcon } from './ui/PixelIcon.js';
 export interface AgentAppearance {
   palette: number;
   repeat: number;
+  /** The Worktree the agent runs in: the card wears its icon, the title its branch. */
+  worktree?: AgentWorktree;
 }
 
 /** Agent activity reflected by the tab's status dot. */
@@ -157,7 +159,7 @@ export function AgentCard({
     <div
       className={`group relative pointer-events-auto flex items-stretch gap-1 p-1 cursor-pointer border-2 shrink-0 ${CARD_VARIANT[variant]}`}
       onClick={() => onSelect(agentId)}
-      title={title}
+      title={appearance.worktree ? `${title} · worktree ${appearance.worktree.branch}` : title}
       role="group"
       aria-label={`${sessionName(agentId, session?.title, role)}, ${activity}`}
       data-testid="agent-card"
@@ -243,6 +245,16 @@ export function AgentCard({
             {/* Small: on the phone a done one stays over the mug shot. */}
             <PixelIcon name="check" scale={1} />
           </Button>
+        )}
+        {/* A Worktree agent's mark, over the mug shot's top-left corner (the
+            context bar runs along the foot), where no skull stands. */}
+        {appearance.worktree && stop === null && (
+          <span
+            data-testid="card-worktree"
+            className="absolute top-0 left-0 flex bg-bg text-text p-1 pointer-events-none"
+          >
+            <PixelIcon name="worktree" scale={1} />
+          </span>
         )}
       </span>
       {/* Close on top, status dot at the bottom, both centred over the

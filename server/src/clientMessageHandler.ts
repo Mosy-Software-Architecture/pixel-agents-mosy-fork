@@ -1,12 +1,14 @@
 import * as fs from 'fs';
 
 import type { StateAdapter } from '../../core/src/adapter.js';
-import type { RoleAgent } from '../../core/src/messages.js';
+import { WORKTREES_ENABLED } from '../../core/src/constants.js';
+import type { Directory, RoleAgent } from '../../core/src/messages.js';
 import { rosterPick } from '../../core/src/paletteUtils.js';
 import type { HookProvider } from '../../core/src/provider.js';
 import { resendAgentActivity } from './agentActivityResend.js';
 import { handleAgentCharacterClientMessage } from './agentCharacter.js';
 import { buildAgentDiagnostics } from './agentDiagnostics.js';
+import { existingAgentWorktrees } from './agentMessages.js';
 import type { AgentRuntime } from './agentRuntime.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import type { LoadedAssets, LoadedCharacterSprites, LoadedPetSprites } from './assetLoader.js';
@@ -42,6 +44,7 @@ import {
   sessionsLiveElsewhere,
 } from './conversations.js';
 import {
+  directoryAt,
   handleDirectoryClientMessage,
   type HostDirectoryEntry,
   listDirectories,
@@ -103,6 +106,18 @@ import {
 import type { TerminalSessions } from './terminal/terminalSessions.js';
 import { ticketsLoadedMessage } from './tickets.js';
 import { applyUsageBridgeChoice, usageSnapshotMessages } from './usageLimits.js';
+import {
+  prepareWorktreeLaunch,
+  retireUnlaunched,
+  worktreeRejectedMessage,
+} from './worktreeLaunch.js';
+import {
+  handleCloseAgent,
+  handleDecideWorktree,
+  handleRequestWorktrees,
+  sendWorktreesSnapshot,
+} from './worktreeLeave.js';
+import { handleRequestWorktreeOptions, launchWorktreeChoices } from './worktreeOptions.js';
 
 type WsSend = (message: Record<string, unknown>) => void;
 
@@ -128,6 +143,13 @@ export interface AssetCache {
   carpetTiles: string[][][][] | null;
   furniture: LoadedAssets | null;
   defaultLayout: Record<string, unknown> | null;
+}
+
+/** Why `ptyManager` can't start a terminal now, or null when it can. */
+function terminalUnavailableReason(ptyManager: TerminalSessions): string | null {
+  return ptyManager.isAvailable()
+    ? null
+    : (ptyManager.unavailableReason() ?? 'The terminal is unavailable.');
 }
 
 export interface ClientMessageContext {
@@ -233,6 +255,7 @@ function redirectResume(
   msg: Record<string, unknown>,
   send: WsSend,
   bypassPermissions: boolean,
+  directory: Directory | undefined,
 ): void {
   const sessionId = msg.sessionId as string;
   console.log(
@@ -267,7 +290,8 @@ function redirectResume(
       );
     }
     const opened = launchStandaloneAgent(deps, {
-      directoryPath: msg.directoryPath as string,
+      directory,
+      cwd: msg.directoryPath as string,
       bypassPermissions,
       palette: conversationLook(redirect.liveSessionId)?.palette,
       resume: {
@@ -326,7 +350,14 @@ function openConversation(
       // bringing back a session that is over.
       const redirect = resumeRedirect(store, provider, msg, runtime.superseded);
       if (redirect) {
-        redirectResume(deps, redirect, msg, send, bypassPermissions);
+        redirectResume(
+          deps,
+          redirect,
+          msg,
+          send,
+          bypassPermissions,
+          launchDirectoryFor(ctx, msg.directoryPath as string | undefined),
+        );
         return;
       }
       const resume = resumeRequest(store, provider, msg, runtime.superseded);
@@ -528,6 +559,20 @@ function conversationDirectoriesFor(ctx: ClientMessageContext) {
   return listDirectories(hostDirectoriesFor(ctx));
 }
 
+/**
+ * The Directory a launch request names: the one at its `directoryPath` (no
+ * path = the server cwd, the host entry), or none when the path is no
+ * Directory. Matched against every host Directory, shown or not, so a hidden
+ * start directory still names its agents. The launcher gets it explicitly,
+ * beside the folder to run in, and never re-derives it from that folder.
+ */
+function launchDirectoryFor(
+  ctx: ClientMessageContext,
+  directoryPath: string | undefined,
+): Directory | undefined {
+  return directoryAt(directoryPath ?? process.cwd(), hostDirectoriesFor(ctx));
+}
+
 /** The drawer's Directories as this client is sent them (shown host entries + the user's). */
 function directoriesMessage(ctx: ClientMessageContext) {
   return {
@@ -590,11 +635,50 @@ export function handleClientMessage(
       // A standing role's session is named after its role (MOS-1103).
       const name = agent !== undefined ? standingLaunchName(ctx, agent) : undefined;
       const picked = rosterPick(msg.palette, getPaletteCount());
+      const directoryPath = msg.directoryPath as string | undefined;
+      const directory = launchDirectoryFor(ctx, directoryPath);
+      const bypassPermissions = adapter?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false;
+      // A roster pick moves to the front of every office's roster, once an
+      // agent wears it: a launch that failed (no PTY, no command) records nothing.
+      const recordPick = (id: number | null) => {
+        if (id === null) return;
+        const recent = recordCharacterUse(picked);
+        if (recent) store.broadcast(recent);
+      };
+      // A launch into a new Worktree (upstream's), only where the fork turns
+      // Worktrees on (WORKTREES_ENABLED, MOS-1301): feature-flow owns them here.
+      if (msg.worktree === true && WORKTREES_ENABLED) {
+        const ptyManager = ctx.ptyManager;
+        const rejectedAt = directoryPath ?? process.cwd();
+        void prepareWorktreeLaunch({
+          directoryPath: rejectedAt,
+          directory,
+          terminalUnavailable: terminalUnavailableReason(ptyManager),
+          ...launchWorktreeChoices(msg),
+        })
+          .then((prepared) => {
+            if (!prepared.ok)
+              return send({ ...worktreeRejectedMessage(rejectedAt, prepared.reason) });
+            const launched = launchStandaloneAgent(
+              { store, runtime, ptyManager, provider: claudeProvider },
+              { ...prepared.where, directory, bypassPermissions, palette: picked },
+            );
+            if (launched === null) {
+              send({
+                ...worktreeRejectedMessage(rejectedAt, retireUnlaunched(store, prepared.where)),
+              });
+            }
+            recordPick(launched);
+          })
+          .catch((err: unknown) => console.error('[Pixel Agents] Worktree launch failed:', err));
+        break;
+      }
       const launched = launchBackgroundAgent(
         { store, runtime, ptyManager: ctx.ptyManager, provider: claudeProvider },
         {
-          directoryPath: msg.directoryPath as string | undefined,
-          bypassPermissions: adapter?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false,
+          directory,
+          cwd: directoryPath,
+          bypassPermissions,
           palette: picked,
           ...(agent !== undefined ? { agent } : {}),
           ...(name !== undefined ? { name } : {}),
@@ -603,13 +687,6 @@ export function handleClientMessage(
       if (name !== undefined) {
         console.log(`[Pixel Agents] Standing role ${agent}: new session named ${name}`);
       }
-      // A roster pick moves to the front of every office's roster, once an
-      // agent wears it: a launch that failed (no PTY, no command) records nothing.
-      const recordPick = (id: number | null) => {
-        if (id === null) return;
-        const recent = recordCharacterUse(picked);
-        if (recent) store.broadcast(recent);
-      };
       if (launched instanceof Promise) void launched.then(recordPick);
       else recordPick(launched);
       break;
@@ -722,7 +799,7 @@ export function handleClientMessage(
         // default characters dress it when nothing was picked.
         const id = launchRemoteAgent(deps, host, session, 'ssh', {
           picked,
-          directory: { ...directory, source: 'user' },
+          directory: { ...directory, source: 'user', isRepo: false },
         });
         if (id === null) return;
         // Its transcript comes with its first message: until then the card
@@ -805,8 +882,8 @@ export function handleClientMessage(
       // merely observed (dismiss the file so the scanner doesn't re-adopt it,
       // then remove). removeAgent fires agentRemoved, which httpServer maps to
       // an agentClosed broadcast.
-      const id = msg.id as number;
-      const agent = store.get(id);
+      const closingId = msg.id as number;
+      const agent = store.get(closingId);
       // The user is done with a remote session: not opened again after a
       // restart (MOS-1144). Before the terminal ends: ssh killed exits with
       // the status a lost connection has.
@@ -816,21 +893,24 @@ export function handleClientMessage(
       // (admitTerminalAgent), as it was before the resume.
       if (
         agent &&
-        ctx.ptyManager?.has(id) &&
+        ctx.ptyManager?.has(closingId) &&
         conversationProvider &&
         liveElsewhere(store, ctx.ptyManager, conversationProvider).has(agent.sessionId)
       ) {
-        ctx.ptyManager.dispose(id);
+        ctx.ptyManager.dispose(closingId);
         break;
       }
-      if (agent && runtime) {
+      // A Worktree agent with uncommitted files is asked about first
+      // (handleCloseAgent), and closed by the answer's closeAgent.
+      if (!runtime) break;
+      void handleCloseAgent(store, msg, send, (id) => {
         // dispose() is a no-op for agents with no terminal, so this is safe for
         // both shapes. The PTY's onExit handler does the store cleanup for
         // PTY-backed agents; do it here too so external agents (and a PTY that
         // never exits) are still removed promptly.
         ctx.ptyManager?.dispose(id);
         runtime.closeAgent(id);
-      }
+      }).catch((err: unknown) => console.error('[Pixel Agents] Close failed:', err));
       break;
     }
 
@@ -850,6 +930,22 @@ export function handleClientMessage(
         .finally(() => stopsInFlight.delete(id));
       break;
     }
+
+    case 'requestWorktrees':
+      void handleRequestWorktrees(store, msg, send);
+      break;
+
+    case 'requestWorktreeOptions':
+      void handleRequestWorktreeOptions(
+        msg.directoryPath,
+        launchDirectoryFor(ctx, msg.directoryPath as string | undefined),
+        send,
+      );
+      break;
+
+    case 'decideWorktree':
+      void handleDecideWorktree(store, msg, send);
+      break;
 
     case 'requestDiagnostics':
       // Point-to-point reply to the requesting socket (NOT a broadcast).
@@ -1303,6 +1399,11 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     send({ ...ticketsLoadedMessage(ctx.store) });
   }
 
+  // 4a-quater. The Worktrees we made, privileged clients only: one waiting on
+  // a decision opens its dialog in this office too. Async (git reads); lands
+  // as a follow-up to the handshake.
+  if (ctx.privileged) sendWorktreesSnapshot(store, send);
+
   // 4b. Directory→Area mappings (must arrive before existingAgents so the
   // webview seat-preference logic has the dict when characters are created).
   send({
@@ -1373,6 +1474,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     agentMeta,
     directoryNames,
     externalAgents,
+    worktrees: existingAgentWorktrees(store),
   });
 
   // 7. Layout last (see step 3): flushes the webview's buffered existingAgents

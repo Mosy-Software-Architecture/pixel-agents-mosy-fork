@@ -17,7 +17,8 @@ import { transport } from '../transport/index.js';
  *  a Directory was added, renamed or removed (one section per Directory), or
  *  an agent gained or lost its terminal (a Headless one's row resumes, one
  *  with a terminal goes to it), or a done mark changed (a done conversation
- *  leaves the lists, an unmarked one comes back). */
+ *  leaves the lists, an unmarked one comes back), or its Worktrees changed
+ *  (a removed one's chats lose their worktree mark). */
 const REFRESH_ON = new Set([
   'agentCreated',
   'agentClosed',
@@ -27,6 +28,7 @@ const REFRESH_ON = new Set([
   'terminalSessionOpened',
   'terminalSessionClosed',
   'agentSessionMarks',
+  'worktreesLoaded',
 ]);
 
 export interface ConversationList {

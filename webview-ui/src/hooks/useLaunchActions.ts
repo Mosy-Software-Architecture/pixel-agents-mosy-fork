@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 
 import { openRemoteConversation, resumeConversation } from '../conversations/useConversations.js';
 import { transport } from '../transport/index.js';
+import type { WorktreeChoices } from '../worktrees/useNewWorktree.js';
 import { markLaunchDirectory, remoteHostOf } from './launchHosts.js';
 import type { Directory } from './useExtensionMessages.js';
 
@@ -13,9 +14,12 @@ import type { Directory } from './useExtensionMessages.js';
  */
 export function useLaunchActions(expectLaunch: () => void) {
   // palette: the character picked from the roster (absent = the Directory's
-  // default characters, else a random pick, server-side).
+  // default characters, else a random pick, server-side). worktree: into a new
+  // Worktree of the Directory's repo, named and based as the new-worktree
+  // modal chose (a failed create answers worktreeRejected and opens no
+  // terminal, so the launch latch just times out).
   const launch = useCallback(
-    (directory: Directory, palette?: number, agent?: string) => {
+    (directory: Directory, palette?: number, agent?: string, worktree?: WorktreeChoices) => {
       expectLaunch();
       // A remote host's folder (the roster's host picker): the session starts
       // on that host.
@@ -37,6 +41,13 @@ export function useLaunchActions(expectLaunch: () => void) {
               directoryPath: directory.path,
               palette,
               ...(agent !== undefined ? { agent } : {}),
+              ...(worktree
+                ? {
+                    worktree: true,
+                    worktreeName: worktree.name,
+                    ...(worktree.from ? { worktreeFrom: worktree.from } : {}),
+                  }
+                : {}),
             },
       );
     },

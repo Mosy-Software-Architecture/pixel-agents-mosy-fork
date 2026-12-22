@@ -28,7 +28,12 @@ interface MobileAgentBarProps {
   onMarkDone?: (sessionId: string, done: boolean) => void;
   /** Launch into a Directory picked from the + card's drawer, wearing
    *  `palette` when the launch started from the roster. */
-  onLaunchDirectory: (directory: Directory, palette?: number, agent?: string) => void;
+  onLaunchDirectory: (
+    directory: Directory,
+    palette?: number,
+    agent?: string,
+    worktree?: boolean,
+  ) => void;
   /** A standing role's card while its session runs: open that session (MOS-1088). */
   onOpenStanding?: (session: StandingSession) => void;
   /** Directories offered by the launch drawer (tap on the + card). */
@@ -190,9 +195,9 @@ export function MobileAgentBar({
             isOpen={menus.isDrawerOpen}
             directories={directories}
             pick={menus.pendingPick}
-            onSelect={(directory, palette, agent) => {
+            onSelect={(directory, palette, agent, worktree) => {
               closeDrawer();
-              onLaunchDirectory(directory, palette, agent);
+              onLaunchDirectory(directory, palette, agent, worktree);
             }}
             onAddDirectory={() => {
               closeDrawer();

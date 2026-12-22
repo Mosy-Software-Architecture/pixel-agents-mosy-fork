@@ -53,6 +53,15 @@ export interface ClaudeMockClearAction {
   atMs: number;
 }
 
+/** The session moves itself to another folder mid-session (Claude Code's
+ *  EnterWorktree / ExitWorktree in an interactive session): `{{cwd}}` becomes
+ *  `cwd`, and the transcript file moves into that folder's project dir. */
+export interface ClaudeMockRelocateSessionAction {
+  kind: 'relocateSession';
+  atMs: number;
+  cwd: string;
+}
+
 export interface ClaudeMockExitAction {
   kind: 'exit';
   atMs: number;
@@ -65,6 +74,7 @@ export type ClaudeMockAction =
   | ClaudeMockWriteJsonAction
   | ClaudeMockDeletePathAction
   | ClaudeMockClearAction
+  | ClaudeMockRelocateSessionAction
   | ClaudeMockExitAction;
 
 export interface ClaudeMockScenario {
@@ -128,6 +138,15 @@ class TimedScenarioStepBuilder {
 
   clear(): ClaudeMockScenarioBuilder {
     this.scenario.pushAction({ kind: 'clear', atMs: this.atMs });
+    return this.scenario;
+  }
+
+  relocateSession(cwd: string): ClaudeMockScenarioBuilder {
+    this.scenario.pushAction({
+      kind: 'relocateSession',
+      atMs: this.atMs,
+      cwd,
+    });
     return this.scenario;
   }
 

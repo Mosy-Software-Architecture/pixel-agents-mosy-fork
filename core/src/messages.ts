@@ -24,6 +24,7 @@ export type ServerMessage =
   | SubagentClear
   | SubagentToolPermission
   | AgentTeamInfo
+  | AgentWorktreeChanged
   | AgentContextUsage
   | AgentSessionInfo
   | LayoutLoaded
@@ -57,6 +58,11 @@ export type ServerMessage =
   | DirectorySuggestions
   | ConversationsLoaded
   | ConversationSearchResults
+  | WorktreeRejected
+  | WorktreeOptions
+  | WorktreeDecisionRejected
+  | AgentCloseQuestion
+  | WorktreesLoaded
   | TerminalAvailability
   | TerminalSessionOpened
   | TerminalSessionClosed
@@ -111,6 +117,9 @@ export type ClientMessage =
   | RequestStandingSessions
   | OpenStandingSession
   | SetSessionDone
+  | RequestWorktrees
+  | RequestWorktreeOptions
+  | DecideWorktree
   | RequestDiagnostics;
 
 export interface ProviderCapabilities {
@@ -127,6 +136,12 @@ export interface AgentCreated {
   palette?: number;
   repeat?: number;
   seatId?: string;
+  worktree?: AgentWorktree;
+}
+
+export interface AgentWorktree {
+  name: string;
+  branch: string;
 }
 
 export interface AgentClosed {
@@ -145,6 +160,7 @@ export interface ExistingAgents {
   agentMeta: Record<string, AgentSeatMeta>;
   directoryNames: Record<string, string>;
   externalAgents: Record<string, boolean>;
+  worktrees?: Record<string, AgentWorktree>;
 }
 
 export interface AgentSeatMeta {
@@ -231,6 +247,12 @@ export interface AgentTeamInfo {
   isTeamLead?: boolean;
   leadAgentId?: number;
   teamUsesTmux?: boolean;
+}
+
+export interface AgentWorktreeChanged {
+  type: 'agentWorktreeChanged';
+  id: number;
+  worktree?: AgentWorktree;
 }
 
 export interface AgentContextUsage {
@@ -396,11 +418,17 @@ export interface Directory {
   name: string;
   path: string;
   source: DirectorySource;
+  isRepo: boolean;
+  hasOrigin?: boolean;
+  worktreeBase?: WorktreeBase;
+  worktreeBranchPrefix?: string;
   characters?: number[];
   characterOrder?: DirectoryCharacterOrder;
 }
 
 export type DirectorySource = 'user' | 'host';
+
+export type WorktreeBase = 'head' | 'fresh';
 
 export type DirectoryCharacterOrder = 'priority' | 'random';
 
@@ -790,6 +818,7 @@ export interface Conversation {
   remoteKind?: RemoteKind;
   done?: boolean;
   superseded?: SupersededBy;
+  worktree?: AgentWorktree;
 }
 
 export interface LiveElsewhere {
@@ -828,6 +857,70 @@ export interface FoundConversation {
   directoryName: string;
   conversation: Conversation;
 }
+
+export interface WorktreeRejected {
+  type: 'worktreeRejected';
+  directoryPath: string;
+  reason: string;
+}
+
+export interface WorktreeOptions {
+  type: 'worktreeOptions';
+  directoryPath: string;
+  name: string;
+  prefix: string;
+  branches: WorktreeBranch[];
+  defaultBase?: WorktreeBranch;
+}
+
+export interface WorktreeBranch {
+  name: string;
+  location: WorktreeBranchLocation;
+  current?: boolean;
+}
+
+export type WorktreeBranchLocation = 'local' | 'origin';
+
+export interface WorktreeDecisionRejected {
+  type: 'worktreeDecisionRejected';
+  directoryPath: string;
+  name: string;
+  reason: string;
+}
+
+export interface AgentCloseQuestion {
+  type: 'agentCloseQuestion';
+  id: number;
+  directoryPath: string;
+  name: string;
+  branch: string;
+  uncommittedFiles: number;
+}
+
+export interface WorktreesLoaded {
+  type: 'worktreesLoaded';
+  directoryPath: string;
+  worktrees: WorktreeSummary[];
+  cliName?: string;
+}
+
+export interface WorktreeSummary {
+  name: string;
+  branch: string;
+  owner: WorktreeOwner;
+  latestSessionId?: string;
+  state: WorktreeState;
+  sizeBytes: number;
+  uncommittedFiles: number;
+  uniqueCommits: number;
+  agentId?: number;
+  palette?: number;
+  repeat?: number;
+}
+
+export type WorktreeOwner = 'pixelAgents' | 'cli';
+
+export type WorktreeState = 'active' | 'kept' | 'parked' | 'needsDecision';
 
 export interface TerminalAvailability {
   type: 'terminalAvailability';
@@ -897,6 +990,9 @@ export interface LaunchAgent {
   type: 'launchAgent';
   directoryPath?: string;
   palette?: number;
+  worktree?: boolean;
+  worktreeName?: string;
+  worktreeFrom?: WorktreeBranch;
   agent?: string;
 }
 
@@ -914,7 +1010,11 @@ export interface FocusAgent {
 export interface CloseAgent {
   type: 'closeAgent';
   id: number;
+  worktreeChoice?: WorktreeLeaveChoice;
+  confirmedFiles?: number;
 }
+
+export type WorktreeLeaveChoice = 'save' | 'keep' | 'discard';
 
 export interface StopAgentSession {
   type: 'stopAgentSession';
@@ -1069,6 +1169,8 @@ export interface SaveDirectory {
   previousPath?: string;
   characters?: number[];
   characterOrder?: DirectoryCharacterOrder;
+  worktreeBase?: WorktreeBase;
+  worktreeBranchPrefix?: string;
 }
 
 export interface RemoveDirectory {
@@ -1134,6 +1236,27 @@ export interface SetSessionDone {
   done: boolean;
   host?: string;
 }
+
+export interface RequestWorktrees {
+  type: 'requestWorktrees';
+  directoryPath: string;
+}
+
+export interface RequestWorktreeOptions {
+  type: 'requestWorktreeOptions';
+  directoryPath: string;
+}
+
+export interface DecideWorktree {
+  type: 'decideWorktree';
+  directoryPath: string;
+  name: string;
+  choice: WorktreeChoice;
+  confirmedFiles?: number;
+  confirmedCommits?: number;
+}
+
+export type WorktreeChoice = 'save' | 'keep' | 'discard' | 'remove' | 'deleteBranch';
 
 export interface RequestDiagnostics {
   type: 'requestDiagnostics';

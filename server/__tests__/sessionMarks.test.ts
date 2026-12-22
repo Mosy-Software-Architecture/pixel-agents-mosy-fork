@@ -265,7 +265,7 @@ describe('the marks store', () => {
 describe('done conversations in the sidebar', () => {
   let dir: string;
   let projectDir: string;
-  const directory: Directory = { name: 'Web', path: '/work/web', source: 'user' };
+  const directory: Directory = { name: 'Web', path: '/work/web', source: 'user', isRepo: false };
   const provider = (): HookProvider => ({ ...claudeProvider, getSessionDirs: () => [projectDir] });
 
   function titled(n: number, mtime: number): void {

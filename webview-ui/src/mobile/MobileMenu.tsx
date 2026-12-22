@@ -9,6 +9,7 @@ import {
   ConversationList,
   type ConversationSearchScope,
 } from '../conversations/ConversationList.js';
+import type { WorktreesListing } from '../conversations/WorktreeList.js';
 import type { SwipePanel } from './useEdgeSwipe.js';
 import { useEdgeSwipe } from './useEdgeSwipe.js';
 
@@ -30,6 +31,8 @@ interface MobileMenuProps {
   /** A remote host's session pressed: open it (the shell then slides to its terminal). */
   onOpenRemote: (host: string, sessionId: string) => void;
   statusFor: (agentId: number) => TabStatus | null;
+  /** Each Directory's Worktrees, listed in its section. */
+  worktrees?: WorktreesListing;
   /** Open the conversation search (over the menu). */
   onSearch?: (scope: ConversationSearchScope) => void;
 }
@@ -57,6 +60,7 @@ export function MobileMenu({
   onOpenAgent,
   onOpenRemote,
   statusFor,
+  worktrees,
   onSearch,
 }: MobileMenuProps) {
   useEffect(() => {
@@ -134,6 +138,7 @@ export function MobileMenu({
               onClose();
             }}
             statusFor={statusFor}
+            worktrees={worktrees}
             onSearch={onSearch}
           />
         ) : (

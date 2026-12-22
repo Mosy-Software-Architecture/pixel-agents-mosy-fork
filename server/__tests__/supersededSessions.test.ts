@@ -235,7 +235,7 @@ describe('the office and a /clear', () => {
   let links: SupersededSessions;
   let live: LiveCliSession[];
   let provider: HookProvider;
-  const directory: Directory = { name: 'Work', path: '/work', source: 'user' };
+  const directory: Directory = { name: 'Work', path: '/work', source: 'user', isRepo: false };
 
   function transcript(sessionId: string, records: Array<Record<string, unknown>>, mtime?: number) {
     const file = path.join(projectDir, `${sessionId}.jsonl`);

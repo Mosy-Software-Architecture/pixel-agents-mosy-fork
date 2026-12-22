@@ -40,7 +40,12 @@ describe('conversations', () => {
   let dir: string;
   let projectDir: string;
   const provider: HookProvider = { ...claudeProvider, getSessionDirs: () => [projectDir] };
-  const directory: Directory = { name: 'Web', path: '/work/web', source: 'user' };
+  const directory: Directory = {
+    name: 'Web',
+    path: '/work/web',
+    source: 'user',
+    isRepo: false,
+  };
 
   function transcript(sessionId: string, body: string, mtime: number): string {
     const file = path.join(projectDir, `${sessionId}.jsonl`);
@@ -359,7 +364,7 @@ describe('conversations', () => {
   });
 
   describe('searchConversations', () => {
-    const other: Directory = { name: 'Api', path: '/work/api', source: 'user' };
+    const other: Directory = { name: 'Api', path: '/work/api', source: 'user', isRepo: false };
     let otherDir: string;
     const twoDirs: HookProvider = {
       ...claudeProvider,

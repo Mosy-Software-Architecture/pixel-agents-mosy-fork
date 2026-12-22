@@ -80,6 +80,8 @@ export const PRIVILEGED_BROADCAST_TYPES: ReadonlySet<string> = new Set([
   'cliUsage',
   'goalsLoaded',
   'ticketsLoaded',
+  // A Worktree's branch, size and pending decision: the operator's to act on.
+  'worktreesLoaded',
 ]);
 
 let cache: Record<string, StoredUsage> | null = null;

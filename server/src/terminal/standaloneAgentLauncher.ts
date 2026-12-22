@@ -15,7 +15,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-import type { TerminalSessionOpened } from '../../../core/src/messages.js';
+import type { Directory, TerminalSessionOpened } from '../../../core/src/messages.js';
 import type { BackgroundSessionStart, HookProvider } from '../../../core/src/provider.js';
 import type { PersistedAgent } from '../../../core/src/schemas.js';
 import { isPersistedSpawnChild, restoredAgentInit } from '../agentPersistence.js';
@@ -25,12 +25,12 @@ import type { AgentStateStore } from '../agentStateStore.js';
 import { JSONL_POLL_INTERVAL_MS } from '../constants.js';
 import { clearContextUsage } from '../contextUsage.js';
 import { sessionsLiveElsewhere } from '../conversations.js';
-import { directoryAt } from '../directories.js';
 import { startFileWatching } from '../fileWatcher.js';
-import { directoryNameFor, hostDirectory } from '../hostDirectory.js';
+import { directoryNameFor } from '../hostDirectory.js';
 import { assignPaletteIfNeeded } from '../paletteAssigner.js';
 import { seedProvisionalAgentSetting } from '../sessionInfo.js';
 import type { AgentState } from '../types.js';
+import { retireWorktreesLeftBy } from '../worktreeLeave.js';
 import { inheritedEnv, terminalEnv } from './terminalEnv.js';
 import type { TerminalSession, TerminalSessions } from './terminalSessions.js';
 
@@ -42,9 +42,15 @@ export interface LaunchStandaloneAgentDeps {
 }
 
 export interface LaunchStandaloneAgentOptions {
-  /** Path of the Directory to launch into. Defaults to the server's cwd, which
-   *  is also the Directory standalone contributes as its host entry. */
-  directoryPath?: string;
+  /** The Directory launched into, as the launch request named it (resolved by
+   *  the caller): the agent's name, its default characters and, through the
+   *  name, its Area seating. Absent = a launch into no Directory, named after
+   *  its folder. Never derived here from the folder the process runs in. */
+  directory?: Directory;
+  /** The folder the process runs in. Defaults to the Directory's path, else
+   *  the server's cwd (also the Directory standalone contributes as its host
+   *  entry). It need not be the Directory's path. */
+  cwd?: string;
   /** Read from the host's persisted permission posture by the caller; never a
    *  per-launch choice made in the office. */
   bypassPermissions?: boolean;
@@ -79,6 +85,12 @@ export interface LaunchStandaloneAgentOptions {
    *  (launchBackgroundAgent): the agent takes its id and the terminal
    *  attaches to it, so the session outlives the terminal and this server. */
   background?: BackgroundSessionStart;
+  /** The Worktree `cwd` is, when the launch made one: its agent wears the
+   *  marker and branch (still named after `directory`). */
+  worktree?: AgentState['worktree'];
+  /** The new session's id, when the caller already chose it (a Worktree
+   *  records the session it was made for). Absent = a fresh UUID. */
+  sessionId?: string;
   cols?: number;
   rows?: number;
 }
@@ -98,10 +110,16 @@ export function launchStandaloneAgent(
     return null;
   }
 
-  const directoryPath = options.directoryPath ?? process.cwd();
-  const cwd = options.resume?.cwd ?? directoryPath;
+  const directory = options.directory;
+  // Where it was launched (the Directory's folder, or the folder asked for);
+  // a resumed session runs where it last ran (`resume.cwd`, below it).
+  const launchPath = options.cwd ?? directory?.path ?? process.cwd();
+  const cwd = options.resume?.cwd ?? launchPath;
   const sessionId =
-    options.resume?.sessionId ?? options.background?.sessionId ?? crypto.randomUUID();
+    options.resume?.sessionId ??
+    options.background?.sessionId ??
+    options.sessionId ??
+    crypto.randomUUID();
   const attach = options.resume?.attach ?? options.background?.backgroundId;
 
   const launch = provider.buildLaunchCommand?.(sessionId, cwd, {
@@ -133,8 +151,6 @@ export function launchStandaloneAgent(
   if (headless && !headless.isExternal) return null;
   const id = headless?.id ?? store.nextAgentId.current++;
 
-  // The Directory launched into, if the cwd is one: its name and its default characters.
-  const directory = directoryAt(directoryPath, [hostDirectory()]);
   const agent =
     headless ??
     createAgentState({
@@ -151,9 +167,12 @@ export function launchStandaloneAgent(
       // "Side Project" labels its agents that, not "side-project", and the Areas
       // it was assigned in the modal actually match. Falls back to the basename
       // for a cwd that is no Directory at all.
-      directoryName: directory?.name ?? directoryNameFor(directoryPath),
+      directoryName: directory?.name ?? directoryNameFor(launchPath),
       providerId: provider.id,
       seatId: options.resume?.seatId,
+      worktree: options.worktree,
+      // Where its session runs: a hook naming this folder is no move.
+      cwd,
     });
   if (options.resume && !headless) {
     // Its history is the past: replaying it would resurrect finished tools.
@@ -229,7 +248,7 @@ export function launchBackgroundAgent(
 ): number | null | Promise<number | null> {
   const { provider, ptyManager } = deps;
   if (!ptyManager.isAvailable()) return launchStandaloneAgent(deps, options);
-  const cwd = options.directoryPath ?? process.cwd();
+  const cwd = options.cwd ?? options.directory?.path ?? process.cwd();
   const launch = provider.buildLaunchCommand?.('', cwd, {});
   const starting = provider.startBackgroundSession?.(cwd, {
     bypassPermissions: options.bypassPermissions,
@@ -285,7 +304,7 @@ export function resumeInBackground(
   if (!ptyManager.isAvailable() || resume.attach) {
     return launchStandaloneAgent(deps, options);
   }
-  const cwd = resume.cwd ?? options.directoryPath ?? process.cwd();
+  const cwd = resume.cwd ?? options.cwd ?? options.directory?.path ?? process.cwd();
   const launch = provider.buildLaunchCommand?.('', cwd, {});
   const starting = provider.startBackgroundSession?.(cwd, {
     env: terminalEnv({ ...inheritedEnv(provider), ...launch?.env }),
@@ -526,6 +545,10 @@ export function admitTerminalAgent(
     }
     runtime.unregisterAgent(agent.sessionId);
     runtime.closeAgent(id);
+    // Its process is gone (however it left: the card's x, /exit, the
+    // terminal ending): the leave rules apply once no other agent runs in
+    // its Worktree. In the background — closing never waits on git.
+    void retireWorktreesLeftBy(store, agent);
   });
 
   // A Headless agent taking a terminal is watched already.

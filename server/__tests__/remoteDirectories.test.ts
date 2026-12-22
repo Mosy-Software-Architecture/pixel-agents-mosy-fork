@@ -196,8 +196,8 @@ describe('remote Directories', () => {
           {
             name: 'casita',
             directories: [
-              { name: 'workspace', path: '~/dev/workspace', source: 'user' },
-              { name: 'charalanda', path: '~/charalanda', source: 'user' },
+              { name: 'workspace', path: '~/dev/workspace', source: 'user', isRepo: false },
+              { name: 'charalanda', path: '~/charalanda', source: 'user', isRepo: false },
             ],
           },
         ],
@@ -206,7 +206,7 @@ describe('remote Directories', () => {
     expect(replies).toEqual([
       {
         type: 'directorySaved',
-        directory: { name: 'charalanda', path: '~/charalanda', source: 'user' },
+        directory: { name: 'charalanda', path: '~/charalanda', source: 'user', isRepo: false },
         host: 'casita',
       },
     ]);

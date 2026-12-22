@@ -56,3 +56,10 @@ export const TRANSPORT_STATE_CONNECTING = 'connecting';
 export const TRANSPORT_STATE_CONNECTED = 'connected';
 export const TRANSPORT_STATE_RECONNECTING = 'reconnecting';
 export const TRANSPORT_STATE_DISCONNECTED = 'disconnected';
+
+/** The fork's switch for upstream's Worktrees (MOS-1301): launching an agent
+ *  into a new Worktree, the Worktrees list under each Directory, and the
+ *  startup sweep. Off: feature-flow owns git worktrees in this workspace
+ *  (`_worktrees/<repo>/<branch>`, with its ticket and registry). Following an
+ *  agent that moves into or out of a worktree mid-session is not behind it. */
+export const WORKTREES_ENABLED = false;

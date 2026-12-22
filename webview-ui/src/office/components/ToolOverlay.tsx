@@ -250,6 +250,7 @@ export function ToolOverlay({
                   teamRole={teamRoleOf(ch)}
                   isTeamLead={ch.isTeamLead}
                   directoryName={directoryName}
+                  worktree={ch.worktree}
                   onClose={isSelected ? () => onCloseAgent(id) : undefined}
                 />
               ))}
@@ -304,12 +305,15 @@ function AgentNamePanel({
   teamRole,
   isTeamLead,
   directoryName,
+  worktree,
   onClose,
 }: {
   id: number;
   teamRole: string | undefined;
   isTeamLead?: boolean;
   directoryName: string | undefined;
+  /** The Worktree the agent runs in: `<directory> · <icon> <branch>`. */
+  worktree?: { branch: string };
   onClose?: () => void;
 }) {
   const session = agentSessionInfo(id);
@@ -354,9 +358,22 @@ function AgentNamePanel({
           {teamRole}
         </span>
       )}
-      {directoryName && (
-        <span className="text-2xs leading-none overflow-hidden text-ellipsis block">
+      {(directoryName || worktree) && (
+        // `<directory> · <icon> <branch>` for an agent in a Worktree.
+        <span
+          data-testid="agent-overlay-origin"
+          className="text-2xs leading-none overflow-hidden text-ellipsis block"
+        >
           {directoryName}
+          {worktree && (
+            <>
+              {directoryName && ' · '}
+              <span data-testid="agent-overlay-worktree" className="inline-flex">
+                <PixelIcon name="worktree" scale={1} />
+              </span>{' '}
+              {worktree.branch}
+            </>
+          )}
         </span>
       )}
       {/* A remote host's session: where it runs, whether or not Directory

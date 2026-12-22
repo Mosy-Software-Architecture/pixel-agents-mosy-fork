@@ -172,7 +172,13 @@ describe('role look of a session launched outside the office', () => {
 
   it("keeps a Directory default's character", () => {
     const agent = arrive(1, roleSetting, {
-      directory: { name: 'repo', path: tempHome, source: 'user', characters: [OTHER] },
+      directory: {
+        name: 'repo',
+        path: tempHome,
+        source: 'user',
+        isRepo: false,
+        characters: [OTHER],
+      },
     });
     expect(agent.palette).toBe(OTHER);
   });

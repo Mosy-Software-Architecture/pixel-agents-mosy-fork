@@ -34,8 +34,8 @@ interface BottomToolbarProps {
   /** Why the terminal is off (shown on the disabled button's tooltip). */
   terminalUnavailableReason: string | null;
   /** A Directory picked from the + drawer: launch into it (wearing `palette`
-   *  when a character was picked first). */
-  onLaunch: (directory: Directory, palette?: number, agent?: string) => void;
+   *  when a character was picked first; into a new Worktree when `worktree`). */
+  onLaunch: (directory: Directory, palette?: number, agent?: string, worktree?: boolean) => void;
   /** A standing role's card while its session runs: open that session (MOS-1088). */
   onOpenStanding?: (session: StandingSession) => void;
   /** The agent selected in the office, which the roster's Wear buttons dress. */
@@ -112,9 +112,14 @@ export function BottomToolbar({
     closeDelayMs: ROSTER_HOVER_CLOSE_DELAY_MS,
   });
 
-  const handleDirectorySelect = (directory: Directory, palette?: number, agent?: string) => {
+  const handleDirectorySelect = (
+    directory: Directory,
+    palette?: number,
+    agent?: string,
+    worktree?: boolean,
+  ) => {
     closeDrawer();
-    onLaunch(directory, palette, agent);
+    onLaunch(directory, palette, agent, worktree);
   };
 
   const rosterPanel = usePresence(menus.isRosterOpen);
