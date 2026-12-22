@@ -16,6 +16,10 @@ import {
   settingsWindow,
 } from '../../helpers/webview';
 
+// Fork (MOS-1301): upstream's Agent Labels page is hidden; the office draws
+// the fork's activity icons and name panel instead (ToolOverlay).
+test.skip(true, 'the fork hides the Agent Labels page');
+
 /**
  * Settings → Agents → Labels, the Agent Labels page, and the preview at its
  * top: two sample characters at their desks, one at rest and one hovered,

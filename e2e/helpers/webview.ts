@@ -902,28 +902,16 @@ export async function setSettings(frame: WebviewSurface, settings: WebviewSettin
     // Fork (MOS-1301): Settings → General → Always Show Activity Icons.
     await setSwitch(window, 'general', 'Always Show Activity Icons', settings.alwaysShowLabels);
   }
-  if (settings.labelsAtRest !== undefined) {
-    const shown = settings.labelsAtRest;
-    for (const row of LABEL_STATUS_ROWS) {
-      await setSwitch(
-        window,
-        'agent-labels',
-        LABEL_STATUS_ROW_NAME[row],
-        shown === true || (shown !== false && shown.includes(row)),
-      );
-    }
-  }
-  if (settings.labelParts?.resting) {
-    await setParts(window, 'agent-labels', 'Resting Parts', settings.labelParts.resting);
-  }
-  if (settings.labelParts?.hovered) {
-    await setParts(window, 'agent-labels', 'Hovered Parts', settings.labelParts.hovered);
-  }
-  if (settings.labelSize) await setChoice(window, 'agent-labels', 'Label Size', settings.labelSize);
-  if (settings.restingOpacity)
-    await setChoice(window, 'agent-labels', 'Resting Opacity', settings.restingOpacity);
-  if (settings.permissionBubble !== undefined) {
-    await setSwitch(window, 'agent-labels', PERMISSION_BUBBLE_LABEL, settings.permissionBubble);
+  // Fork (MOS-1301): upstream's Agent Labels page is hidden (the office draws
+  // its own activity icons). Labels at rest map to Always Show Activity Icons;
+  // the label's parts, size, opacity and bubble have nothing to set.
+  if (settings.labelsAtRest !== undefined && settings.alwaysShowLabels === undefined) {
+    await setSwitch(
+      window,
+      'general',
+      'Always Show Activity Icons',
+      settings.labelsAtRest !== false,
+    );
   }
   if (settings.ghostHeadlessAgents !== undefined) {
     await setSwitch(window, 'general', 'Display Headless as Ghosts', settings.ghostHeadlessAgents);

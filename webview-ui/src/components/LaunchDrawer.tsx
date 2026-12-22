@@ -339,10 +339,7 @@ function DirectoryRow({
       }}
     >
       <DropdownItem onClick={() => launch()} className="flex-1 min-w-0 text-base">
-        <span className="flex items-center justify-between gap-10">
-          <span className="overflow-hidden text-ellipsis" title={directory.path}>
-            {directory.name}
-          </span>
+        <span className="flex items-center gap-8">
           {directory.source === 'host' && remoteHostOf(directory) === undefined && (
             <span
               aria-hidden="true"

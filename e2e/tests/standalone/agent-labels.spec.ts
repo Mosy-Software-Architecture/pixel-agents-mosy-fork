@@ -19,6 +19,10 @@ import {
 } from '../../helpers/office';
 import { setSettings } from '../../helpers/webview';
 
+// Fork (MOS-1301): upstream's Agent Labels page is hidden; the office draws
+// the fork's activity icons and name panel instead (ToolOverlay).
+test.skip(true, 'the fork hides the Agent Labels page');
+
 /** The agents' characters in the office (the greeter aside). */
 function agentCount(page: Page): Promise<number> {
   return page.evaluate(() => {
