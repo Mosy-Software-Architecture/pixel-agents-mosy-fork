@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { WORKTREES_ENABLED } from '../../../core/src/constants';
 import { expect, test } from '../../fixtures/standalone';
 import { preToolUseBash } from '../../helpers/hooks';
 import {
@@ -22,6 +23,10 @@ import {
   openLaunchDrawer,
   setSettings,
 } from '../../helpers/webview';
+
+// Fork (MOS-1301): upstream's Worktrees are off (core/src/constants.ts
+// WORKTREES_ENABLED); feature-flow owns git worktrees here.
+test.skip(!WORKTREES_ENABLED, "the fork's Worktrees are off");
 
 /** The mock's invocation log, empty until its first launch writes it. */
 function invocations(logFile: string): string {
