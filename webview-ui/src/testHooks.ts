@@ -18,9 +18,14 @@ declare global {
         /** The character profile it wears, and which copy of it (0 = the first). */
         palette: number;
         repeat: number;
+        /** The tile it stands on (or is leaving, mid-step). */
+        col: number;
+        row: number;
       }>;
       /** The character the camera follows (null = free camera). */
       getCameraFollowId?: () => number | null;
+      /** The piece of furniture the camera centres on (null = none). */
+      getCameraPieceUid?: () => string | null;
       /** Effective "Display headless as ghosts" setting the renderer is using. */
       getGhostHeadlessAgents?: () => boolean;
       // ── Carpet + Areas observability (added for carpet/areas e2e) ──
@@ -59,6 +64,10 @@ declare global {
         row: number;
         color?: ColorValue;
       }>;
+      /** The declared state a piece is drawn in now (a PC's "on" while an agent works
+       *  at it or its PC shell lives), or null for its usual sprite — the canvas
+       *  draws it, so e2e reads it here like getPets. */
+      getPieceShownState?: (uid: string) => string | null;
       /** Seated top-level agents with the area their seat falls in (or null). */
       getAgentSeats?: () => Array<{
         id: number;
@@ -157,6 +166,8 @@ export function installTestHooks(officeStateRef: { current: OfficeState | null }
       isGreeter: ch.isGreeter,
       palette: ch.palette,
       repeat: ch.repeat,
+      col: ch.tileCol,
+      row: ch.tileRow,
     }));
   };
 
@@ -165,6 +176,7 @@ export function installTestHooks(officeStateRef: { current: OfficeState | null }
   hooks.getGhostHeadlessAgents = () => isGhostHeadlessAgentsEnabled();
 
   hooks.getCameraFollowId = () => officeStateRef.current?.cameraFollowId ?? null;
+  hooks.getCameraPieceUid = () => officeStateRef.current?.cameraPieceUid ?? null;
 
   hooks.selectAgent = (id) => {
     const os = officeStateRef.current;
@@ -295,6 +307,8 @@ export function installTestHooks(officeStateRef: { current: OfficeState | null }
       color: f.color,
     }));
   };
+
+  hooks.getPieceShownState = (uid) => officeStateRef.current?.pieceShownState(uid) ?? null;
 
   hooks.getAgentSeats = () => {
     const os = officeStateRef.current;

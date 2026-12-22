@@ -104,8 +104,15 @@ components:
         - $ref: '#/components/schemas/AgentContextUsage'
         # Session name and colour
         - $ref: '#/components/schemas/AgentSessionInfo'
+        # Visits (a character sent somewhere through the Pixel Office MCP)
+        - $ref: '#/components/schemas/AgentVisit'
+        # Message show (an agent messaged others through the Pixel Office MCP)
+        - $ref: '#/components/schemas/AgentMessageShow'
         # Layout
+        - $ref: '#/components/schemas/LayoutPictureRequest'
         - $ref: '#/components/schemas/LayoutLoaded'
+        - $ref: '#/components/schemas/AgentLayoutEditStatus'
+        - $ref: '#/components/schemas/AgentCharacterEditStatus'
         # Assets
         - $ref: '#/components/schemas/FurnitureAssetsLoaded'
         - $ref: '#/components/schemas/CharacterProfilesLoaded'
@@ -124,6 +131,12 @@ components:
         - $ref: '#/components/schemas/BypassPermissionsUpdated'
         - $ref: '#/components/schemas/HooksStatus'
         - $ref: '#/components/schemas/HooksConsentRequest'
+        # Pixel Office MCP (consent + settings)
+        - $ref: '#/components/schemas/OfficeMcpConsentRequest'
+        - $ref: '#/components/schemas/OfficeMcpStatus'
+        # The tutorial (the Guide's hands-on tour, on top of the Pixel Office MCP)
+        - $ref: '#/components/schemas/TutorialStatus'
+        - $ref: '#/components/schemas/TutorialRejected'
         # Usage bars (the account's plan limits)
         - $ref: '#/components/schemas/UsageBridgeStatus'
         - $ref: '#/components/schemas/UsageLimits'
@@ -159,6 +172,12 @@ components:
         - $ref: '#/components/schemas/AgentSessionMarks'
         # Recency (the card's ring and idle age)
         - $ref: '#/components/schemas/AgentRecency'
+        # PC shells (a PC's plain login shell on the host: not an agent)
+        - $ref: '#/components/schemas/PcShellsLoaded'
+        - $ref: '#/components/schemas/PanelsInUse'
+        - $ref: '#/components/schemas/PcShellReady'
+        - $ref: '#/components/schemas/PcShellCloseQuestion'
+        - $ref: '#/components/schemas/PcShellRejected'
         # Diagnostics
         - $ref: '#/components/schemas/AgentDiagnostics'
       discriminator: type
@@ -174,7 +193,12 @@ components:
         - $ref: '#/components/schemas/OpenAgentSession'
         - $ref: '#/components/schemas/SaveAgentSeats'
         - $ref: '#/components/schemas/SaveLayout'
+        - $ref: '#/components/schemas/LayoutEditing'
+        - $ref: '#/components/schemas/LayoutPicture'
+        - $ref: '#/components/schemas/UndoAgentLayoutEdit'
         - $ref: '#/components/schemas/SaveCharacterProfiles'
+        - $ref: '#/components/schemas/CharactersEditing'
+        - $ref: '#/components/schemas/UndoAgentCharacterEdit'
         - $ref: '#/components/schemas/SetSoundEnabled'
         - $ref: '#/components/schemas/SetLastSeenVersion'
         - $ref: '#/components/schemas/SetAlwaysShowLabels'
@@ -182,7 +206,12 @@ components:
         - $ref: '#/components/schemas/SetHooksEnabled'
         - $ref: '#/components/schemas/HooksConsentResponse'
         - $ref: '#/components/schemas/SetUsageBridgeEnabled'
-        - $ref: '#/components/schemas/SetHooksInfoShown'
+        - $ref: '#/components/schemas/OfficeMcpConsentResponse'
+        - $ref: '#/components/schemas/SetOfficeMcpEnabled'
+        - $ref: '#/components/schemas/SetOfficeMcpReadOnly'
+        - $ref: '#/components/schemas/StartTutorial'
+        - $ref: '#/components/schemas/SkipTutorialQuest'
+        - $ref: '#/components/schemas/QuitTutorial'
         - $ref: '#/components/schemas/SetWatchAllSessions'
         - $ref: '#/components/schemas/ExportLayout'
         - $ref: '#/components/schemas/ImportLayout'
@@ -211,6 +240,8 @@ components:
         - $ref: '#/components/schemas/RequestWorktrees'
         - $ref: '#/components/schemas/RequestWorktreeOptions'
         - $ref: '#/components/schemas/DecideWorktree'
+        - $ref: '#/components/schemas/OpenPcShell'
+        - $ref: '#/components/schemas/ClosePcShell'
         - $ref: '#/components/schemas/RequestDiagnostics'
       discriminator: type
 
@@ -266,6 +297,12 @@ components:
             picks one.
         worktree:
           $ref: '#/components/schemas/AgentWorktree'
+        nickname:
+          type: string
+          description: >-
+            The Nickname the agent was launched with (Pixel Office MCP
+            launch_agent): shown after its Directory on its card and label.
+            Only a label: it never makes the agent a Teammate.
 
     AgentClosed:
       description: An agent has been removed from the office.
@@ -326,6 +363,13 @@ components:
             missing an id = that agent runs in its Directory's own checkout.
           additionalProperties:
             $ref: '#/components/schemas/AgentWorktree'
+        nicknames:
+          type: object
+          description: >-
+            Map of agent ID (string) to the Nickname it was launched with, for
+            the agents launched with one.
+          additionalProperties:
+            type: string
 
     AgentStatus:
       description: Active vs waiting state for an agent (drives character animation).
@@ -598,11 +642,83 @@ components:
         remoteKind:
           $ref: '#/components/schemas/RemoteKind'
 
+    AgentVisit:
+      description: |
+        An agent's character is on a Visit (CONTEXT.md): it walks to `to`,
+        faces `facing`, and lingers a while before wandering as usual — or,
+        with `stay`, holds there until its agent's next turn. `cleared: true`
+        (and nothing else) ends the visit: the agent's next turn started, so
+        its character goes back to its seat. The server resolved and checked
+        the tile, and re-sends every agent's current visit (or `cleared`) in
+        the connect snapshot, so every office shows the same visits.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: agentVisit
+        id:
+          type: integer
+        to:
+          $ref: '#/components/schemas/TilePosition'
+        facing:
+          $ref: '#/components/schemas/Facing'
+        stay:
+          type: boolean
+        cleared:
+          type: boolean
+
+    AgentMessageShow:
+      description: |
+        Agent `fromId` messaged the agents `toIds` (delivered, in order)
+        through the Pixel Office MCP, saying `gist` (one line, at most 80
+        characters). Each office shows it: the sender's character walks to
+        a tile beside each recipient's character in turn, faces it with the
+        gist in its speech bubble, then goes back to its desk. Only offices
+        open at the time show it — it is not part of the connect snapshot —
+        and delivery never waits for it.
+      type: object
+      additionalProperties: false
+      required: [type, fromId, toIds, gist]
+      properties:
+        type:
+          const: agentMessageShow
+        fromId:
+          type: integer
+        toIds:
+          type: array
+          items:
+            type: integer
+        gist:
+          type: string
+
+    TilePosition:
+      description: A tile of the office grid (column and row, from the top left).
+      type: object
+      additionalProperties: false
+      required: [col, row]
+      properties:
+        col:
+          type: integer
+        row:
+          type: integer
+
+    Facing:
+      description: The way a character faces.
+      type: string
+      enum: [up, down, left, right]
+
     LayoutLoaded:
       description: |
         Office layout (tiles, furniture, colors). `null` when no layout file or
         bundled default exists. `wasReset` is true when the bundled default
-        replaced an outdated user layout.
+        replaced an outdated user layout. `buildout` is set only on the
+        broadcast of a Pixel Office MCP agent's layout edit (never an undo, a
+        person's save, or the connect snapshot): offices open at the time play
+        the Buildout (CONTEXT.md) from it. `shift` is how far the change
+        moved the grid's existing tiles (a resize growing or cutting the
+        left/top edge: an agent's edit, or the undo of one), so characters
+        and pets move with them; absent = not at all.
       type: object
       additionalProperties: false
       required: [type, layout]
@@ -619,6 +735,84 @@ components:
             - type: 'null'
         wasReset:
           type: boolean
+        buildout:
+          $ref: '#/components/schemas/LayoutBuildout'
+        shift:
+          $ref: '#/components/schemas/GridShift'
+
+    LayoutBuildout:
+      description: |
+        An agent's layout edit, to be built into the office: agent `agentId`
+        made it, and it grows outward from `origin` (the first tile the edit
+        names, in the new grid; the old layout lines up with it by the
+        message's `shift`). An edit that names no tile (a resize alone, a pet, a new Area) carries
+        no buildout and simply appears.
+      type: object
+      additionalProperties: false
+      required: [agentId, origin]
+      properties:
+        agentId:
+          type: integer
+        origin:
+          $ref: '#/components/schemas/TilePosition'
+
+    GridShift:
+      description: How far a resize moved the grid's existing tiles (columns right, rows down; negative = left/up).
+      type: object
+      additionalProperties: false
+      required: [col, row]
+      properties:
+        col:
+          type: integer
+        row:
+          type: integer
+
+    AgentLayoutEditStatus:
+      description: |
+        What the layout editor's "Undo <agent>'s edit" would revert: the newest
+        Pixel Office MCP layout edit, while the office still holds exactly what
+        it wrote (`agentId` + `agentName`); neither = nothing to undo. Broadcast
+        whenever that changes and sent on connect. Sent to one office alone with
+        `refused` when its `undoAgentLayoutEdit` was refused (the reason).
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: agentLayoutEditStatus
+        agentId:
+          type: integer
+        agentName:
+          type: string
+        refused:
+          type: string
+
+    AgentCharacterEditStatus:
+      description: |
+        What the Characters view's "Undo <agent>'s edit" would revert: the newest
+        Pixel Office MCP Character edit, while the roster and the Directories it
+        touched still hold exactly what it wrote (`agentId` + `agentName`, and
+        `summary`: what it did, in a few words — "created Naruto"); none of them =
+        nothing to undo. Broadcast whenever that changes and sent on connect;
+        `landed` on the broadcast sent as the edit lands (the view's status line
+        names the agent then). Sent to one office alone with `refused` when its
+        `undoAgentCharacterEdit` was refused (the reason).
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: agentCharacterEditStatus
+        agentId:
+          type: integer
+        agentName:
+          type: string
+        summary:
+          type: string
+        landed:
+          type: boolean
+        refused:
+          type: string
 
     FurnitureAssetsLoaded:
       description: Furniture catalog and sprite data, sent once after webviewReady.
@@ -846,7 +1040,6 @@ components:
         - alwaysShowLabels
         - ghostHeadlessAgents
         - hooksEnabled
-        - hooksInfoShown
         - externalAssetDirectories
         - showAreas
         - bypassPermissions
@@ -868,8 +1061,6 @@ components:
         ghostHeadlessAgents:
           type: boolean
         hooksEnabled:
-          type: boolean
-        hooksInfoShown:
           type: boolean
         externalAssetDirectories:
           type: array
@@ -950,7 +1141,7 @@ components:
         outcome. Privileged connections only, like `usageLimits`.
       type: object
       additionalProperties: false
-      required: [type, providerId, providerName, installed, disclosure]
+      required: [type, providerId, providerName, installed, summary, disclosure]
       properties:
         type:
           const: usageBridgeStatus
@@ -962,6 +1153,9 @@ components:
           description: Its name for people (HookProvider.displayName), whose plan the bars show.
         installed:
           type: boolean
+        summary:
+          type: string
+          description: One line beside the Intro's checkbox.
         disclosure:
           type: string
           description: >-
@@ -1497,6 +1691,58 @@ components:
         why:
           type: string
 
+    OfficeMcpConsentState:
+      description: The Pixel Office MCP consent as recorded (absent in config.json = unanswered).
+      type: string
+      enum: [unanswered, granted, declined]
+
+    OfficeMcpConsentRequest:
+      description: |
+        Ask this client the Intro's Pixel Office MCP step: may the agents this
+        office launches use the Pixel Agents Office MCP? Sent during the
+        `webviewReady` handshake, after the hooks asks, while the answer is
+        unrecorded — on privileged connections of a server that offers the
+        MCP only. Carries the server's own copy, rendered verbatim. Answered
+        with `officeMcpConsentResponse`; dismissing sends nothing and the ask
+        returns on the next connect.
+      type: object
+      additionalProperties: false
+      required: [type, headline, summary, disclosure]
+      properties:
+        type:
+          const: officeMcpConsentRequest
+        headline:
+          type: string
+        summary:
+          type: string
+          description: One line beside the Intro's checkbox; the full terms are `disclosure`, behind its "Read more".
+        disclosure:
+          type: string
+          description: What agents could do through it (paragraphs split on blank lines).
+
+    OfficeMcpStatus:
+      description: |
+        The Pixel Office MCP's settings as recorded: the consent answer
+        (`unanswered` until one is given; `granted` = launches and resumes get
+        the MCP, `declined` = they don't) and whether it is read-only (agents
+        may list and read, nothing else). Sent on connect and broadcast after
+        every change, privileged connections of a server that offers the MCP
+        only. Carries the disclosure the Settings switch confirms with.
+      type: object
+      additionalProperties: false
+      required: [type, consent, readOnly, headline, disclosure]
+      properties:
+        type:
+          const: officeMcpStatus
+        consent:
+          $ref: '#/components/schemas/OfficeMcpConsentState'
+        readOnly:
+          type: boolean
+        headline:
+          type: string
+        disclosure:
+          type: string
+
     HooksConsentRequest:
       description: |
         Ask this client to run the first-run hooks consent dialog. Sent during the
@@ -1513,7 +1759,7 @@ components:
         next connect. One request per provider that needs an answer.
       type: object
       additionalProperties: false
-      required: [type, providerId, headline, disclosure]
+      required: [type, providerId, headline, summary, disclosure, cliInstalled]
       properties:
         type:
           const: hooksConsentRequest
@@ -1526,6 +1772,12 @@ components:
         headline:
           type: string
           description: One-sentence summary of what is being approved.
+        summary:
+          type: string
+          description: One line beside the Intro's checkbox; the full terms are `disclosure`, behind its "Read more".
+        cliInstalled:
+          type: boolean
+          description: Whether the provider's CLI was found on this machine; the Intro's "get Claude Code" step shows only when it wasn't.
         disclosure:
           type: string
           description: |
@@ -2596,6 +2848,109 @@ components:
           type: string
           description: What to tell the user, when no agent in the office runs it.
 
+    PcShell:
+      description: >-
+        One live PC shell: the plain login shell on the host a PC opened for
+        the user. Not an agent: no provider, session, transcript, hooks, look
+        or seat. Its id is its own (from PC_SHELL_ID_BASE up, apart from every
+        agent id), the id its terminal socket (GET /terminal/:id) and its card
+        go by.
+      type: object
+      additionalProperties: false
+      required: [id, uid, furnitureType]
+      properties:
+        id:
+          type: integer
+        uid:
+          type: string
+          description: The piece (placed furniture uid) that opened it; the piece may have left the layout since.
+        furnitureType:
+          type: string
+          description: The piece's furniture type when it opened (the card draws its sprite).
+        directoryName:
+          type: string
+          description: The Directory it started in, by name as it was then. Absent = the home folder.
+
+    PcShellsLoaded:
+      description: >-
+        Every live PC shell, the whole list: broadcast to privileged offices only
+        (a view-only office sees the agents, never the operator's shells: it is told only which pieces are in use, `panelsInUse`)
+        whenever one opens or ends, and sent in their connect snapshot, so a
+        reconnect is a resync.
+      type: object
+      additionalProperties: false
+      required: [type, shells]
+      properties:
+        type:
+          const: pcShellsLoaded
+        shells:
+          type: array
+          items:
+            $ref: '#/components/schemas/PcShell'
+
+    PanelsInUse:
+      description: >-
+        The pieces whose panel is in use (a PC with a live PC shell), by uid and
+        nothing else: broadcast to every office beside `pcShellsLoaded` and sent
+        in every connect snapshot. A view-only office, which is never sent the
+        shells, shows those pieces in their "panel in use" state and labels them
+        "Busy", without learning what the panel holds.
+      type: object
+      additionalProperties: false
+      required: [type, uids]
+      properties:
+        type:
+          const: panelsInUse
+        uids:
+          type: array
+          items:
+            type: string
+
+    PcShellReady:
+      description: >-
+        The answer to an `openPcShell`, to its sender alone: the shell that
+        answers it (a new one, or the piece's live one). The office opens its
+        terminal.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: pcShellReady
+        id:
+          type: integer
+
+    PcShellCloseQuestion:
+      description: >-
+        The answer to a `closePcShell` (not `confirmed`) for a shell with a
+        command still running in it (its foreground process is not the shell
+        itself): the shell is NOT closed, and the office asks the user once. A
+        `closePcShell` with `confirmed` closes it. To the sender alone.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: pcShellCloseQuestion
+        id:
+          type: integer
+        command:
+          type: string
+          description: The running command's name, when the host could tell.
+
+    PcShellRejected:
+      description: An `openPcShell` that could not be done, to its sender alone.
+      type: object
+      additionalProperties: false
+      required: [type, uid, reason]
+      properties:
+        type:
+          const: pcShellRejected
+        uid:
+          type: string
+        reason:
+          type: string
+
     # ── Client message variants ────────────────────────────────────
 
     WebviewReady:
@@ -2805,6 +3160,119 @@ components:
           type: object
           description: Opaque layout object; format owned by the rendering layer.
 
+    LayoutPictureRequest:
+      description: |
+        The Pixel Office MCP's picture_layout: draw the office as it is now
+        (floors, walls, carpets, furniture in its state, characters, pets; no
+        hover, selection or editor overlays) into a PNG and answer with
+        `layoutPicture` carrying the same `requestId`. `area` crops it to a
+        rectangle of tiles; `grid` adds tile lines and column / row numbers
+        along the top and left edges. Privileged offices only; the first
+        answer is used, later ones are ignored.
+      type: object
+      additionalProperties: false
+      required: [type, requestId, grid]
+      properties:
+        type:
+          const: layoutPictureRequest
+        requestId:
+          type: string
+        area:
+          $ref: '#/components/schemas/TileRect'
+        grid:
+          type: boolean
+
+    TileRect:
+      description: A rectangle of tiles (its top-left tile and its size in tiles).
+      type: object
+      additionalProperties: false
+      required: [col, row, cols, rows]
+      properties:
+        col:
+          type: integer
+        row:
+          type: integer
+        cols:
+          type: integer
+        rows:
+          type: integer
+
+    LayoutPicture:
+      description: |
+        An office's answer to `layoutPictureRequest`: the picture as a base64
+        PNG, or `error` saying why it could not draw one. `editing`: its
+        layout editor holds unsaved changes, which the picture shows.
+      type: object
+      additionalProperties: false
+      required: [type, requestId]
+      properties:
+        type:
+          const: layoutPicture
+        requestId:
+          type: string
+        png:
+          type: string
+        error:
+          type: string
+        editing:
+          type: boolean
+
+    LayoutEditing:
+      description: |
+        Whether this office's layout editor holds unsaved changes. While any
+        office reports `dirty`, agents' layout edits and their undo are refused;
+        `false` on save, reset or close, and dropped when the socket closes.
+      type: object
+      additionalProperties: false
+      required: [type, dirty]
+      properties:
+        type:
+          const: layoutEditing
+        dirty:
+          type: boolean
+
+    UndoAgentLayoutEdit:
+      description: |
+        The layout editor's "Undo <agent>'s edit": restore the layout from before
+        the newest Pixel Office MCP layout edit (undo_layout_edit's operation).
+        Refused (answered with `agentLayoutEditStatus.refused`) when the layout
+        changed since or an office holds unsaved editor changes.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: undoAgentLayoutEdit
+
+    CharactersEditing:
+      description: |
+        Whether this office's Characters view holds an unsaved draft. While any
+        office reports `dirty`, agents' Character edits (edit_characters) are
+        refused; `false` on save, discard or close, and dropped when the socket
+        closes.
+      type: object
+      additionalProperties: false
+      required: [type, dirty]
+      properties:
+        type:
+          const: charactersEditing
+        dirty:
+          type: boolean
+
+    UndoAgentCharacterEdit:
+      description: |
+        The Characters view's "Undo <agent>'s edit": restore the roster and the
+        Directories' default characters from before the newest Pixel Office MCP
+        Character edit (undo_character_edit's operation). Refused (answered with
+        `agentCharacterEditStatus.refused`) when they changed since or an office
+        holds an unsaved Characters draft.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: undoAgentCharacterEdit
+
     SaveCharacterProfiles:
       description: |
         Replace the character profiles (~/.pixel-agents/characters.json). The server
@@ -2920,6 +3388,175 @@ components:
         enabled:
           type: boolean
 
+    OfficeMcpConsentResponse:
+      description: |
+        The Intro's answer to `officeMcpConsentRequest` — an ABSOLUTE statement
+        of the state the user wants, revisable with Back: `allow` records the
+        grant, `decline` records a decline (and revokes every agent's access at
+        once). Any other value writes nothing. One config write per answer.
+      type: object
+      additionalProperties: false
+      required: [type, choice]
+      properties:
+        type:
+          const: officeMcpConsentResponse
+        choice:
+          $ref: '#/components/schemas/OfficeMcpChoice'
+
+    TutorialQuestState:
+      description: Where one tutorial quest stands.
+      type: string
+      enum: [open, done, skipped]
+
+    TutorialQuestProgress:
+      description: One quest of the tutorial and where it stands (its title and goal are core's TUTORIAL_QUESTS).
+      type: object
+      additionalProperties: false
+      required: [id, state]
+      properties:
+        id:
+          type: string
+        state:
+          $ref: '#/components/schemas/TutorialQuestState'
+
+    TutorialRun:
+      description: A tutorial under way — the agent running it and every quest's state.
+      type: object
+      additionalProperties: false
+      required: [agentId, quests, finished]
+      properties:
+        agentId:
+          type: integer
+        quests:
+          type: array
+          items:
+            $ref: '#/components/schemas/TutorialQuestProgress'
+        finished:
+          type: boolean
+
+    TutorialStatus:
+      description: |
+        The tutorial as the server holds it: whether the Intro may offer it
+        (`available`, else `unavailableReason` in plain words), the copy its
+        permission step shows verbatim (`headline`, `disclosure`: it starts a
+        Claude Code session), and the run under way, if any — the agent
+        running it (the Guide) and every quest's state. `finished` once every quest
+        is done or skipped (the run stays until its agent leaves or the user
+        quits). Sent on connect and broadcast after every change, privileged
+        connections of a server that offers the Pixel Office MCP only.
+      type: object
+      additionalProperties: false
+      required: [type, available, headline, disclosure]
+      properties:
+        type:
+          const: tutorialStatus
+        available:
+          type: boolean
+        unavailableReason:
+          type: string
+        headline:
+          type: string
+        disclosure:
+          type: string
+          description: What starting it does (paragraphs split on blank lines).
+        run:
+          $ref: '#/components/schemas/TutorialRun'
+
+    TutorialRejected:
+      description: |
+        A `startTutorial` that started nothing, to its sender alone: why (no
+        Pixel Office MCP consent, no terminal, a run already under way, the
+        launch failed).
+      type: object
+      additionalProperties: false
+      required: [type, reason]
+      properties:
+        type:
+          const: tutorialRejected
+        reason:
+          type: string
+
+    StartTutorial:
+      description: |
+        The user said yes to the tutorial's permission step and the greeter
+        sat down: launch the Guide as a real Claude Code agent (wearing
+        `palette`, the greeter's character, and named after it, in `seatId`,
+        the seat it walked to, when free), given the Pixel Office MCP and the
+        onboarding skill, its first message that skill's command. Answered with a `tutorialStatus`
+        broadcast carrying the run, or `tutorialRejected` to the sender.
+        Nothing launches without it.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: startTutorial
+        palette:
+          type: integer
+          minimum: 0
+        seatId:
+          type: string
+
+    SkipTutorialQuest:
+      description: The user skipped a quest from the tutorial panel.
+      type: object
+      additionalProperties: false
+      required: [type, questId]
+      properties:
+        type:
+          const: skipTutorialQuest
+        questId:
+          type: string
+
+    QuitTutorial:
+      description: |
+        The user quit the tutorial: the run ends and its Guide is
+        closed, as its card's × would.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: quitTutorial
+
+    OfficeMcpChoice:
+      description: |
+        An answer to the Intro's Pixel Office MCP ask, an absolute state:
+        `allow` grants, `decline` declines for good, `notNow` leaves it
+        unanswered (asked again on the next open; a revision from `allow`
+        revokes every agent's access, as a decline does).
+      type: string
+      enum: [allow, notNow, decline]
+
+    SetOfficeMcpEnabled:
+      description: |
+        Settings → Pixel Office MCP: on (the user confirmed its disclosure —
+        this is the grant) or off (a decline: every running agent's access is
+        revoked at once). Answered with an `officeMcpStatus` broadcast.
+      type: object
+      additionalProperties: false
+      required: [type, enabled]
+      properties:
+        type:
+          const: setOfficeMcpEnabled
+        enabled:
+          type: boolean
+
+    SetOfficeMcpReadOnly:
+      description: |
+        Settings → Pixel Office MCP read-only: while on, agents may list and
+        read through it, and every tool that would change something refuses.
+        Takes effect at once for running agents. Answered with an
+        `officeMcpStatus` broadcast.
+      type: object
+      additionalProperties: false
+      required: [type, readOnly]
+      properties:
+        type:
+          const: setOfficeMcpReadOnly
+        readOnly:
+          type: boolean
+
     HooksConsentResponse:
       description: |
         The user's answer to `hooksConsentRequest` — an ABSOLUTE statement of
@@ -2959,14 +3596,6 @@ components:
         undoes what that answer left behind.)
       type: string
       enum: [install, notNow, never]
-
-    SetHooksInfoShown:
-      type: object
-      additionalProperties: false
-      required: [type]
-      properties:
-        type:
-          const: setHooksInfoShown
 
     SetWatchAllSessions:
       type: object
@@ -3063,7 +3692,7 @@ components:
               type: string
 
     SaveCardOrder:
-      description: Persist a reordered agent-card list (agent ids, first card first).
+      description: Persist a reordered card list (agent and PC shell ids, first card first).
       type: object
       additionalProperties: false
       required: [type, order]
@@ -3074,6 +3703,45 @@ components:
           type: array
           items:
             type: integer
+
+    OpenPcShell:
+      description: >-
+        Open the PC shell of a piece (a placed furniture uid whose furniture
+        declares the `terminal` panel): its live shell when it has one, else a
+        new login shell in the named `directory` (one of the Directories mapped
+        to the piece's Area: the office's Directory selector), else the single
+        Directory mapped to the piece's Area, else the home folder. A
+        `directory` that is not one of the Area's is refused. Answered with
+        `pcShellReady` (or `pcShellRejected`). Privileged, and refused where the
+        office offers no terminal.
+      type: object
+      additionalProperties: false
+      required: [type, uid]
+      properties:
+        type:
+          const: openPcShell
+        uid:
+          type: string
+        directory:
+          type: string
+          description: The chosen Directory's name.
+
+    ClosePcShell:
+      description: >-
+        End a PC shell (its card's ×). An idle shell ends at once; one running a
+        command is answered with `pcShellCloseQuestion` unless `confirmed`.
+        Privileged.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: closePcShell
+        id:
+          type: integer
+        confirmed:
+          type: boolean
+          description: The user confirmed closing it with a command running.
 
     SetBypassPermissions:
       description: >-
@@ -3888,3 +4556,92 @@ components:
           type: string
         frame:
           type: integer
+        interactive:
+          $ref: '#/components/schemas/FurnitureInteractive'
+
+    FurnitureInteractive:
+      description: |
+        How a furniture takes part in the office (CONTEXT.md → Interactive furniture), as
+        its manifest's `interactive` block declares it, validated where the manifest was
+        read (core/src/furniture/interactive.ts) and carried on every asset of that
+        furniture. Every part is optional; a block that failed validation is never sent
+        (the furniture is plain furniture). A condition list holds when ANY of its
+        conditions does.
+      type: object
+      additionalProperties: false
+      properties:
+        agentUse:
+          $ref: '#/components/schemas/FurnitureAgentUse'
+        label:
+          $ref: '#/components/schemas/FurnitureLabelSpec'
+        panel:
+          $ref: '#/components/schemas/FurniturePanel'
+        states:
+          type: array
+          description: |
+            Which declared state a piece shows under which condition, the first rule
+            whose condition holds winning; no rule holding = its usual sprite.
+          items:
+            $ref: '#/components/schemas/FurnitureStateRule'
+
+    FurnitureAgentUse:
+      description: |
+        How agents use a furniture: `workstation` = agents work here (a seat facing it
+        pairs with it, and its agent at work is the `agentWorking` condition).
+      type: string
+      enum: [workstation]
+
+    FurniturePanel:
+      description: The panel the office provides that a piece opens (CONTEXT.md → Panel).
+      type: string
+      enum: [terminal]
+
+    FurnitureCondition:
+      description: |
+        A fact the office holds about a piece: `agentWorking` = an agent is working at
+        it; `panelInUse` = its panel is in use (a PC: a live PC shell); `free` = neither.
+      type: string
+      enum: [agentWorking, panelInUse, free]
+
+    FurnitureLabelSpec:
+      description: |
+        A Furniture label: its name, then the first of its lines whose condition
+        holds (a label says one thing: list the lines in the order a click resolves).
+        A line's text may name `{agent}` (the agent working at it; only in a line shown
+        on `agentWorking` alone) or `{panel}` (what its panel holds, a PC shell's
+        Directory; only in a line shown on `panelInUse` alone).
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/FurnitureLabelLine'
+
+    FurnitureLabelLine:
+      type: object
+      additionalProperties: false
+      required: [when, text]
+      properties:
+        when:
+          type: array
+          items:
+            $ref: '#/components/schemas/FurnitureCondition'
+        text:
+          type: string
+
+    FurnitureStateRule:
+      type: object
+      additionalProperties: false
+      required: [state, when]
+      properties:
+        state:
+          type: string
+          description: One of the furniture's declared states (its manifest's `state` values).
+        when:
+          type: array
+          items:
+            $ref: '#/components/schemas/FurnitureCondition'

@@ -2,6 +2,27 @@ import type * as vscode from 'vscode';
 
 import type { SessionInfo, TranscriptRecency } from '../../core/src/provider.js';
 import type { BackgroundSpawns } from './backgroundSpawns.js';
+import type { AgentVisit } from './visits.js';
+
+/** An agent's turn: running (`active`), ended (`done`), or ended on a
+ *  question to its user (`waiting for input`). */
+export type AgentTurnStatus = 'active' | 'done' | 'waiting for input';
+
+/** A turn report, as the runtime's signals give it (hooks and transcript heuristics alike). */
+export type AgentStatusReport =
+  | { active: true }
+  | {
+      active: false;
+      awaitingInput: boolean;
+      /** A lead's turn end while its background spawns run: a pause, not
+       *  "Done" (no chime), with how many are left. */
+      pausedForSpawns?: number;
+      /** Rings no chime (a replay, a quiet turn, an agent not mid-turn). */
+      silent?: boolean;
+      /** The turn goes on all the same (a question the agent asked the user
+       *  mid-turn: waiting for input, its answer continues the turn). */
+      turnActive?: boolean;
+    };
 
 export interface AgentState {
   id: number;
@@ -22,11 +43,20 @@ export interface AgentState {
   /** Live background spawns (they stay alive past their tool_result, until
    *  the completion queue-operation), see BackgroundSpawns. */
   backgroundSpawns: BackgroundSpawns;
+  /** The office was last told this agent's turn is over (agentStatus
+   *  'waiting'). Kept by AgentStateStore.setAgentStatus, and by the
+   *  turn_duration path even when hooks skip the report. */
   isWaiting: boolean;
   /** The office was last told this agent is active (agentStatus 'active', not
    *  yet 'waiting'), so a connecting client is told too: a turn between two
-   *  tools has no live tool to say so. Unset for an agent with no turn seen. */
+   *  tools has no live tool to say so. Unset for an agent with no turn seen.
+   *  Kept beside `isWaiting`, by the same writers. */
   turnActive?: boolean;
+  /** Its turn as every office was last told it (`agentStatus`): the ONE
+   *  record of it, kept by AgentStateStore.setAgentStatus and nowhere else.
+   *  An agent nothing has reported on yet (just launched, restored, adopted)
+   *  reads 'waiting for input'. The permission bubble is `permissionSent`. */
+  turnStatus: AgentTurnStatus;
   permissionSent: boolean;
   hadToolsInTurn: boolean;
   /** Directory name — the agent's origin label (only set for multi-root workspaces) */
@@ -52,6 +82,9 @@ export interface AgentState {
    *  branch of its own, server/src/worktreeCreate.ts). The agent is still an agent
    *  of its Directory: `directoryName` stays the Directory's. */
   worktree?: { name: string; path: string; branch: string };
+  /** The Nickname it was launched with (Pixel Office MCP): a label shown after
+   *  its Directory, never a Teammate's name (`agentName`). */
+  nickname?: string;
   /** The folder the session was last seen running in (a hook's cwd, a
    *  transcript's relocation record); how a move is noticed. Unknown until
    *  a signal says. Transient, never persisted. */
@@ -145,4 +178,6 @@ export interface AgentState {
   /** The seat it asks for when it appears (a resumed conversation's old seat);
    *  the office seats it elsewhere when that one is taken. */
   seatId?: string;
+  /** The Visit its character is on, if any (server/src/visits.ts). Never persisted. */
+  visit?: AgentVisit;
 }

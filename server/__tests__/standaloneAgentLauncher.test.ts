@@ -310,7 +310,7 @@ describe('launchStandaloneAgent', () => {
   it('passes bypassPermissions through to the launch command', () => {
     const harness = workingPtyManager();
 
-    launch(harness, { bypassPermissions: true });
+    launch(harness, { asks: { bypassPermissions: true } });
 
     expect(harness.spawnArgs[0].args).toContain('--dangerously-skip-permissions');
   });
@@ -542,7 +542,7 @@ describe('launchStandaloneAgent', () => {
           ptyManager: harness.manager,
           provider: inBackground({ startBackgroundSession: start }),
         },
-        { cwd: tempDir, bypassPermissions: true, palette: 2 },
+        { cwd: tempDir, asks: { bypassPermissions: true }, palette: 2 },
       );
       vi.unstubAllEnvs();
 
@@ -603,7 +603,7 @@ describe('launchStandaloneAgent', () => {
             },
           }),
         },
-        { cwd: tempDir, bypassPermissions: true, resume: { sessionId, transcript } },
+        { cwd: tempDir, asks: { bypassPermissions: true }, resume: { sessionId, transcript } },
       );
 
       expect(starts).toEqual([{ cwd: tempDir, resume: sessionId, bypassPermissions: undefined }]);

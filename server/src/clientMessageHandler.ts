@@ -8,7 +8,7 @@ import type { HookProvider } from '../../core/src/provider.js';
 import { resendAgentActivity } from './agentActivityResend.js';
 import { handleAgentCharacterClientMessage } from './agentCharacter.js';
 import { buildAgentDiagnostics } from './agentDiagnostics.js';
-import { existingAgentWorktrees } from './agentMessages.js';
+import { existingAgentNicknames, existingAgentWorktrees } from './agentMessages.js';
 import type { AgentRuntime } from './agentRuntime.js';
 import type { AgentStateStore } from './agentStateStore.js';
 import type { LoadedAssets, LoadedCharacterSprites, LoadedPetSprites } from './assetLoader.js';
@@ -47,13 +47,17 @@ import {
   directoryAt,
   handleDirectoryClientMessage,
   type HostDirectoryEntry,
+  KEY_SHOW_HOST_DIRECTORIES,
   listDirectories,
+  shownHostDirectories,
 } from './directories.js';
 import { collectDirectorySuggestions } from './directorySuggestions.js';
 import { goalsLoadedMessage } from './goals.js';
 import { hostDirectory } from './hostDirectory.js';
 import { readLayoutFromFile, writeLayoutToFile } from './layoutPersistence.js';
+import type { OfficeMcpFeature } from './mcp/composeOfficeMcp.js';
 import { getPaletteCount } from './paletteAssigner.js';
+import { handlePcShellMessage, type PcShellRegistry, type PcShellView } from './pcShells.js';
 import type { ConsentEffects } from './providers/hook/consentExecutor.js';
 import { applyConsentChoice } from './providers/hook/consentExecutor.js';
 import { hooksConsentRequest } from './providers/hook/consentGate.js';
@@ -101,11 +105,19 @@ import { terminalSessionOpenedMessage } from './terminal/standaloneAgentLauncher
 import {
   launchBackgroundAgent,
   launchStandaloneAgent,
+  type LaunchStandaloneAgentOptions,
   resumeInBackground,
 } from './terminal/standaloneAgentLauncher.js';
+import { closeStandaloneAgent } from './terminal/standaloneClose.js';
+import {
+  KEY_BYPASS_PERMISSIONS,
+  type StandaloneLaunchDeps,
+  terminalUnavailableReason,
+} from './terminal/standaloneLaunches.js';
 import type { TerminalSessions } from './terminal/terminalSessions.js';
 import { ticketsLoadedMessage } from './tickets.js';
 import { applyUsageBridgeChoice, usageSnapshotMessages } from './usageLimits.js';
+import { visitSnapshot } from './visits.js';
 import {
   prepareWorktreeLaunch,
   retireUnlaunched,
@@ -145,13 +157,6 @@ export interface AssetCache {
   defaultLayout: Record<string, unknown> | null;
 }
 
-/** Why `ptyManager` can't start a terminal now, or null when it can. */
-function terminalUnavailableReason(ptyManager: TerminalSessions): string | null {
-  return ptyManager.isAvailable()
-    ? null
-    : (ptyManager.unavailableReason() ?? 'The terminal is unavailable.');
-}
-
 export interface ClientMessageContext {
   store: AgentStateStore;
   runtime?: AgentRuntime;
@@ -175,6 +180,20 @@ export interface ClientMessageContext {
   /** PTY terminals for standalone-launched agents. Absent in VS Code embedded
    *  mode, where the editor owns terminal lifecycle. */
   ptyManager?: TerminalSessions;
+  /** The surface's PC shells as every office sees them: the list in each
+   *  connect's snapshot, and their ids in the card order. Both surfaces. */
+  pcShells?: PcShellView;
+  /** The PC shells opened and closed over /ws, by privileged offices only (the
+   *  gate above every message). Standalone only: VS Code's are opened by its
+   *  own webview, never by its embedded server's /ws clients. */
+  pcShellControl?: PcShellRegistry;
+  /** The Pixel Office MCP, on a server that offers it: launches and resumes
+   *  get its per-agent config; its consent and settings messages, the editing
+   *  lock and the editor's "Undo <agent>'s edit" are answered. Absent = no MCP,
+   *  those messages ignored. */
+  officeMcp?: OfficeMcpFeature;
+  /** This connection, as the editing lock keys its report (dropped when it closes). */
+  client?: object;
 }
 
 // ── Setting key constants (mirror adapters/vscode/constants.ts) ──
@@ -183,10 +202,7 @@ const KEY_LAST_SEEN_VERSION = 'pixel-agents.lastSeenVersion';
 const KEY_ALWAYS_SHOW_LABELS = 'pixel-agents.alwaysShowLabels';
 const KEY_GHOST_HEADLESS_AGENTS = 'pixel-agents.ghostHeadlessAgents';
 const KEY_WATCH_ALL_SESSIONS = 'pixel-agents.watchAllSessions';
-const KEY_HOOKS_INFO_SHOWN = 'pixel-agents.hooksInfoShown';
 const KEY_SHOW_AREAS = 'pixel-agents.showAreas';
-const KEY_BYPASS_PERMISSIONS = 'pixel-agents.bypassPermissions';
-const KEY_SHOW_HOST_DIRECTORIES = 'pixel-agents.showHostDirectories';
 const KEY_SHOW_DIRECTORY_NAMES = 'pixel-agents.showDirectoryNames';
 const KEY_UPLOAD_DIRECTORY = 'pixel-agents.uploadDirectory';
 
@@ -292,7 +308,7 @@ function redirectResume(
     const opened = launchStandaloneAgent(deps, {
       directory,
       cwd: msg.directoryPath as string,
-      bypassPermissions,
+      asks: { bypassPermissions },
       palette: conversationLook(redirect.liveSessionId)?.palette,
       resume: {
         sessionId: redirect.liveSessionId,
@@ -341,7 +357,7 @@ function openConversation(
   resumesInFlight.add(sessionId);
   // Whether it runs in the background (attach, never resume) is asked of
   // the CLI anew: a resume beside a background session starts a copy.
-  const deps = { store, runtime, ptyManager, provider };
+  const deps = { ...launchDepsFor(ctx, runtime, ptyManager), provider };
   const bypassPermissions = store.getAdapter()?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false;
   void (provider.refreshLiveSessions?.() ?? Promise.resolve(false))
     .then(() => {
@@ -362,9 +378,12 @@ function openConversation(
       }
       const resume = resumeRequest(store, provider, msg, runtime.superseded);
       if (!resume) return;
-      const options = {
-        directoryPath: resume.directoryPath,
-        bypassPermissions,
+      const options: LaunchStandaloneAgentOptions & {
+        resume: NonNullable<LaunchStandaloneAgentOptions['resume']>;
+      } = {
+        directory: launchDirectoryFor(ctx, resume.directoryPath),
+        cwd: resume.directoryPath,
+        asks: { bypassPermissions },
         palette: resume.look?.palette,
         resume: {
           sessionId: resume.sessionId,
@@ -531,7 +550,7 @@ function openStandingSession(
  * ptyManager means VS Code embedded mode, whose adapter contributes its
  * workspace folders instead and must not have this server's cwd added to them.
  */
-function hostDirectoriesFor(ctx: ClientMessageContext): HostDirectoryEntry[] {
+function hostDirectoriesFor(ctx: Pick<ClientMessageContext, 'ptyManager'>): HostDirectoryEntry[] {
   return ctx.ptyManager ? [hostDirectory()] : [];
 }
 
@@ -542,10 +561,10 @@ function hostDirectoriesFor(ctx: ClientMessageContext): HostDirectoryEntry[] {
  * in the start directory keeps its name (and its Area mapping) either way, and
  * a hidden start directory becomes something the suggestions can offer.
  */
-function shownHostDirectoriesFor(ctx: ClientMessageContext): HostDirectoryEntry[] {
-  return ctx.store.getAdapter()?.getSetting(KEY_SHOW_HOST_DIRECTORIES, false)
-    ? hostDirectoriesFor(ctx)
-    : [];
+function shownHostDirectoriesFor(
+  ctx: Pick<ClientMessageContext, 'store' | 'ptyManager'>,
+): HostDirectoryEntry[] {
+  return shownHostDirectories(ctx.store.getAdapter(), hostDirectoriesFor(ctx));
 }
 
 /**
@@ -573,12 +592,39 @@ function launchDirectoryFor(
   return directoryAt(directoryPath ?? process.cwd(), hostDirectoriesFor(ctx));
 }
 
+/** What this client's launches and resumes run with. */
+function launchDepsFor(
+  ctx: ClientMessageContext,
+  runtime: AgentRuntime,
+  ptyManager: TerminalSessions,
+): StandaloneLaunchDeps {
+  return {
+    store: ctx.store,
+    runtime,
+    ptyManager,
+    provider: claudeProvider,
+    mcp: ctx.officeMcp,
+    hostDirectories: hostDirectoriesFor(ctx),
+  };
+}
+
 /** The drawer's Directories as this client is sent them (shown host entries + the user's). */
-function directoriesMessage(ctx: ClientMessageContext) {
+function directoriesMessage(ctx: Pick<ClientMessageContext, 'store' | 'ptyManager'>) {
   return {
     type: 'directoriesLoaded',
     directories: listDirectories(shownHostDirectoriesFor(ctx)),
   } as const;
+}
+
+/**
+ * What standalone re-sends to every office when what names characters by index
+ * moved (the Directories' default characters, the roster's recency): after a
+ * Characters-view save or an agent's Character edit.
+ */
+export function sharedCharacterRefsMessages(
+  ctx: Pick<ClientMessageContext, 'store' | 'ptyManager'>,
+) {
+  return [directoriesMessage(ctx), recentCharactersMessage()] as const;
 }
 
 /**
@@ -612,7 +658,9 @@ export function handleClientMessage(
     case 'launchAgent': {
       // Standalone can launch: the agent runs in a server-side PTY streamed to
       // the browser drawer (a shell running as the operator -- privileged, like
-      // every message past the read-only gate above).
+      // every message past the read-only gate above). Permission posture is a
+      // persisted per-host setting, never a per-launch field: the client sends
+      // only where to launch (no directoryPath = the server cwd).
       if (!runtime || !ctx.ptyManager) break;
       // A role from the roster: only an agent the hand-written list names is
       // launched (it becomes a CLI argument), never one the client made up.
@@ -659,10 +707,12 @@ export function handleClientMessage(
           .then((prepared) => {
             if (!prepared.ok)
               return send({ ...worktreeRejectedMessage(rejectedAt, prepared.reason) });
-            const launched = launchStandaloneAgent(
-              { store, runtime, ptyManager, provider: claudeProvider },
-              { ...prepared.where, directory, bypassPermissions, palette: picked },
-            );
+            const launched = launchStandaloneAgent(launchDepsFor(ctx, runtime, ptyManager), {
+              ...prepared.where,
+              directory,
+              asks: { bypassPermissions },
+              palette: picked,
+            });
             if (launched === null) {
               send({
                 ...worktreeRejectedMessage(rejectedAt, retireUnlaunched(store, prepared.where)),
@@ -673,17 +723,14 @@ export function handleClientMessage(
           .catch((err: unknown) => console.error('[Pixel Agents] Worktree launch failed:', err));
         break;
       }
-      const launched = launchBackgroundAgent(
-        { store, runtime, ptyManager: ctx.ptyManager, provider: claudeProvider },
-        {
-          directory,
-          cwd: directoryPath,
-          bypassPermissions,
-          palette: picked,
-          ...(agent !== undefined ? { agent } : {}),
-          ...(name !== undefined ? { name } : {}),
-        },
-      );
+      const launched = launchBackgroundAgent(launchDepsFor(ctx, runtime, ctx.ptyManager), {
+        directory,
+        cwd: directoryPath,
+        asks: { bypassPermissions },
+        palette: picked,
+        ...(agent !== undefined ? { agent } : {}),
+        ...(name !== undefined ? { name } : {}),
+      });
       if (name !== undefined) {
         console.log(`[Pixel Agents] Standing role ${agent}: new session named ${name}`);
       }
@@ -903,14 +950,9 @@ export function handleClientMessage(
       // A Worktree agent with uncommitted files is asked about first
       // (handleCloseAgent), and closed by the answer's closeAgent.
       if (!runtime) break;
-      void handleCloseAgent(store, msg, send, (id) => {
-        // dispose() is a no-op for agents with no terminal, so this is safe for
-        // both shapes. The PTY's onExit handler does the store cleanup for
-        // PTY-backed agents; do it here too so external agents (and a PTY that
-        // never exits) are still removed promptly.
-        ctx.ptyManager?.dispose(id);
-        runtime.closeAgent(id);
-      }).catch((err: unknown) => console.error('[Pixel Agents] Close failed:', err));
+      void handleCloseAgent(store, msg, send, (id) =>
+        closeStandaloneAgent(ctx.ptyManager, runtime, id),
+      ).catch((err: unknown) => console.error('[Pixel Agents] Close failed:', err));
       break;
     }
 
@@ -930,6 +972,13 @@ export function handleClientMessage(
         .finally(() => stopsInFlight.delete(id));
       break;
     }
+
+    case 'openPcShell':
+    case 'closePcShell':
+      // A PC's shell: privileged (past the gate above), and only where this
+      // office opens them over /ws (the registry refuses without terminals).
+      if (ctx.pcShellControl) handlePcShellMessage(ctx.pcShellControl, msg, (m) => send({ ...m }));
+      break;
 
     case 'requestWorktrees':
       void handleRequestWorktrees(store, msg, send);
@@ -957,7 +1006,25 @@ export function handleClientMessage(
         // A /ws client's save: the VS Code panel learns of it through its layout
         // watcher (the standalone server has none), so don't silence it.
         writeLayoutToFile(msg.layout as Record<string, unknown>, { reportToWatchers: true });
+        // An editor save over an agent's edit takes away what its undo would restore.
+        ctx.officeMcp?.layoutSaved();
       }
+      break;
+
+    case 'layoutEditing':
+    case 'undoAgentLayoutEdit':
+    case 'layoutPicture':
+    case 'charactersEditing':
+    case 'undoAgentCharacterEdit':
+    case 'officeMcpConsentResponse':
+    case 'setOfficeMcpEnabled':
+    case 'setOfficeMcpReadOnly':
+    case 'startTutorial':
+    case 'skipTutorialQuest':
+    case 'quitTutorial':
+      // The Pixel Office MCP's consent, its switches, the editing lock and undo,
+      // and the tutorial that runs on it.
+      ctx.officeMcp?.handleMessage(msg, ctx.client, (m) => send({ ...m }));
       break;
 
     case 'saveCharacterProfiles':
@@ -968,11 +1035,12 @@ export function handleClientMessage(
         reply: send,
         store,
         sharedRefsChanged: () => {
-          store.broadcast(directoriesMessage(ctx));
+          for (const m of sharedCharacterRefsMessages(ctx)) store.broadcast(m);
           if (ctx.ptyManager) store.broadcast(remoteLaunchHostsMessage());
-          store.broadcast(recentCharactersMessage());
         },
       });
+      // A Save over an agent's Character edit takes away what its undo would restore.
+      ctx.officeMcp?.charactersChanged();
       break;
 
     case 'saveAgentSeats':
@@ -1081,10 +1149,6 @@ export function handleClientMessage(
       break;
     }
 
-    case 'setHooksInfoShown':
-      adapter?.setSetting(KEY_HOOKS_INFO_SHOWN, true);
-      break;
-
     case 'addExternalAssetDirectory': {
       const newPath = msg.path as string | undefined;
       if (!newPath) break;
@@ -1110,7 +1174,12 @@ export function handleClientMessage(
     }
 
     case 'saveCardOrder': {
-      const loaded = saveCardOrder(adapter, msg.order, (id) => store.has(id));
+      // Agents' cards and PC shells' cards share the one order.
+      const loaded = saveCardOrder(
+        adapter,
+        msg.order,
+        (id) => store.has(id) || ctx.pcShells?.has(id) === true,
+      );
       // Every open office follows the reorder, the sender's included.
       if (loaded) store.broadcast(loaded);
       break;
@@ -1124,6 +1193,8 @@ export function handleClientMessage(
       const cfg = readConfig();
       cfg.standalone.areaMappings = rawMappings as Record<string, string[]>;
       writeConfig(cfg);
+      // Mappings an agent's edit wrote, changed by hand: its undo no longer applies.
+      ctx.officeMcp?.layoutSaved();
       break;
     }
 
@@ -1188,6 +1259,8 @@ export function handleClientMessage(
         reply: send,
         suggestions: () =>
           collectDirectorySuggestions(claudeProvider, shownHostDirectoriesFor(ctx)),
+        // A Directory's default characters an agent's Character edit wrote, changed by hand.
+        changed: () => ctx.officeMcp?.charactersChanged(),
       });
       break;
 
@@ -1360,13 +1433,14 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   // provider checks are async, so these land as follow-ups right after the
   // synchronous handshake; the webview's default (not installed) is the safe
   // assumption until each arrives. One status + at most one ask PER PROVIDER.
+  const hookAsks: Array<Promise<void>> = [];
   for (const provider of hookProviders) {
     // One provider's unreadable settings file must degrade to
     // installed=false (matching the executor's fail-closed read: no choice
     // ever uninstalls on a guess) rather than surface as an unhandled
     // rejection that can take the process down — and must never block the
     // other providers' statuses.
-    void provider
+    const ask = provider
       .areHooksInstalled()
       .catch((err: unknown) => {
         console.error(`[Pixel Agents] hooks status check failed for provider ${provider.id}:`, err);
@@ -1389,9 +1463,19 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
         );
         if (request) send({ ...request }); // spread: WsSend takes an index-signature shape
       });
+    hookAsks.push(ask);
   }
 
-  // 4a-ter. Usage bars, the goals panel and the ticket strip: the operator's own data,
+  // 4a-ter. The Pixel Office MCP: its settings, and its Intro step while
+  // unanswered — privileged clients only, and the ask strictly AFTER the hooks
+  // asks, so an office asked both opens the full tour with this step after
+  // the hooks one (an office asked only this shows the step alone).
+  // What the editor's "Undo <agent>'s edit" would revert comes with it.
+  if (ctx.privileged) {
+    ctx.officeMcp?.handshake((m) => send({ ...m }), Promise.allSettled(hookAsks));
+  }
+
+  // 4a-quater. Usage bars, the goals panel and the ticket strip: the operator's own data,
   // privileged clients only.
   if (ctx.privileged) {
     for (const message of usageSnapshotMessages()) send({ ...message });
@@ -1399,7 +1483,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     send({ ...ticketsLoadedMessage(ctx.store) });
   }
 
-  // 4a-quater. The Worktrees we made, privileged clients only: one waiting on
+  // 4a-quinquies. The Worktrees we made, privileged clients only: one waiting on
   // a decision opens its dialog in this office too. Async (git reads); lands
   // as a follow-up to the handshake.
   if (ctx.privileged) sendWorktreesSnapshot(store, send);
@@ -1475,7 +1559,16 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     directoryNames,
     externalAgents,
     worktrees: existingAgentWorktrees(store),
+    nicknames: existingAgentNicknames(store),
   });
+
+  // 6b. The live PC shells, privileged offices only: a view-only office sees
+  // the agents, never the operator's shells (no card, no Directory). Every
+  // office is told which pieces are in use: the PC lit, its label "Busy".
+  if (ctx.pcShells) {
+    if (ctx.privileged) send({ ...ctx.pcShells.message() });
+    send({ ...ctx.pcShells.inUseMessage() });
+  }
 
   // 7. Layout last (see step 3): flushes the webview's buffered existingAgents
   // into characters once seats are rebuilt.
@@ -1486,6 +1579,8 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   // exist once the layout flush creates them. Without this a reconnecting
   // client shows bare characters until each agent takes another turn.
   resendAgentActivity(send, store);
+  // 8b. Visits, after the activity a reconnect replays (visits.ts).
+  for (const message of visitSnapshot(store)) send({ ...message });
 
   // 9. Re-announce live terminals AFTER existingAgents, so a browser that
   // reloaded (or a second tab) rebuilds its drawer tabs. The PTY outlives the
@@ -1533,7 +1628,6 @@ function settingsSnapshot(adapter: StateAdapter | undefined) {
     // Settings UI grows a per-provider list -- its sole webview reader is the
     // hooks tooltip gate.
     hooksEnabled: getHooksEnabled(claudeProvider.id),
-    hooksInfoShown: adapter?.getSetting(KEY_HOOKS_INFO_SHOWN, false) ?? false,
     externalAssetDirectories: readConfig().externalAssetDirectories,
     showAreas: adapter?.getSetting(KEY_SHOW_AREAS, false) ?? false,
     bypassPermissions: adapter?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false,

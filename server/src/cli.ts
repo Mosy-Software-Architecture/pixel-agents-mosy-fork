@@ -21,27 +21,35 @@ import {
 } from './assetReload.js';
 import { watchBackgroundSessionAgents } from './backgroundSessionAgents.js';
 import { getCharacterProfiles, watchCharacterProfiles } from './characterProfilesPersistence.js';
-import type { AssetCache, ReloadAssetsSideEffect } from './clientMessageHandler.js';
+import {
+  type AssetCache,
+  type ReloadAssetsSideEffect,
+  sharedCharacterRefsMessages,
+} from './clientMessageHandler.js';
 import {
   getHooksConsent,
   getHooksEnabled,
   grantHooksConsent,
   readConfig,
+  writeConfig,
 } from './configPersistence.js';
 import {
   MAX_PORT,
   MIN_PORT,
   PTY_HOST_SCRIPT,
   TERMINAL_DISABLED_BY_FLAG_REASON,
-  WILDCARD_HOSTNAMES,
   WORKTREE_SHUTDOWN_WAIT_MS,
   WORKTREE_SWEEP_DELAY_MS,
 } from './constants.js';
 import { directoryTranscripts } from './conversations.js';
-import { listDirectories, listDirectoryLocations } from './directories.js';
+import { listDirectories, listDirectoryLocations, shownHostDirectories } from './directories.js';
 import { FileStateAdapter } from './fileStateAdapter.js';
 import { watchGoals } from './goals.js';
 import { hostDirectory } from './hostDirectory.js';
+import { readLayoutFromFile, writeLayoutToFile } from './layoutPersistence.js';
+import { composeOfficeMcp, type OfficeMcpFeature } from './mcp/composeOfficeMcp.js';
+import { screenTokenGuard } from './mcp/messaging.js';
+import type { OfficePlaceFacts } from './officeFacts.js';
 import { enableClaudeAgentsList } from './providers/hook/claude/claude.js';
 import {
   claudeProvider,
@@ -61,6 +69,8 @@ import {
   SupersededSessions,
   watchSupersededSessions,
 } from './supersededSessions.js';
+import { ptyAgentTerminals } from './terminal/agentTerminals.js';
+import { StandalonePcShells } from './terminal/pcShells.js';
 import {
   defaultPtyHostSocket,
   ptyHostLogFile,
@@ -73,12 +83,15 @@ import {
   reattachTerminalAgents,
   restoreBackgroundAgents,
 } from './terminal/standaloneAgentLauncher.js';
+import { closeStandaloneAgent } from './terminal/standaloneClose.js';
+import { launchForOffice } from './terminal/standaloneLaunches.js';
+import { standaloneTutorialSurface } from './terminal/standaloneTutorial.js';
 import type { TerminalSessions } from './terminal/terminalSessions.js';
 import { watchTickets } from './tickets.js';
 import { startUsagePolling } from './usageLimits.js';
 import { setAttributionDirectories } from './worktreeAttribution.js';
 import { holdWorktreesOf, stopRetiring, sweepWorktrees } from './worktreeLeave.js';
-import { isLoopbackHost, normalizeHostname } from './wsAuth.js';
+import { isLoopbackHost, isWildcardHost, normalizeHostname } from './wsAuth.js';
 
 // ── Argument parsing ──────────────────────────────────────────
 
@@ -138,7 +151,7 @@ export function parseArgs(argv: string[]): CliArgs {
     } else if (argv[i] === '--allowed-host') {
       const raw = argv[i + 1];
       const name = normalizeHostname(raw);
-      if (name === null || (WILDCARD_HOSTNAMES as readonly string[]).includes(name)) {
+      if (name === null || isWildcardHost(name)) {
         throw new CliArgsError(
           raw === undefined
             ? 'Missing value for --allowed-host: expected a host name, e.g. my-mac.tailnet.ts.net.'
@@ -335,10 +348,13 @@ async function main(): Promise<void> {
   holdWorktreesOf(store);
 
   // characters.json is shared with the VS Code surface (and hand-editable): follow it.
-  const characterProfilesWatcher = watchCharacterProfiles(
-    (message) => store.broadcast(message),
-    store,
-  );
+  // The office's Pixel Office MCP, once composed below.
+  let officeMcpFeature: OfficeMcpFeature | undefined;
+  const characterProfilesWatcher = watchCharacterProfiles((message) => {
+    store.broadcast(message);
+    // The roster changed on disk: an agent's Character edit may no longer be undoable.
+    officeMcpFeature?.charactersChanged();
+  }, store);
   // goals.json is written by another tool: follow it for the goals panel.
   const goalsWatcher = watchGoals((message) => store.broadcast({ ...message }));
   // tickets.json too, for the ticket strip, with which office agent runs each session.
@@ -501,6 +517,89 @@ async function main(): Promise<void> {
       console.log('[Pixel Agents] Assets reloaded (external directory change)');
     };
 
+    // The Pixel Office MCP: served at /mcp, its tools acting on this office;
+    // agents launched (or resumed) here get it once the user consents.
+    // The office's layout and places, read alike by the MCP and the PC shells.
+    const places: OfficePlaceFacts = {
+      layout: () => readLayoutFromFile() ?? assetCache.defaultLayout,
+      catalog: () => assetCache.furniture?.catalog ?? [],
+      directories: () => listDirectoryLocations([hostDirectory()]),
+      readAreaMappings: () => readConfig().standalone.areaMappings,
+    };
+    // PC shells: a PC's plain login shell, on the agents' terminal sessions
+    // (never an agent: agents reach them only through the MCP's shell tools).
+    const pcShells = new StandalonePcShells({
+      ptyManager,
+      saves: adapter,
+      facts: places,
+      // The Directories every office is shown: a hidden host one isn't offered.
+      directories: () => listDirectoryLocations(shownHostDirectories(adapter, [hostDirectory()])),
+      broadcast: (message) => store.broadcast({ ...message }),
+      providers: hookProviders,
+    });
+    const terminals = ptyAgentTerminals(ptyManager);
+    const officeMcp = composeOfficeMcp({
+      facts: {
+        ...places,
+        store,
+        provider: claudeProvider,
+        writeLayout: writeLayoutToFile,
+        assets: () => ({
+          floorPatterns: assetCache.floorTiles?.length ?? 0,
+          wallSets: assetCache.wallTiles?.length ?? 0,
+          carpets: assetCache.carpetTiles?.length ?? 0,
+          pets: assetCache.pets?.manifests ?? [],
+        }),
+        seats: () => adapter.loadSeats(),
+        writeAreaMappings: (mappings) => {
+          const cfg = readConfig();
+          cfg.standalone.areaMappings = mappings;
+          writeConfig(cfg);
+        },
+        characterRefsChanged: () => {
+          for (const m of sharedCharacterRefsMessages({ store, ptyManager })) store.broadcast(m);
+        },
+      },
+      terminals,
+      deliveryGuard: screenTokenGuard(terminals),
+      // launch_agent: the drawer's launch, as this host runs it.
+      launch: (request, mcp) =>
+        launchForOffice(
+          {
+            store,
+            runtime,
+            ptyManager,
+            provider: claudeProvider,
+            mcp,
+            hostDirectories: [hostDirectory()],
+          },
+          request,
+        ),
+      // close_agent: the card's ×, as this host ends an agent.
+      close: (id) => closeStandaloneAgent(ptyManager, runtime, id),
+      // The PC shell tools: this host's shells, read and written through their registry.
+      pcShells,
+      // The tutorial: the Guide launched into the start Directory, ended as its card's ×.
+      tutorial: standaloneTutorialSurface(
+        {
+          store,
+          runtime,
+          ptyManager,
+          provider: claudeProvider,
+          hostDirectories: [hostDirectory()],
+        },
+        (id) => closeStandaloneAgent(ptyManager, runtime, id),
+      ),
+    });
+    officeMcpFeature = officeMcp;
+
+    // Shells whose terminals outlived the last server (--pty-host): back
+    // before any browser connects; the saved ones with no terminal are dropped.
+    const reattachedShells = pcShells.restore();
+    if (reattachedShells.length > 0) {
+      console.log(`[Pixel Agents] Reattached ${reattachedShells.length} running PC shell(s)`);
+    }
+
     const config = await server.start({
       store,
       runtime,
@@ -512,9 +611,12 @@ async function main(): Promise<void> {
       onSetHooksEnabled,
       onReloadAssets,
       ptyManager,
+      pcShells,
+      pcShellControl: pcShells,
       packageRoot,
       allowedHosts: args.allowedHosts,
       rotateToken: args.rotateToken,
+      officeMcp,
     });
     currentConfig = { port: config.port, token: config.token };
     if (args.rotateToken) {
@@ -631,7 +733,7 @@ async function main(): Promise<void> {
       // sweep does it unhurried); git work already under way finishes first.
       await stopRetiring(WORKTREE_SHUTDOWN_WAIT_MS);
       // In process: kill child terminals and wait for them (each exit closes
-      // its agent): exiting now would cancel the SIGKILL escalation and leave
+      // its agent or PC shell, so no saved shell outlives them): exiting now would cancel the SIGKILL escalation and leave
       // a child that ignores SIGHUP orphaned on a dead server. With the PTY
       // host: just disconnect; the agents keep running.
       await ptyManager.shutdown();
@@ -643,6 +745,8 @@ async function main(): Promise<void> {
       stopMarksWatch();
       stopRoleCopies();
       stopSupersedeWatch();
+      // Every agent's token dies with this server (and its config files go).
+      officeMcp.dispose();
       // With the PTY host, stop, not dispose: the saved list keeps whoever is
       // still running, for the next server to reattach. In process every
       // terminal is gone, and the next server starts with no agents but the

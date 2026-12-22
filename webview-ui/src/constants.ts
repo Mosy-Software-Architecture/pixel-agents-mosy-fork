@@ -1,11 +1,18 @@
 import type { ColorValue } from './components/ui/types.js';
 
 // ── Grid & Layout ────────────────────────────────────────────
-export const TILE_SIZE = 16;
-export const DEFAULT_COLS = 20;
-export const DEFAULT_ROWS = 11;
-export const MAX_COLS = 64;
-export const MAX_ROWS = 64;
+// The layout's own constants live in core (the server edits layouts too).
+export {
+  AUTO_ON_FACING_DEPTH,
+  AUTO_ON_SIDE_DEPTH,
+  DEFAULT_COLS,
+  DEFAULT_NEUTRAL_COLOR,
+  DEFAULT_ROWS,
+  MAX_COLS,
+  MAX_ROWS,
+  TILE_SIZE,
+  VISIT_LINGER_MS,
+} from '../../core/src/layout/constants.js';
 
 // ── Character Animation ─────────────────────────────────────
 export const WALK_SPEED_PX_PER_SEC = 48;
@@ -56,6 +63,10 @@ export const CHARACTER_Z_SORT_OFFSET = 0.5;
 export const OUTLINE_Z_SORT_OFFSET = 0.001;
 export const SELECTED_OUTLINE_ALPHA = 1.0;
 export const HOVERED_OUTLINE_ALPHA = 0.5;
+/** The selection outline's colour (getOutlineSprite): a character's, and a hovered piece's. */
+export const SELECTION_OUTLINE_COLOR = '#FFFFFF';
+/** A hovered piece of interactive furniture: its outline, fainter than a hovered character's. */
+export const FURNITURE_HOVER_OUTLINE_ALPHA = 0.3;
 /** Headless agents (adopted, no terminal to focus) render slightly translucent. */
 export const HEADLESS_CHARACTER_ALPHA = 0.5;
 /** Sub-agents draw a little translucent (and one zoom step smaller,
@@ -74,6 +85,21 @@ export const SELECTION_BUTTON_SHADOW_PX = 2;
 export const SELECTION_BUTTON_GAP_PX = 4;
 export const BUBBLE_FADE_DURATION_SEC = 0.5;
 export const FALLBACK_FLOOR_COLOR = '#808080';
+
+// ── Layout pictures (officeMcp/layoutPicture.ts: picture_layout) ──
+/** The longest side a layout picture may have, in pixels (what a model reads at full size). */
+export const LAYOUT_PICTURE_MAX_PX = 1568;
+/** The most screen pixels per sprite pixel a layout picture is drawn at. */
+export const LAYOUT_PICTURE_MAX_ZOOM = 4;
+/** What shows where the office has no tile (void), as behind the office's canvas. */
+export const LAYOUT_PICTURE_BACKGROUND = '#1e1e2e';
+/** The grid's tile lines and its column / row numbers. */
+export const LAYOUT_PICTURE_GRID_LINE_COLOR = 'rgba(255, 255, 255, 0.28)';
+export const LAYOUT_PICTURE_GRID_TEXT_COLOR = '#FFFFFF';
+/** The grid's margin for the numbers, in pixels (top and left). */
+export const LAYOUT_PICTURE_GRID_MARGIN_PX = 28;
+/** The grid numbers' font size, in pixels. */
+export const LAYOUT_PICTURE_GRID_FONT_PX = 16;
 
 // ── Rendering - Overlay Colors (canvas, not CSS) ─────────────
 export const SEAT_OWN_COLOR = 'rgba(0, 127, 212, 0.35)';
@@ -141,20 +167,9 @@ export const LAYOUT_EXPORT_FILENAME = 'pixel-agents-layout.json';
 /** MIME type for the exported layout Blob. */
 export const LAYOUT_EXPORT_MIME = 'application/json';
 export const DEFAULT_FLOOR_COLOR: ColorValue = { h: 35, s: 30, b: 15, c: 0 };
-export const DEFAULT_WALL_COLOR: ColorValue = { h: 240, s: 25, b: 0, c: 0 };
-/** Names of the bundled wall sets, by index (wall_N.png); sets past these are "Wall N". */
-export const WALL_SET_LABELS = [
-  'Plain',
-  'Brick',
-  'Wood planks',
-  'Stone',
-  'Wainscot',
-  'Office panel',
-  'Glass partition',
-  'Half panel',
-  'Cubicle',
-];
-export const DEFAULT_NEUTRAL_COLOR: ColorValue = { h: 0, s: 0, b: 0, c: 0 };
+/** A tile with no colour of its own (the floor art as drawn). */
+export const UNCOLORED: ColorValue = { h: 0, s: 0, b: 0, c: 0 };
+export { DEFAULT_WALL_COLOR, WALL_SET_LABELS } from '../../core/src/layout/constants.js';
 
 // ── Carpets ──────────────────────────────────────────────────
 /** Main (lowest-luminance) color applied to carpets when no per-tile override is set. */
@@ -255,8 +270,6 @@ export const WAITING_BUBBLE_DURATION_SEC = 2.0;
 export const DISMISS_BUBBLE_FAST_FADE_SEC = 0.3;
 export const INACTIVE_SEAT_TIMER_MIN_SEC = 3.0;
 export const INACTIVE_SEAT_TIMER_RANGE_SEC = 2.0;
-export const AUTO_ON_FACING_DEPTH = 3;
-export const AUTO_ON_SIDE_DEPTH = 2;
 export const CHARACTER_HIT_HALF_WIDTH = 8;
 export const CHARACTER_HIT_HEIGHT = 24;
 /** World px from a character's feet to its sprite's top edge (the tallest hair). */
@@ -266,10 +279,7 @@ export const TOOL_OVERLAY_VERTICAL_OFFSET = 32;
 /** Reserved character id for the Intro's greeter. Far outside both real agent
  *  ids (positive) and sub-agent ids (small negatives from -1 down). */
 export const GREETER_ID = -1_000_000_000;
-/** The character the greeter wears, by its permanent profile id: the default
- *  cast's Suit (the first in the cast if no character has that id). An id, not
- *  a name, so renaming the character doesn't change who greets. */
-export const GREETER_CHARACTER_ID = 'char-0';
+export { GREETER_CHARACTER_ID } from '../../core/src/greeterCharacter.js';
 /** Stacking order for the Intro's bubble. Deliberately BELOW the modal stack
  *  (ui/Modal defaults to 50, ChangelogModal 51, the migration notice z-100): the
  *  Intro is diegetic furniture over the office, not a modal, so a modal opened
@@ -281,6 +291,26 @@ export const INTRO_BUBBLE_Z_INDEX = 45;
 export const OVERLAY_LABEL_Z_INDEX = 41;
 export const OVERLAY_LABEL_HOVERED_Z_INDEX = 42;
 export const OVERLAY_LABEL_SELECTED_Z_INDEX = 43;
+export const OVERLAY_BUBBLE_Z_INDEX = 44;
+/** A hovered piece's Furniture label: under the characters' labels and bubbles
+ *  (a character in front of a piece wins over it). */
+export const FURNITURE_LABEL_Z_INDEX = 40;
+/** A PC's Directory selector: over the characters' labels and bubbles (the user
+ *  just asked for it), under the Intro and modals. */
+export const PC_DIRECTORY_SELECTOR_Z_INDEX = 45;
+/** CSS px between a Furniture label's bottom and the top of the piece's sprite. */
+export const FURNITURE_LABEL_GAP_PX = 2;
+/** How long a Furniture label holding a button (a shell's ×) stays after the mouse
+ *  leaves its piece: time for the pointer to cross to it, however it travels. */
+export const FURNITURE_LABEL_HOVER_GRACE_MS = 450;
+/** How the canvas tells the pointer moved onto a piece's Furniture label (still that piece). */
+export const FURNITURE_LABEL_SELECTOR = '[data-testid="furniture-label"]';
+/** The Directory selector stands this far above its PC (a label hugs it; a menu of buttons needs air). */
+export const PC_DIRECTORY_SELECTOR_GAP_PX = 8;
+/** A PC shell's card draws its furniture in this state: a shell means the PC is on. */
+export const PC_SHELL_CARD_STATE = 'on';
+/** How a Furniture label names an agent that has no Nickname, character name or Directory. */
+export const UNNAMED_AGENT_LABEL = 'An agent';
 /** The greeter stands this many tiles in from the office's bottom-left corner
  *  (target tile (margin, rows-1-margin); nearest walkable tile if blocked). */
 export const GREETER_TILE_MARGIN = 3;
@@ -422,6 +452,12 @@ export const TERMINAL_DRAWER_DEFAULT_WIDTH_PX = 520;
 export const TERMINAL_DRAWER_MIN_WIDTH_PX = 320;
 /** Clamp for the drag: never wider than this fraction of the window. */
 export const TERMINAL_DRAWER_MAX_WIDTH_RATIO = 0.8;
+/** Space above the desktop card bar's first card; the tutorial's checklist
+ *  sits at the same height, so its collapsed header lines up with that card. */
+export const CARD_BAR_TOP_PX = 4;
+/** How long the checklist shows "Tutorial complete!" before it fades, and the fade. */
+export const TUTORIAL_COMPLETE_LINGER_MS = 4000;
+export const TUTORIAL_COMPLETE_FADE_MS = 600;
 /** Grab width of the drag handle on the panel's left edge. */
 export const TERMINAL_DRAWER_RESIZE_HANDLE_PX = 6;
 /** How long a launch (or resume) this client sent waits for its terminal:
@@ -753,7 +789,7 @@ export const KEYBOARD_MIN_HEIGHT_PX = 150;
 
 // ── Characters view ─────────────────────────────────────────
 /** Stacking order for the Characters view: over the whole office UI and every
- *  modal (ui/Modal 50, ChangelogModal 51, the hooks notice 52), since it is
+ *  modal (ui/Modal 50, ChangelogModal 51), since it is
  *  opened from them and takes the screen while it is up. */
 export const CHARACTERS_VIEW_Z_INDEX = 60;
 /** How long a status line stays up (it also clears on the next press). */
@@ -799,22 +835,6 @@ export const CHARACTER_PAINT_FALLBACK = '#000000';
  *  this many steps. */
 export const CAST_OFFICE_SYNC_MS = 150;
 export const CAST_HISTORY = { mergeMs: 500, limit: 100 } as const;
-/** A repeated character's clothes colours, in order (characters/repeatClothes.ts):
- *  the nth repeat wears the nth, as a hue in degrees — red, blue, green, yellow,
- *  purple, cyan, pink, then orange, lime, indigo, teal, magenta; past the end it cycles. */
-export const REPEAT_CLOTHES_HUES = [0, 220, 120, 55, 275, 185, 320, 28, 90, 245, 160, 340] as const;
-/** Saturation (0-100) a repeat's clothes are colorized at, keeping each piece's shading. */
-export const REPEAT_CLOTHES_SATURATION = 70;
-/** A role's copies (characters/repeatClothes.ts `withRepeatTop`) change only the piece worn
- *  on top: to a REPEAT_CLOTHES_HUES colour at least this many degrees from the piece's own
- *  hue, as a swatch of this saturation and lightness (0-1) fitted to the piece's shading. The
- *  piece's own hue is read from its pixels within ROLE_COPY_TONE_RANGE (lightness 0-1: the
- *  outline and the glints carry no colour); a mean saturation under
- *  ROLE_COPY_ACHROMATIC_SATURATION reads as no colour, so every hue stands apart from it. */
-export const ROLE_COPY_MIN_HUE_GAP = 60;
-export const ROLE_COPY_SWATCH = { s: 0.7, l: 0.5 } as const;
-export const ROLE_COPY_TONE_RANGE = [0.08, 0.92] as const;
-export const ROLE_COPY_ACHROMATIC_SATURATION = 0.15;
 
 // ── Pixel icons ─────────────────────────────────────────────
 /** Screen pixels per icon pixel (whole number, so the icon stays crisp). */
@@ -1052,3 +1072,21 @@ export const TICKET_STRIP_TO_CLEAN_KEY = 'pixel-agents.ticketStripToClean';
 /** Trail faces at 1x, the holder's at 2x (the mug shot's crop side times this). */
 export const TICKET_TRAIL_FACE_ZOOM = 1;
 export const TICKET_HOLDER_FACE_ZOOM = 2;
+
+// ── Buildout ────────────────────────────────────────────────
+/** An agent's layout edit builds in within this long (s), however large:
+ *  the last change starts by BUILDOUT_MAX_SEC minus a removal's dissolve. */
+export const BUILDOUT_MAX_SEC = 2;
+/** The gap between two changes appearing, for an edit small enough not to need squeezing (s). */
+export const BUILDOUT_STEP_SEC = 0.12;
+/** How long the builder works at the spot once it gets there, beyond the build's own length (s). */
+export const BUILDOUT_WORK_TAIL_SEC = 1;
+
+// ── Message show ────────────────────────────────────────────
+/** How long a sender stands by each recipient with the gist in its bubble
+ *  (also how long the gist shows in place, without the walk). */
+export const MESSAGE_SHOW_LINGER_MS = 4000;
+/** The gist bubble's widest (CSS px): longer gists wrap. */
+export const MESSAGE_BUBBLE_MAX_WIDTH_PX = 220;
+/** The gist's text size (CSS px). */
+export const MESSAGE_BUBBLE_FONT_SIZE_PX = 20;

@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { Fragment, useEffect, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { roleAgents, subscribeRoleAgents } from '../characters/roleAgents.js';
 import { standingAgents, subscribeStandingSessions } from '../characters/standingSessions.js';
@@ -18,15 +18,17 @@ import {
 } from '../office/sessionLabel.js';
 import type { AgentAppearance, TabStatus } from './AgentCard.js';
 import { AgentCard } from './AgentCard.js';
-import { cardVariant, closeMode } from './cardBar.js';
+import { type Card, cardVariant, closeMode } from './cardBar.js';
 import type { CardGroupKind, CardPlace } from './cardGroups.js';
 import { CARD_GROUP_TITLES, cardPlaceOf, flattenGroups, groupCards } from './cardGroups.js';
+import { PcShellCard } from './PcShellCard.js';
 import type { CardAxis } from './useCardReorder.js';
 import { useCardReorder } from './useCardReorder.js';
 
 interface AgentCardListProps {
-  /** The cards, in the shared order (useExtensionMessages' cardAgents). */
-  agentIds: number[];
+  /** The cards, in the shared order (useExtensionMessages' cards): agents'
+   *  (AgentCard) and PC shells' (PcShellCard), by kind. */
+  cards: Card[];
   /** A row (phone) or a column (desktop). */
   axis: CardAxis;
   /** The scroller's own classes and style: everything that differs per shell. */
@@ -48,8 +50,8 @@ interface AgentCardListProps {
   activityFor: (agentId: number) => string;
   /** Draw the session's name and activity left of each mug shot (desktop). */
   showLabels?: boolean;
-  onSelect: (agentId: number) => void;
-  onClose: (agentId: number) => void;
+  onSelect: (card: Card) => void;
+  onClose: (card: Card) => void;
   /** Stop an agent's background session (the card's skull); absent where
    *  this office may not (read-only, VS Code). */
   onStopSession?: (agentId: number) => void;
@@ -73,7 +75,7 @@ interface AgentCardListProps {
  * card within its group.
  */
 export function AgentCardList({
-  agentIds,
+  cards,
   axis,
   className,
   style,
@@ -92,18 +94,24 @@ export function AgentCardList({
   onMarkDone,
   trailing,
 }: AgentCardListProps) {
+  const ids = useMemo(() => cards.map((card) => card.id), [cards]);
+  const byId = useMemo(() => new Map(cards.map((card) => [card.id, card])), [cards]);
   // Each card's group follows the agent its session runs as, the standing
   // roles and the role list, all of which can arrive or change after the card
-  // does.
+  // does. A PC shell's card sits with the other sessions.
   useSyncExternalStore(subscribeAgentSessionInfo, agentSessionInfoVersion);
   const standing = useSyncExternalStore(subscribeStandingSessions, standingAgents);
   const roles = useSyncExternalStore(subscribeRoleAgents, roleAgents);
   const placeOf = (id: number): CardPlace =>
-    cardPlaceOf(agentSessionInfo(id)?.agentSetting, standing, roles);
-  const grouped = (ids: readonly number[]) => groupCards(ids, placeOf);
+    cardPlaceOf(
+      byId.get(id)?.kind === 'pcShell' ? undefined : agentSessionInfo(id)?.agentSetting,
+      standing,
+      roles,
+    );
+  const grouped = (list: readonly number[]) => groupCards(list, placeOf);
 
   const reorder = useCardReorder({
-    ids: flattenGroups(grouped(agentIds)),
+    ids: flattenGroups(grouped(ids)),
     axis,
     enabled: onReorder !== undefined,
     // A card dragged past its group's edge stays in its group.
@@ -118,10 +126,10 @@ export function AgentCardList({
   const [now, setNow] = useState(() => Date.now());
   useSyncExternalStore(subscribeAgentRecency, agentRecencyVersion);
   useEffect(() => {
-    if (agentIds.length === 0) return;
+    if (cards.length === 0) return;
     const timer = setInterval(() => setNow(Date.now()), CARD_ACTIVITY_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [agentIds.length]);
+  }, [cards.length]);
 
   // Selecting a character on the canvas focuses an agent whose card may sit
   // outside the scroller: bring it fully into view.
@@ -131,7 +139,7 @@ export function AgentCardList({
     if (container && card) scrollIntoBar(container, card, axis);
   }, [focusedAgentId, axis, container, cardElement]);
 
-  if (agentIds.length === 0) return null;
+  if (cards.length === 0) return null;
 
   return (
     <div ref={reorder.containerRef} className={className} style={style}>
@@ -139,10 +147,13 @@ export function AgentCardList({
         <Fragment key={group.kind}>
           <GroupMark kind={group.kind} axis={axis} first={index === 0} />
           {group.ids.map((agentId) => {
+            const card = byId.get(agentId);
+            if (!card) return null;
             const variant = cardVariant(agentId, {
               activeId: activeAgentId,
               focusedId: focusedAgentId,
             });
+            const close = closeMode(variant, closeOnlyWhenActive);
             const lifted = reorder.draggingId === agentId;
             const recency = agentRecency(agentId);
             return (
@@ -155,22 +166,32 @@ export function AgentCardList({
                   lifted ? `relative z-10 opacity-70 ${LIFT[axis]}` : ''
                 }`}
               >
-                <AgentCard
-                  agentId={agentId}
-                  variant={variant}
-                  appearance={getAppearance(agentId)}
-                  status={statusFor(agentId)}
-                  activity={withIdleAge(activityFor(agentId), recency?.activityAt, now)}
-                  idleDotOpacity={idleDotOpacity(
-                    recency?.promptAt === undefined ? undefined : now - recency.promptAt,
-                  )}
-                  showLabel={showLabels}
-                  close={closeMode(variant, closeOnlyWhenActive)}
-                  onSelect={onSelect}
-                  onClose={onClose}
-                  onStopSession={onStopSession}
-                  onMarkDone={onMarkDone}
-                />
+                {card.kind === 'pcShell' ? (
+                  <PcShellCard
+                    shell={card.shell}
+                    variant={variant}
+                    close={close}
+                    onSelect={() => onSelect(card)}
+                    onClose={() => onClose(card)}
+                  />
+                ) : (
+                  <AgentCard
+                    agentId={agentId}
+                    variant={variant}
+                    appearance={getAppearance(agentId)}
+                    status={statusFor(agentId)}
+                    activity={withIdleAge(activityFor(agentId), recency?.activityAt, now)}
+                    idleDotOpacity={idleDotOpacity(
+                      recency?.promptAt === undefined ? undefined : now - recency.promptAt,
+                    )}
+                    showLabel={showLabels}
+                    close={close}
+                    onSelect={() => onSelect(card)}
+                    onClose={() => onClose(card)}
+                    onStopSession={onStopSession}
+                    onMarkDone={onMarkDone}
+                  />
+                )}
               </div>
             );
           })}

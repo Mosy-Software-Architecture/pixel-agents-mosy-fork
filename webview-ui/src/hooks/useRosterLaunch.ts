@@ -1,9 +1,10 @@
 import { useEffect, useReducer, useRef, useSyncExternalStore } from 'react';
 
+import { newProfile } from '../../../core/src/characters/profiles.js';
 import type { StandingSession } from '../../../core/src/messages.js';
 import { defaultRole } from '../../../core/src/roleAgents.js';
 import { castStore, useCast } from '../characters/castStore.js';
-import { characterLabel, newProfile } from '../characters/profiles.js';
+import { characterLabel } from '../characters/profiles.js';
 import { roleAgents, rosterRoles, subscribeRoleAgents } from '../characters/roleAgents.js';
 import {
   requestStandingSessions,

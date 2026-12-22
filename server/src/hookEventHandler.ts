@@ -6,7 +6,7 @@ import { SESSION_END_GRACE_MS } from './constants.js';
 import { pathsMatch } from './pathKey.js';
 import type { SessionRouter } from './sessionRouter.js';
 import { getInlineTeammates, hasInlineTeammates, hasPromotedBackgroundAgent } from './teamUtils.js';
-import { cancelPermissionTimer, cancelWaitingTimer, turnEndStatus } from './timerManager.js';
+import { cancelPermissionTimer, cancelWaitingTimer, turnEndReport } from './timerManager.js';
 import { notifyBackgroundAgentCompleted } from './transcriptParser.js';
 import type { AgentState } from './types.js';
 
@@ -459,8 +459,6 @@ export class HookEventHandler {
     // on its answer: the turn goes on, the agent doesn't).
     const asksUser = this.provider.inputRequestTools?.has(toolName) ?? false;
     cancelWaitingTimer(agentId, this.waitingTimers);
-    agent.isWaiting = asksUser;
-    agent.turnActive = true;
     agent.permissionSent = false;
     agent.hadToolsInTurn = true;
 
@@ -478,10 +476,9 @@ export class HookEventHandler {
         toolName,
       });
     }
-    this.agents.broadcast(
-      asksUser
-        ? { type: 'agentStatus', id: agentId, status: 'waiting', awaitingInput: true }
-        : { type: 'agentStatus', id: agentId, status: 'active' },
+    this.agents.setAgentStatus(
+      agentId,
+      asksUser ? { active: false, awaitingInput: true, turnActive: true } : { active: true },
     );
   }
 
@@ -818,13 +815,11 @@ export class HookEventHandler {
 
     // A finished turn ("Done"; waiting for input is a question the agent
     // asked, handlePreToolUse), or only a pause while background spawns run.
-    const status = turnEndStatus(agentId, agent, opts);
-    agent.isWaiting = true;
-    agent.turnActive = false;
+    const report = turnEndReport(agent, opts);
     agent.permissionSent = false;
     agent.hadToolsInTurn = false;
     agent.currentHookToolId = undefined;
-    this.agents.broadcast(status);
+    this.agents.setAgentStatus(agentId, report);
   }
 
   /** Clean up timers and maps. Called when the extension disposes. */

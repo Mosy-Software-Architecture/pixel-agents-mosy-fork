@@ -2,6 +2,7 @@ import type { ReactNode, RefObject } from 'react';
 import { useCallback, useRef } from 'react';
 
 import type { StandingSession } from '../../../core/src/messages.js';
+import type { Card } from '../components/cardBar.js';
 import type { RosterDress } from '../components/CharacterPicker.js';
 import { MobileAgentBar } from '../components/MobileAgentBar.js';
 import { MobileKeyBar } from '../components/MobileKeyBar.js';
@@ -26,9 +27,10 @@ interface MobileShellProps {
   office: ReactNode;
   shell: MobileShellController;
   drawer: TerminalDrawerController;
-  /** Every top-level office agent, for the card bar. */
-  agentIds: number[];
-  terminalAgentIds: number[];
+  /** The cards (agents' and PC shells'), for the card bar. */
+  cards: Card[];
+  /** Every pane's id (agents' and PC shells'). */
+  paneIds: number[];
   /** The terminals whose program scrolls by wheel reports (TerminalPane). */
   wheelReportAgentIds: ReadonlySet<number>;
   focusedAgentId: number | null;
@@ -38,7 +40,7 @@ interface MobileShellProps {
   directories: Directory[];
   onAddDirectory: () => void;
   onEditDirectory: (directory: Directory) => void;
-  onCloseAgent: (agentId: number) => void;
+  onCloseCard: (card: Card) => void;
   /** Stop an agent's background session (the card's skull); absent where
    *  this office may not (read-only, VS Code). */
   onStopSession?: (agentId: number) => void;
@@ -72,8 +74,8 @@ export function MobileShell({
   office,
   shell,
   drawer,
-  agentIds,
-  terminalAgentIds,
+  cards,
+  paneIds,
   wheelReportAgentIds,
   focusedAgentId,
   terminalAvailable,
@@ -81,7 +83,7 @@ export function MobileShell({
   directories,
   onAddDirectory,
   onEditDirectory,
-  onCloseAgent,
+  onCloseCard,
   onStopSession,
   onMarkDone,
   onReorder,
@@ -132,7 +134,7 @@ export function MobileShell({
           <div className="w-1/2 h-full relative overflow-hidden">{office}</div>
           <div className="w-1/2 h-full">
             <MobileTerminalPage
-              agentIds={terminalAgentIds}
+              agentIds={paneIds}
               wheelReportAgentIds={wheelReportAgentIds}
               shownAgentId={drawer.shownAgentId}
               onStatusChange={drawer.onStatusChange}
@@ -160,13 +162,13 @@ export function MobileShell({
       </div>
 
       <MobileAgentBar
-        agentIds={agentIds}
+        cards={cards}
         focusedAgentId={focusedAgentId}
         // The accent border marks the showing pane, so it only exists on the
         // terminal page; the focused character keeps its tint on both.
         activeAgentId={shell.view === 'terminal' ? drawer.activeAgentId : null}
         onSelectAgent={shell.selectCard}
-        onCloseAgent={onCloseAgent}
+        onCloseAgent={onCloseCard}
         onStopSession={onStopSession}
         onMarkDone={onMarkDone}
         onReorder={onReorder}

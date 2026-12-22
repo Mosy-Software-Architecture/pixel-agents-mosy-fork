@@ -13,6 +13,7 @@ import {
   BASH_COMMAND_DISPLAY_MAX_LENGTH,
   TASK_DESCRIPTION_DISPLAY_MAX_LENGTH,
 } from '../../../constants.js';
+import { executableOnPath } from '../../../executableOnPath.js';
 import {
   agentArgs,
   type AgentsList,
@@ -31,7 +32,7 @@ import {
 } from './claudeHookInstaller.js';
 import { claudeTeamProvider } from './claudeTeamProvider.js';
 import { claudeUsageBridge } from './claudeUsageBridge.js';
-import { CONSENT_DISCLOSURE, CONSENT_INSTALL_HEADLINE } from './consentCopy.js';
+import { CONSENT_DISCLOSURE, CONSENT_INSTALL_HEADLINE, CONSENT_SUMMARY } from './consentCopy.js';
 import {
   CLAUDE_COMMAND,
   CLAUDE_LARGE_CONTEXT_WINDOW,
@@ -47,6 +48,7 @@ import { nestedSessionDirs, transcriptCwd } from './nestedSessions.js';
 import { recencyFromRecord, transcriptRecency } from './recency.js';
 import { isInheritedClaudeSessionEnv } from './sessionEnv.js';
 import { claudeSessionMarks } from './sessionMarks.js';
+import { claudeSkillPackaging } from './skillPackaging.js';
 import { transcriptSpan } from './transcriptSpan.js';
 import { claudeWorktreeConvention } from './worktreeConvention.js';
 
@@ -166,6 +168,16 @@ function sessionDirOf(workspacePath: string): string {
   return projectDir;
 }
 
+/** Claude Code's `--permission-mode` choices. */
+const CLAUDE_PERMISSION_MODES = [
+  'default',
+  'acceptEdits',
+  'plan',
+  'auto',
+  'dontAsk',
+  'bypassPermissions',
+] as const;
+
 function buildLaunchCommand(
   sessionId: string,
   cwd: string,
@@ -175,6 +187,12 @@ function buildLaunchCommand(
     attach?: string;
     agent?: string;
     name?: string;
+    mcpConfig?: string;
+    model?: string;
+    permissionMode?: string;
+    prompt?: string;
+    preapprovedMcpTools?: { server: string; tools: readonly string[] };
+    pluginDirs?: readonly string[];
   },
 ): { command: string; args: string[]; env?: Record<string, string>; wheelReports: true } {
   // Every way of running Claude Code reads SGR wheel reports on its fullscreen
@@ -195,9 +213,29 @@ function buildLaunchCommand(
   // A resumed session keeps its id and appends to its old transcript.
   const args = [opts?.resume ? '--resume' : '--session-id', sessionId];
   if (opts?.bypassPermissions) args.push('--dangerously-skip-permissions');
+  else if (opts?.permissionMode) args.push('--permission-mode', opts.permissionMode);
+  if (opts?.model) args.push('--model', opts.model);
   // A new session's role and name; a resumed one keeps the ones it had.
   if (opts?.agent !== undefined && !opts.resume) args.push(...agentArgs(opts.agent));
   if (opts?.name !== undefined && !opts.resume) args.push(...nameArgs(opts.name));
+  // Added to whatever MCP servers the user configured, never replacing them
+  // (no --strict-mcp-config): the file names only the Pixel Office MCP.
+  if (opts?.mcpConfig) args.push('--mcp-config', opts.mcpConfig);
+  // Loaded for this session only (`--plugin-dir`, one path per flag).
+  for (const dir of opts?.pluginDirs ?? []) args.push('--plugin-dir', dir);
+  // Claude names an MCP tool mcp__<server>__<tool>; the flag takes one value
+  // per tool (its documented form), last before `--` so nothing else is read
+  // as a tool.
+  const preapproved = opts?.preapprovedMcpTools;
+  if (preapproved && preapproved.tools.length > 0) {
+    args.push(
+      '--allowedTools',
+      ...preapproved.tools.map((tool) => `mcp__${preapproved.server}__${tool}`),
+    );
+  }
+  // The starting prompt last, after `--`: --mcp-config takes several values
+  // and would swallow it, and a prompt starting with `-` would read as a flag.
+  if (opts?.prompt) args.push('--', opts.prompt);
   return { command: CLAUDE_COMMAND, args, env: { PWD: cwd }, wheelReports: true };
 }
 
@@ -449,8 +487,17 @@ function areHooksInstalled(): Promise<boolean> {
 /** This provider's first-run consent terms. The strings live in
  *  consentCopy.ts (Claude-specific facts: the event count, the settings
  *  path); the shared consent gate ships them verbatim to the Intro. */
-function consentDisclosure(): { headline: string; disclosure: string } {
-  return { headline: CONSENT_INSTALL_HEADLINE, disclosure: CONSENT_DISCLOSURE };
+function consentDisclosure(): { headline: string; summary: string; disclosure: string } {
+  return {
+    headline: CONSENT_INSTALL_HEADLINE,
+    summary: CONSENT_SUMMARY,
+    disclosure: CONSENT_DISCLOSURE,
+  };
+}
+
+/** Whether `claude` resolves on PATH, as the office's launches spawn it. */
+function isCliInstalled(): boolean {
+  return executableOnPath('claude');
 }
 
 // ── Context windows ──
@@ -473,6 +520,21 @@ export function contextWindowForModel(model: string | undefined): number | undef
 
 // ── The provider ──
 
+/** The `--mcp-config` file for one HTTP MCP server: Claude Code's `mcpServers`
+ *  JSON, the token as the server's Authorization header. */
+function mcpConfigFile(server: { name: string; url: string; token: string }): string {
+  const config = {
+    mcpServers: {
+      [server.name]: {
+        type: 'http',
+        url: server.url,
+        headers: { Authorization: `Bearer ${server.token}` },
+      },
+    },
+  };
+  return JSON.stringify(config, null, 2);
+}
+
 export const claudeProvider: HookProvider = {
   kind: 'hook',
   id: 'claude',
@@ -485,6 +547,7 @@ export const claudeProvider: HookProvider = {
   uninstallHooks,
   areHooksInstalled,
   consentDisclosure,
+  isCliInstalled,
 
   formatToolStatus,
   permissionExemptTools: new Set(['Task', 'Agent', 'AskUserQuestion', 'ExitPlanMode']),
@@ -501,7 +564,17 @@ export const claudeProvider: HookProvider = {
   sessionFilePattern: '*.jsonl',
   sessionMoveFromRecord,
   buildLaunchCommand,
+  mcpConfigFile,
+  // Claude Code's TUI turns bracketed paste on and leaves the cursor keys normal.
+  terminalInputModes: { bracketedPaste: true, applicationCursorKeys: false },
   isInheritedSessionEnv: isInheritedClaudeSessionEnv,
+  permissionModes: CLAUDE_PERMISSION_MODES,
+  bypassPermissionMode: 'bypassPermissions',
+  // Auto mode: safe actions go through, risky ones still ask.
+  autoPermissionMode: 'auto',
+  // The CLI's alias for its newest Opus.
+  mostCapableModel: 'opus',
+  skills: claudeSkillPackaging,
   conversationTitle,
   sessionInfo,
   sessionInfoFromRecord,

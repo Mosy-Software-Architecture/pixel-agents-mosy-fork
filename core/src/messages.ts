@@ -27,7 +27,12 @@ export type ServerMessage =
   | AgentWorktreeChanged
   | AgentContextUsage
   | AgentSessionInfo
+  | AgentVisit
+  | AgentMessageShow
+  | LayoutPictureRequest
   | LayoutLoaded
+  | AgentLayoutEditStatus
+  | AgentCharacterEditStatus
   | FurnitureAssetsLoaded
   | CharacterProfilesLoaded
   | RecentCharactersLoaded
@@ -44,6 +49,10 @@ export type ServerMessage =
   | BypassPermissionsUpdated
   | HooksStatus
   | HooksConsentRequest
+  | OfficeMcpConsentRequest
+  | OfficeMcpStatus
+  | TutorialStatus
+  | TutorialRejected
   | UsageBridgeStatus
   | UsageLimits
   | CliUsage
@@ -71,6 +80,11 @@ export type ServerMessage =
   | ResumeRedirected
   | AgentSessionMarks
   | AgentRecency
+  | PcShellsLoaded
+  | PanelsInUse
+  | PcShellReady
+  | PcShellCloseQuestion
+  | PcShellRejected
   | AgentDiagnostics;
 
 export type ClientMessage =
@@ -83,7 +97,12 @@ export type ClientMessage =
   | OpenAgentSession
   | SaveAgentSeats
   | SaveLayout
+  | LayoutEditing
+  | LayoutPicture
+  | UndoAgentLayoutEdit
   | SaveCharacterProfiles
+  | CharactersEditing
+  | UndoAgentCharacterEdit
   | SetSoundEnabled
   | SetLastSeenVersion
   | SetAlwaysShowLabels
@@ -91,7 +110,12 @@ export type ClientMessage =
   | SetHooksEnabled
   | HooksConsentResponse
   | SetUsageBridgeEnabled
-  | SetHooksInfoShown
+  | OfficeMcpConsentResponse
+  | SetOfficeMcpEnabled
+  | SetOfficeMcpReadOnly
+  | StartTutorial
+  | SkipTutorialQuest
+  | QuitTutorial
   | SetWatchAllSessions
   | ExportLayout
   | ImportLayout
@@ -120,6 +144,8 @@ export type ClientMessage =
   | RequestWorktrees
   | RequestWorktreeOptions
   | DecideWorktree
+  | OpenPcShell
+  | ClosePcShell
   | RequestDiagnostics;
 
 export interface ProviderCapabilities {
@@ -137,6 +163,7 @@ export interface AgentCreated {
   repeat?: number;
   seatId?: string;
   worktree?: AgentWorktree;
+  nickname?: string;
 }
 
 export interface AgentWorktree {
@@ -161,6 +188,7 @@ export interface ExistingAgents {
   directoryNames: Record<string, string>;
   externalAgents: Record<string, boolean>;
   worktrees?: Record<string, AgentWorktree>;
+  nicknames?: Record<string, string>;
 }
 
 export interface AgentSeatMeta {
@@ -274,10 +302,75 @@ export interface AgentSessionInfo {
 
 export type RemoteKind = 'work' | 'service';
 
+export interface AgentVisit {
+  type: 'agentVisit';
+  id: number;
+  to?: TilePosition;
+  facing?: Facing;
+  stay?: boolean;
+  cleared?: boolean;
+}
+
+export interface TilePosition {
+  col: number;
+  row: number;
+}
+
+export type Facing = 'up' | 'down' | 'left' | 'right';
+
+export interface AgentMessageShow {
+  type: 'agentMessageShow';
+  fromId: number;
+  toIds: number[];
+  gist: string;
+}
+
+export interface LayoutPictureRequest {
+  type: 'layoutPictureRequest';
+  requestId: string;
+  area?: TileRect;
+  grid: boolean;
+}
+
+export interface TileRect {
+  col: number;
+  row: number;
+  cols: number;
+  rows: number;
+}
+
 export interface LayoutLoaded {
   type: 'layoutLoaded';
   layout: Record<string, any> | null;
   wasReset?: boolean;
+  buildout?: LayoutBuildout;
+  shift?: GridShift;
+}
+
+export interface LayoutBuildout {
+  agentId: number;
+  origin: TilePosition;
+}
+
+export interface GridShift {
+  col: number;
+  row: number;
+}
+
+export interface AgentLayoutEditStatus {
+  type: 'agentLayoutEditStatus';
+  agentId?: number;
+  agentName?: string;
+  refused?: string;
+}
+
+export interface AgentCharacterEditStatus {
+  type: 'agentCharacterEditStatus';
+  agentId?: number;
+  agentName?: string;
+  summary?: string;
+  landed?: boolean;
+  refused?: string;
 }
 
 export interface FurnitureAssetsLoaded {
@@ -307,6 +400,35 @@ export interface FurnitureAssetMessage {
   rotationScheme?: string;
   animationGroup?: string;
   frame?: number;
+  interactive?: FurnitureInteractive;
+}
+
+export interface FurnitureInteractive {
+  agentUse?: FurnitureAgentUse;
+  label?: FurnitureLabelSpec;
+  panel?: FurniturePanel;
+  states?: FurnitureStateRule[];
+}
+
+export type FurnitureAgentUse = 'workstation';
+
+export interface FurnitureLabelSpec {
+  name: string;
+  lines?: FurnitureLabelLine[];
+}
+
+export interface FurnitureLabelLine {
+  when: FurnitureCondition[];
+  text: string;
+}
+
+export type FurnitureCondition = 'agentWorking' | 'panelInUse' | 'free';
+
+export type FurniturePanel = 'terminal';
+
+export interface FurnitureStateRule {
+  state: string;
+  when: FurnitureCondition[];
 }
 
 export interface CharacterProfilesLoaded {
@@ -486,7 +608,6 @@ export interface SettingsLoaded {
   alwaysShowLabels: boolean;
   ghostHeadlessAgents: boolean;
   hooksEnabled: boolean;
-  hooksInfoShown: boolean;
   externalAssetDirectories: string[];
   showAreas: boolean;
   bypassPermissions: boolean;
@@ -510,7 +631,53 @@ export interface HooksConsentRequest {
   type: 'hooksConsentRequest';
   providerId: string;
   headline: string;
+  summary: string;
+  cliInstalled: boolean;
   disclosure: string;
+}
+
+export interface OfficeMcpConsentRequest {
+  type: 'officeMcpConsentRequest';
+  headline: string;
+  summary: string;
+  disclosure: string;
+}
+
+export interface OfficeMcpStatus {
+  type: 'officeMcpStatus';
+  consent: OfficeMcpConsentState;
+  readOnly: boolean;
+  headline: string;
+  disclosure: string;
+}
+
+export type OfficeMcpConsentState = 'unanswered' | 'granted' | 'declined';
+
+export interface TutorialStatus {
+  type: 'tutorialStatus';
+  available: boolean;
+  unavailableReason?: string;
+  headline: string;
+  disclosure: string;
+  run?: TutorialRun;
+}
+
+export interface TutorialRun {
+  agentId: number;
+  quests: TutorialQuestProgress[];
+  finished: boolean;
+}
+
+export interface TutorialQuestProgress {
+  id: string;
+  state: TutorialQuestState;
+}
+
+export type TutorialQuestState = 'open' | 'done' | 'skipped';
+
+export interface TutorialRejected {
+  type: 'tutorialRejected';
+  reason: string;
 }
 
 export interface UsageBridgeStatus {
@@ -518,6 +685,7 @@ export interface UsageBridgeStatus {
   providerId: string;
   providerName: string;
   installed: boolean;
+  summary: string;
   disclosure: string;
   error?: string;
 }
@@ -977,6 +1145,40 @@ export interface AgentRecency {
   activityAt?: number;
 }
 
+export interface PcShellsLoaded {
+  type: 'pcShellsLoaded';
+  shells: PcShell[];
+}
+
+export interface PcShell {
+  id: number;
+  uid: string;
+  furnitureType: string;
+  directoryName?: string;
+}
+
+export interface PanelsInUse {
+  type: 'panelsInUse';
+  uids: string[];
+}
+
+export interface PcShellReady {
+  type: 'pcShellReady';
+  id: number;
+}
+
+export interface PcShellCloseQuestion {
+  type: 'pcShellCloseQuestion';
+  id: number;
+  command?: string;
+}
+
+export interface PcShellRejected {
+  type: 'pcShellRejected';
+  uid: string;
+  reason: string;
+}
+
 export interface AgentDiagnostics {
   type: 'agentDiagnostics';
   agents: Record<string, any>[];
@@ -1042,11 +1244,37 @@ export interface SaveLayout {
   layout: Record<string, any>;
 }
 
+export interface LayoutEditing {
+  type: 'layoutEditing';
+  dirty: boolean;
+}
+
+export interface LayoutPicture {
+  type: 'layoutPicture';
+  requestId: string;
+  png?: string;
+  error?: string;
+  editing?: boolean;
+}
+
+export interface UndoAgentLayoutEdit {
+  type: 'undoAgentLayoutEdit';
+}
+
 export interface SaveCharacterProfiles {
   type: 'saveCharacterProfiles';
   profiles: CharacterProfile[];
   saveId: string;
   items?: WardrobeItem[];
+}
+
+export interface CharactersEditing {
+  type: 'charactersEditing';
+  dirty: boolean;
+}
+
+export interface UndoAgentCharacterEdit {
+  type: 'undoAgentCharacterEdit';
 }
 
 export interface SetSoundEnabled {
@@ -1089,8 +1317,36 @@ export interface SetUsageBridgeEnabled {
   enabled: boolean;
 }
 
-export interface SetHooksInfoShown {
-  type: 'setHooksInfoShown';
+export interface OfficeMcpConsentResponse {
+  type: 'officeMcpConsentResponse';
+  choice: OfficeMcpChoice;
+}
+
+export type OfficeMcpChoice = 'allow' | 'notNow' | 'decline';
+
+export interface SetOfficeMcpEnabled {
+  type: 'setOfficeMcpEnabled';
+  enabled: boolean;
+}
+
+export interface SetOfficeMcpReadOnly {
+  type: 'setOfficeMcpReadOnly';
+  readOnly: boolean;
+}
+
+export interface StartTutorial {
+  type: 'startTutorial';
+  palette?: number;
+  seatId?: string;
+}
+
+export interface SkipTutorialQuest {
+  type: 'skipTutorialQuest';
+  questId: string;
+}
+
+export interface QuitTutorial {
+  type: 'quitTutorial';
 }
 
 export interface SetWatchAllSessions {
@@ -1257,6 +1513,18 @@ export interface DecideWorktree {
 }
 
 export type WorktreeChoice = 'save' | 'keep' | 'discard' | 'remove' | 'deleteBranch';
+
+export interface OpenPcShell {
+  type: 'openPcShell';
+  uid: string;
+  directory?: string;
+}
+
+export interface ClosePcShell {
+  type: 'closePcShell';
+  id: number;
+  confirmed?: boolean;
+}
 
 export interface RequestDiagnostics {
   type: 'requestDiagnostics';

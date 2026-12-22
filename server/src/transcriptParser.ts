@@ -14,7 +14,7 @@ import {
   clearAgentActivity,
   startPermissionTimer,
   startWaitingTimer,
-  turnEndStatus,
+  turnEndReport,
 } from './timerManager.js';
 import type { AgentState } from './types.js';
 
@@ -101,7 +101,9 @@ export function endBackgroundSpawn(
   backgroundAgentCompletedCallback?.(agentId, toolId);
   // A lead paused for its spawns: say how many are left, silently. The last
   // one leaves it at rest; its next turn end is the one that rings.
-  if (agent.isWaiting && !agent.turnActive) agents.broadcast(turnEndStatus(agentId, agent));
+  if (agent.isWaiting && !agent.turnActive) {
+    agents.setAgentStatus(agentId, turnEndReport(agent, { silent: true }));
+  }
   if (!agent.hookDelivered) {
     setTimeout(() => {
       agents.broadcast({ type: 'agentToolDone', id: agentId, toolId });
@@ -214,12 +216,9 @@ export function processTranscriptLine(
         const asksUser = blocks.some((b) => b.type === 'tool_use' && isInputRequestTool(b.name));
         const jsonlDrivesTools = !agent.hookDelivered || hasInlineTeammates(agentId, agents);
         cancelWaitingTimer(agentId, waitingTimers);
-        agent.turnActive = true;
         agent.hadToolsInTurn = true;
-        if (!asksUser) {
-          agent.isWaiting = false;
-          agents.broadcast({ type: 'agentStatus', id: agentId, status: 'active' });
-        }
+        if (!asksUser) agents.setAgentStatus(agentId, { active: true });
+        else agent.turnActive = true;
         let hasNonExemptTool = false;
         for (const block of blocks) {
           if (block.type === 'tool_use' && block.id) {
@@ -579,13 +578,15 @@ export function processTranscriptLine(
 
       // turn_duration = the turn completed, so this is "Done" (or a lead's
       // pause while its background spawns run).
-      const status = turnEndStatus(agentId, agent);
-      agent.isWaiting = true;
-      agent.turnActive = false;
+      const report = turnEndReport(agent);
       agent.permissionSent = false;
       agent.hadToolsInTurn = false;
       // Skip status post when hooks already handled it
-      if (!agent.hookDelivered) agents.broadcast(status);
+      if (!agent.hookDelivered) agents.setAgentStatus(agentId, report);
+      else {
+        agent.isWaiting = true;
+        agent.turnActive = false;
+      }
     } else if (record.type && !agent.seenUnknownRecordTypes.has(record.type)) {
       // Log first occurrence of unrecognized record types to help diagnose issues
       // where Claude Code changes JSONL format. Known types we intentionally skip:

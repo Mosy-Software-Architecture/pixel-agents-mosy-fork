@@ -17,7 +17,6 @@ export interface AdapterSettings {
   alwaysShowLabels: boolean;
   ghostHeadlessAgents: boolean;
   watchAllSessions: boolean;
-  hooksInfoShown: boolean;
   showAreas: boolean;
   areaMappings: Record<string, string[]>;
   /** Permission posture for every launch on this host (the CLI's skip-permissions flag). */
@@ -43,7 +42,6 @@ export const ADAPTER_SETTING_KEYS = [
   'alwaysShowLabels',
   'ghostHeadlessAgents',
   'watchAllSessions',
-  'hooksInfoShown',
   'showAreas',
   'areaMappings',
   'bypassPermissions',
@@ -108,6 +106,13 @@ export interface PixelAgentsConfig {
   /** The ticket strip's options (hand-written, MOS-1121): `userLabel`, what the strip
    *  calls the user a ticket waits on. Kept so a write never drops it. */
   ticketStrip: TicketStripConfig;
+  /** The Pixel Office MCP consent: may agents this office launches use it?
+   *  Absent = unanswered (launches get nothing, the Intro asks). Machine-wide,
+   *  like hooks consent: it is per human, not per surface. */
+  officeMcpConsent?: OfficeMcpConsentAnswer;
+  /** Pixel Office MCP read-only: agents may list and read, nothing else.
+   *  Absent = false. */
+  officeMcpReadOnly?: boolean;
 }
 
 export interface TicketStripConfig {
@@ -213,13 +218,15 @@ export function parseRemoteHosts(raw: unknown): RemoteHost[] {
   return out;
 }
 
+/** A recorded Pixel Office MCP answer (absent = unanswered). */
+export type OfficeMcpConsentAnswer = 'granted' | 'declined';
+
 const DEFAULT_ADAPTER_SETTINGS: AdapterSettings = {
   soundEnabled: true,
   lastSeenVersion: '',
   alwaysShowLabels: false,
   ghostHeadlessAgents: false,
   watchAllSessions: false,
-  hooksInfoShown: false,
   showAreas: false,
   areaMappings: {},
   bypassPermissions: false,
@@ -370,10 +377,6 @@ function parseAdapterSettings(raw: unknown): AdapterSettings {
       typeof obj.watchAllSessions === 'boolean'
         ? obj.watchAllSessions
         : DEFAULT_ADAPTER_SETTINGS.watchAllSessions,
-    hooksInfoShown:
-      typeof obj.hooksInfoShown === 'boolean'
-        ? obj.hooksInfoShown
-        : DEFAULT_ADAPTER_SETTINGS.hooksInfoShown,
     showAreas:
       typeof obj.showAreas === 'boolean' ? obj.showAreas : DEFAULT_ADAPTER_SETTINGS.showAreas,
     areaMappings: parseAreaMappings(obj.areaMappings),
@@ -434,6 +437,10 @@ export function readConfig(): PixelAgentsConfig {
       remoteHosts: parseRemoteHosts(parsed.remoteHosts),
       agents: parseRoleAgents(parsed.agents),
       ticketStrip: parseTicketStripConfig(parsed.ticketStrip),
+      ...(parsed.officeMcpConsent === 'granted' || parsed.officeMcpConsent === 'declined'
+        ? { officeMcpConsent: parsed.officeMcpConsent }
+        : {}),
+      ...(parsed.officeMcpReadOnly === true ? { officeMcpReadOnly: true } : {}),
     };
   } catch (err) {
     console.error('[Pixel Agents] Failed to read config file:', err);
@@ -526,17 +533,47 @@ export function clearHooksEnabled(providerId: string): void {
   }
 }
 
+// ── Pixel Office MCP consent + read-only ────────────────────
+// docs/adr/0001's rules, simpler: nothing is installed, so an answer is only
+// its record. Each answer is ONE readConfig→writeConfig cycle.
+
+/** The recorded Pixel Office MCP answer, or 'unanswered'. */
+export function getOfficeMcpConsent(): OfficeMcpConsentAnswer | 'unanswered' {
+  return readConfig().officeMcpConsent ?? 'unanswered';
+}
+
+/** Record an answer (the Intro's, or the Settings switch's). Returns whether
+ *  the record now says so. */
+export function setOfficeMcpConsent(answer: OfficeMcpConsentAnswer | 'unanswered'): boolean {
+  const cfg = readConfig();
+  if ((cfg.officeMcpConsent ?? 'unanswered') === answer) return true;
+  if (answer === 'unanswered') delete cfg.officeMcpConsent;
+  else cfg.officeMcpConsent = answer;
+  return writeConfig(cfg);
+}
+
+/** Whether the Pixel Office MCP is read-only (absent = false). */
+export function getOfficeMcpReadOnly(): boolean {
+  return readConfig().officeMcpReadOnly === true;
+}
+
+/** Turn read-only on or off; off deletes the key (the default). */
+export function setOfficeMcpReadOnly(readOnly: boolean): boolean {
+  const cfg = readConfig();
+  if ((cfg.officeMcpReadOnly === true) === readOnly) return true;
+  if (readOnly) cfg.officeMcpReadOnly = true;
+  else delete cfg.officeMcpReadOnly;
+  return writeConfig(cfg);
+}
+
 /** Called on extension uninstall: return every hooks-related choice to factory state — all providers' consent and
- *  preferences cleared, hooksInfoShown back to default in both namespaces. Those choices belonged to an installation
+ *  preferences cleared. Those choices belonged to an installation
  *  that no longer exists, so a future install starts from the first-run experience rather than inheriting a stale
  *  hooks-off that would skip the ask forever. */
 export function resetHooksConfig(): void {
   const cfg = readConfig();
   cfg.hooksConsent = {};
   cfg.hooksEnabled = {};
-  for (const ns of ['vscode', 'standalone'] as const) {
-    cfg[ns].hooksInfoShown = DEFAULT_ADAPTER_SETTINGS.hooksInfoShown;
-  }
   writeConfig(cfg);
 }
 

@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import semver from 'semver';
 
 export const EXPECTED_PACKAGE_NAME = 'pixel-agents-mosy-fork';
-export const EXPECTED_REPOSITORY_URL = 'https://github.com/Mosy-Software-Architecture/pixel-agents-mosy-fork';
+export const EXPECTED_REPOSITORY_URL =
+  'https://github.com/Mosy-Software-Architecture/pixel-agents-mosy-fork';
 
 // fastify + @fastify/{cors,static,websocket} are root runtime `dependencies` even though
 // no root source file imports them: esbuild marks them `external` when bundling
@@ -25,7 +26,11 @@ export const REQUIRED_PACKAGE_FILES = [
   'package.json',
 ];
 
-export const REQUIRED_PACKAGE_PREFIXES = ['dist/assets/furniture/', 'dist/webview/assets/'];
+export const REQUIRED_PACKAGE_PREFIXES = [
+  'dist/assets/furniture/',
+  'dist/assets/wardrobe/',
+  'dist/webview/assets/',
+];
 
 export const FORBIDDEN_PACKAGE_PREFIXES = [
   '.github/',

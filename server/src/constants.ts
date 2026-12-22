@@ -225,6 +225,13 @@ export const TERMINAL_DISABLED_BY_FLAG_REASON = 'Terminal disabled with --no-ter
  *  gated exactly like the hooks toggle (wsAuth.standaloneHandshakeVerdict). */
 export const TERMINAL_REQUIRES_TOKEN_REASON =
   'Open the URL the CLI printed (with its ?token=), at localhost or a name passed with --allowed-host, to launch agents from this browser.';
+/** How long the "is a command running in this PC shell?" probe (`ps`) may take
+ *  before the × asks anyway: a probe that can't answer must not kill a build. */
+export const PC_SHELL_PROBE_TIMEOUT_MS = 2_000;
+/** The shell a PC opens where the user's own can't be found (POSIX). */
+export const PC_SHELL_FALLBACK = '/bin/sh';
+/** pcShellRejected reason where this office runs no terminals. */
+export const PC_SHELL_NO_TERMINAL_REASON = 'This office runs no terminals, so a PC opens no shell.';
 /** directoryRejected reason when the shared config write behind a Directory
  *  save or delete failed. The detail (permissions, disk full, ...) is on the
  *  host's console, where writeConfig logged it. */
@@ -473,3 +480,81 @@ export const AGENT_MOVE_RETRY_ATTEMPTS = 10;
  *  its agent to exit; past it the answer is dropped and the Worktree's leave
  *  asks again, so a stale answer never applies to some later leave. */
 export const WORKTREE_CLOSE_CHOICE_TTL_MS = 30_000;
+
+// ── Pixel Office MCP (server/src/mcp/) ──────────────────────
+/** The MCP's id: what Claude Code's /mcp list and tool names show
+ *  (`mcp__pixel-office__list_agents`). */
+export const OFFICE_MCP_SERVER_NAME = 'pixel-office';
+/** The route the MCP is served on (Streamable HTTP, stateless). */
+export const OFFICE_MCP_PATH = '/mcp';
+/** Folder under ~/.pixel-agents holding one folder per running server, each
+ *  with one 0600 `--mcp-config` file per agent it launched. */
+export const OFFICE_MCP_CONFIG_DIR = 'mcp';
+/** Request body cap for /mcp (a layout edit batch can be larger than a hook). */
+export const OFFICE_MCP_MAX_BODY_SIZE = 1_048_576; // 1MB
+/** Bytes of randomness in an agent's MCP token. */
+export const OFFICE_MCP_TOKEN_BYTES = 32;
+/** What a changing tool answers while the MCP is read-only. */
+export const OFFICE_MCP_READ_ONLY_REASON =
+  'The Pixel Office MCP is read-only in Pixel Agents settings: listing and reading work, changes are refused. Ask the user to turn read-only off in Settings if this change is needed.';
+
+// ── Messages (read_agent_terminal / send_message) ───────────
+/** A Message's gist (shown in the sender's speech bubble) is at most this long. */
+export const MESSAGE_GIST_MAX_LENGTH = 80;
+/** Wait between a Message's text and the Enter that submits it. Claude Code's
+ *  TUI takes an Enter arriving with (or right on the heels of) a paste as
+ *  part of it — a newline in the input box, not a submit — so the Enter goes
+ *  as its own write, once the paste has landed. */
+export const MESSAGE_SUBMIT_DELAY_MS = 150;
+/** Hex characters of the screen hash a screen token keeps. */
+export const MESSAGE_SCREEN_TOKEN_LENGTH = 16;
+/** Wait between a Message's keys: each key is its own write, as a person's
+ *  keypresses are — a TUI may read one chunk of several keys as one input. */
+export const MESSAGE_KEY_DELAY_MS = 50;
+
+// ── Visits (server/src/visits.ts) ────────────────────────────
+/** A visit without `stay` is over once its character has walked there and
+ *  lingered (core's VISIT_LINGER_MS); this is the walk's allowance. An office
+ *  opened after linger + allowance no longer shows the visit. */
+export const VISIT_WALK_ALLOWANCE_MS = 30_000;
+
+// ── Launch (launch_agent) ───────────────────────────────────
+/** How long launch_agent waits for its agent to join before it says it didn't. */
+export const LAUNCH_JOIN_TIMEOUT_MS = 15_000;
+/** After an agent's CLI first draws, how long it must keep running to count as
+ *  joined: a CLI that rejects its arguments prints why and exits at once. */
+export const LAUNCH_JOIN_SETTLE_MS = 500;
+/** A Nickname is at most this long. */
+export const NICKNAME_MAX_LENGTH = 32;
+
+/** How many Pixel Office MCP layout edits the server remembers for undo (newest first). */
+export const LAYOUT_UNDO_DEPTH = 10;
+/** How many Pixel Office MCP Character edits the server remembers for undo. */
+export const CHARACTER_UNDO_DEPTH = 10;
+/** How many names a Character edit's summary lists per verb ("created A, B, C and 2 more"). */
+export const CHARACTER_SUMMARY_NAMES = 3;
+
+// ── Close (close_agent) ─────────────────────────────────────
+/** An agent closing itself is ended when its turn ends (the reply has reached
+ *  its CLI and the CLI has recorded the turn), or this long after close_agent
+ *  replied when no turn end is heard (a CLI without hooks or transcript). */
+export const SELF_CLOSE_FALLBACK_MS = 10_000;
+
+// ── Layout pictures (server/src/mcp/layoutPictures.ts) ─────
+/** How long picture_layout waits for an open office to draw the layout. */
+export const LAYOUT_PICTURE_TIMEOUT_MS = 8_000;
+
+// ── Character art (server/src/characterArt.ts) ──────────────
+/** Screen pixels per sprite pixel in a character preview PNG (whole number, so the
+ *  pixel art stays crisp): a 16x32 frame becomes 64x128. */
+export const CHARACTER_PREVIEW_SCALE = 4;
+/** The most character previews one Pixel Office MCP reply carries (list_characters'
+ *  `preview`); past it the reply says how many it left out. */
+export const CHARACTER_PREVIEW_LIMIT = 6;
+/** The most ops one edit_directories batch takes. */
+export const MAX_DIRECTORY_OPS = 20;
+/** A refusal naming no known character spells out the roster up to this many
+ *  characters; a longer one is left to list_characters. */
+export const CHARACTER_ROSTER_HINT_MAX = 30;
+/** Where the build puts the wardrobe art, under dist/ (esbuild.js copyWardrobeArt). */
+export const WARDROBE_ART_DIST_DIR = 'assets/wardrobe';

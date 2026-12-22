@@ -22,6 +22,8 @@ import {
   WS_CLOSE_UNAUTHORIZED,
 } from './constants.js';
 import { applyReportedContext } from './contextUsage.js';
+import type { OfficeMcpFeature } from './mcp/composeOfficeMcp.js';
+import type { PcShellRegistry, PcShellView } from './pcShells.js';
 import { hookProviderById } from './providers/index.js';
 import { registerTerminalRoutes } from './terminal/terminalRoutes.js';
 import type { TerminalSessions } from './terminal/terminalSessions.js';
@@ -67,6 +69,10 @@ export interface HttpServerOptions {
   /** PTY terminals for standalone-launched agents. Absent = terminal feature off
    *  (VS Code embedded mode, where the editor owns terminals). */
   ptyManager?: TerminalSessions;
+  /** The PC shells: their list sent on connect, their ids kept in the card order (both surfaces). */
+  pcShells?: PcShellView;
+  /** The PC shells opened and closed over /ws (standalone only). */
+  pcShellControl?: PcShellRegistry;
   /** The package root holding dist/hooks/ (standalone), from which the Usage
    *  Bars toggle installs the status line bridge script. */
   packageRoot?: string;
@@ -74,6 +80,11 @@ export interface HttpServerOptions {
    *  privileged standalone handshake may arrive under -- e.g. a reverse proxy's
    *  public name. See wsAuth.privilegedHostnames. */
   allowedHosts?: readonly string[];
+  /** The Pixel Office MCP: mounted at /mcp when given (its own per-agent
+   *  tokens, never this server's), and handed to the message handler for its
+   *  messages, its part of the handshake and launches; each socket's
+   *  editing-lock report is dropped when it closes. */
+  officeMcp?: OfficeMcpFeature;
 }
 
 /** Result of createHttpServer(). */
@@ -123,6 +134,7 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
   registerHealthRoute(app);
   registerHookRoute(app, options);
   registerUsageRoute(app, options);
+  options.officeMcp?.registerRoutes(app);
   registerWebSocketRoute(app, options, allowedHostnames);
   registerTerminalRoutes(app, {
     token: options.token,
@@ -301,6 +313,10 @@ function registerWebSocketRoute(
           packageRoot: options.packageRoot,
           privileged,
           ptyManager: options.ptyManager,
+          pcShells: options.pcShells,
+          pcShellControl: options.pcShellControl,
+          officeMcp: options.officeMcp,
+          client: socket,
         });
       } catch {
         // Malformed JSON, ignore
@@ -312,6 +328,8 @@ function registerWebSocketRoute(
       store.off('agentAdded', onAgentAdded);
       store.off('agentRemoved', onAgentRemoved);
       store.off('broadcast', onBroadcast);
+      // A closed office no longer holds unsaved layout changes.
+      options.officeMcp?.clientGone(socket);
     });
   });
 }

@@ -2,9 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   AgentCloseQuestion,
+  AgentMessageShow,
+  AgentVisit,
   AgentWorktree,
   Directory,
+  GridShift,
   HooksConsentRequest,
+  LayoutBuildout,
   RemoteLaunchHost,
   WorktreeSummary,
 } from '../../../core/src/messages.js';
@@ -14,7 +18,7 @@ import { castStore } from '../characters/castStore.js';
 import { startOfficeSync } from '../characters/officeSprites.js';
 import { setRoleAgents } from '../characters/roleAgents.js';
 import { setStandingSessions } from '../characters/standingSessions.js';
-import { cardOrderOf } from '../components/cardBar.js';
+import { type Card, cardOrderOf } from '../components/cardBar.js';
 import { handleGoalsMessage } from '../goals/goalsStore.js';
 import { playDoneSound, playPermissionSound, setSoundEnabled } from '../notificationSound.js';
 import { clearAgentRecency, setAgentRecency } from '../office/agentRecency.js';
@@ -22,6 +26,7 @@ import { applyAgentStatus } from '../office/agentStatusMessage.js';
 import { clearStop, setBackgroundSessions, stopFailed } from '../office/backgroundSessions.js';
 import { clearAgentContextUsed, setAgentContextUsed } from '../office/contextGauge.js';
 import { setShowDirectoryNames } from '../office/directoryNames.js';
+import { applyAgentVisit } from '../office/engine/agentVisit.js';
 import type { ExistingAgentMeta, PendingAgent } from '../office/engine/existingAgents.js';
 import {
   reconcileExistingAgents,
@@ -46,12 +51,19 @@ import {
 } from '../office/toolUtils.js';
 import type { OfficeLayout, ToolActivity } from '../office/types.js';
 import { setWallSprites } from '../office/wallTiles.js';
+import { handleAgentCharacterEditMessage } from '../officeMcp/agentCharacterEdits.js';
+import { handleAgentLayoutEditMessage } from '../officeMcp/agentLayoutEdits.js';
+import { handleOfficeMcpMessage } from '../officeMcp/officeMcpStore.js';
+import { handlePcShellMessage, usePcShells } from '../pcShells/pcShellStore.js';
 import { isBrowserRuntime, isE2E } from '../runtime.js';
 import { handleTicketsMessage } from '../tickets/ticketsStore.js';
 import { transport } from '../transport/index.js';
 import { onReconnect } from '../transport/onReconnect.js';
+import { handleTutorialMessage } from '../tutorial/tutorialStore.js';
 import { handleUsageMessage } from '../usage/usageStore.js';
 import { setLaunchHosts } from './launchHosts.js';
+import type { Pane } from './terminalPanes.js';
+import { prefersReducedMotion } from './usePresence.js';
 
 /**
  * A Headless agent is one the office adopted from outside (`claude -p`, a session
@@ -197,7 +209,6 @@ interface ExtensionMessageState {
    *  failed install re-reports the `false` already held, so no effect runs. The Intro needs the ARRIVAL to tell a
    *  pending install from a failed one, per provider — A's status is never a verdict on B's install. */
   hooksStatusSeq: Record<string, number>;
-  hooksInfoShown: boolean;
   /** First-run consent ask (hooksConsentRequest). Non-null while the server waits on an answer; carries the provider
    *  and the server's exact disclosure copy, so the consent step renders the terms being approved with no client
    *  duplicate to drift. Cleared on answer/dismissal, and by a matching provider's hooksStatus installed=true. */
@@ -230,9 +241,13 @@ interface ExtensionMessageState {
   /** The terminals whose program scrolls by wheel reports it never asks for
    *  (`terminalSessionOpened.wheelReports`, terminal/wheelReports.ts). */
   wheelReportAgentIds: ReadonlySet<number>;
-  /** The agents that get a card, in the card order every client shares:
-   *  `agents` minus Teammates, the server's order first, newer agents after. */
-  cardAgents: number[];
+  /** The panes this office may attach to, in the order they opened: agents',
+   *  then PC shells' (only where this office runs terminals; a read-only one
+   *  is never told of shells). */
+  panes: Pane[];
+  /** The cards, in the card order every client shares: `agents` minus
+   *  Teammates, and the live PC shells; the server's order first, newer after. */
+  cards: Card[];
   /** Reorder the cards (a finished drag): shown at once, saved by the server,
    *  which tells every open office. */
   saveCardOrder: (order: number[]) => void;
@@ -299,7 +314,6 @@ export function useExtensionMessages(
   const [hooksEnabled, setHooksEnabled] = useState(true);
   const [hooksInstalled, setHooksInstalled] = useState<Record<string, boolean>>({});
   const [hooksStatusSeq, setHooksStatusSeq] = useState<Record<string, number>>({});
-  const [hooksInfoShown, setHooksInfoShown] = useState(true);
   // FIFO of pending consent asks, at most one per provider (a re-ask replaces that provider's entry in place). The
   // HEAD is what the Intro renders; answering, dismissing, or mooting it advances to the next provider's ask rather
   // than dropping it — the server sends one request per provider on the same handshake.
@@ -326,9 +340,21 @@ export function useExtensionMessages(
   const unmarkTeammate = (id: number) =>
     setTeammateIds((prev) => (prev.has(id) ? new Set([...prev].filter((t) => t !== id)) : prev));
   const [cardOrder, setCardOrder] = useState<number[]>([]);
-  const cardAgents = useMemo(
-    () => cardOrderOf(cardOrder, agents, teammateIds),
-    [cardOrder, agents, teammateIds],
+  // PC shells (pcShells/pcShellStore.ts): a card each, and a pane where this
+  // office runs terminals. Not agents: never in `agents` or the office's characters.
+  const { shells: pcShells } = usePcShells();
+  const cards = useMemo(
+    () => cardOrderOf(cardOrder, agents, teammateIds, pcShells),
+    [cardOrder, agents, teammateIds, pcShells],
+  );
+  const panes = useMemo(
+    (): Pane[] => [
+      ...terminalAgentIds.map((id): Pane => ({ kind: 'agent', id })),
+      ...(terminalAvailable
+        ? pcShells.map((shell): Pane => ({ kind: 'pcShell', id: shell.id }))
+        : []),
+    ],
+    [terminalAvailable, terminalAgentIds, pcShells],
   );
   const saveCardOrder = useCallback((order: number[]) => {
     setCardOrder(order);
@@ -452,6 +478,14 @@ export function useExtensionMessages(
       if (handleGoalsMessage(msg)) return;
       // Ticket strip (tickets/ticketsStore.ts): tickets.json and the session → agent map.
       if (handleTicketsMessage(msg)) return;
+      // The Pixel Office MCP (officeMcp/officeMcpStore.ts): its settings and Intro step.
+      if (handleOfficeMcpMessage(msg)) return;
+      // The tutorial (tutorial/tutorialStore.ts): its offer, its run, a refused start.
+      if (handleTutorialMessage(msg)) return;
+      // PC shells (pcShells/pcShellStore.ts): the live list (it lights their PCs), answers.
+      if (handlePcShellMessage(msg, os)) return;
+      if (handleAgentLayoutEditMessage(msg)) return;
+      if (handleAgentCharacterEditMessage(msg)) return;
       // The cast (characters/castMessages.ts): profiles, items, looks, external sprites.
       if (handleCastMessage(msg, os)) return;
 
@@ -510,7 +544,16 @@ export function useExtensionMessages(
         const rawLayout = msg.layout as OfficeLayout | null;
         const layout = rawLayout && rawLayout.version === 1 ? migrateLayoutColors(rawLayout) : null;
         if (layout) {
-          os.rebuildFromLayout(layout);
+          // An agent's edit builds in (the Buildout) in an office already showing
+          // the layout, unless the user prefers reduced motion: then, like any
+          // other layout, it just appears (moved with the edit's resize).
+          const buildout = msg.buildout as LayoutBuildout | undefined;
+          const shift = msg.shift as GridShift | undefined;
+          if (buildout && layoutReadyRef.current && !prefersReducedMotion()) {
+            os.startBuildout(layout, buildout, shift);
+          } else {
+            os.rebuildFromLayout(layout, shift);
+          }
           onLayoutLoaded?.(layout);
         } else {
           // Default layout — snapshot whatever OfficeState built
@@ -574,11 +617,19 @@ export function useExtensionMessages(
           const repeat = msg.repeat as number | undefined;
           // A resumed conversation asks for the seat its agent sat in.
           const seatId = msg.seatId as string | undefined;
-          os.addAgent(id, palette, repeat, seatId, undefined, directoryName);
+          os.addJoiningAgent(
+            id,
+            palette,
+            repeat,
+            seatId,
+            directoryName,
+            msg.nickname as string | undefined,
+          );
           noteDirectoryName(directoryName);
           const worktree = msg.worktree as AgentWorktree | undefined;
           const ch = os.characters.get(id);
           if (ch && worktree) ch.worktree = worktree;
+          os.setAgentNickname(id, msg.nickname as string | undefined);
           if (isHeadlessAgent(msg.isExternal as boolean | undefined)) {
             os.setHeadless(id, true);
           }
@@ -613,11 +664,14 @@ export function useExtensionMessages(
             os,
             incoming,
             meta,
-            directoryNames,
+            {
+              directoryNames,
+              headless: headlessAgents,
+              worktrees: (msg.worktrees || {}) as Record<number, AgentWorktree>,
+              nicknames: (msg.nicknames || {}) as Record<number, string>,
+            },
             layoutReadyRef.current,
             pendingAgents,
-            headlessAgents,
-            (msg.worktrees || {}) as Record<number, AgentWorktree>,
           )
         ) {
           saveAgentSeats(os);
@@ -913,6 +967,7 @@ export function useExtensionMessages(
       } else if (msg.type === 'directoriesLoaded') {
         const directories = msg.directories as Directory[];
         setDirectories(directories);
+        os.pieces.setDirectoryNames(directories.map((d) => d.name));
       } else if (msg.type === 'directorySuggestions') {
         setDirectorySuggestions({
           paths: (msg.paths ?? []) as string[],
@@ -962,9 +1017,6 @@ export function useExtensionMessages(
         }
         if (typeof msg.hooksEnabled === 'boolean') {
           setHooksEnabled(msg.hooksEnabled as boolean);
-        }
-        if (typeof msg.hooksInfoShown === 'boolean') {
-          setHooksInfoShown(msg.hooksInfoShown as boolean);
         }
         if (typeof msg.showAreas === 'boolean') {
           setShowAreas(msg.showAreas as boolean);
@@ -1019,7 +1071,10 @@ export function useExtensionMessages(
             type: 'hooksConsentRequest',
             providerId: msg.providerId as string,
             headline: msg.headline as string,
+            summary: typeof msg.summary === 'string' ? msg.summary : '',
             disclosure: msg.disclosure as string,
+            // An older server never says: assume installed (no extra step).
+            cliInstalled: msg.cliInstalled !== false,
           };
           setConsentQueue((q) => {
             const i = q.findIndex((r) => r.providerId === request.providerId);
@@ -1097,6 +1152,18 @@ export function useExtensionMessages(
         // A pressed conversation runs elsewhere already: App goes to its
         // agent (agentId); a terminal the office did not launch is said.
         if (msg.notice) showNotice(msg.notice);
+      } else if (msg.type === 'agentVisit') {
+        // A Visit sent through the Pixel Office MCP (or its end); the connect
+        // snapshot re-sends every agent's, so a reconnect takes it as the truth.
+        applyAgentVisit(os, msg as AgentVisit);
+      } else if (msg.type === 'agentMessageShow') {
+        // An agent messaged others: its character walks to each one with the
+        // gist in its bubble (shown only by the offices open at the time).
+        // Under reduced motion it says it at its desk instead.
+        const show = msg as AgentMessageShow;
+        os.visits.showMessage(show.fromId, show.toIds, show.gist, {
+          walk: !prefersReducedMotion(),
+        });
       }
     };
     const unsubscribe = transport.onMessage(handler);
@@ -1132,7 +1199,7 @@ export function useExtensionMessages(
 
   return {
     agents,
-    cardAgents,
+    cards,
     saveCardOrder,
     selectedAgent,
     agentTools,
@@ -1167,7 +1234,6 @@ export function useExtensionMessages(
     hooksInstalled,
     hooksStatusSeq,
     setHooksEnabled,
-    hooksInfoShown,
     consentRequest,
     // Called when a tour ends (answer + Let's Go, the X, Escape) with the providerId that tour was ABOUT, removing
     // that entry so the next provider's ask becomes the head. Keyed by id, not a blind shift: an answered ask's own
@@ -1194,5 +1260,6 @@ export function useExtensionMessages(
     terminalUnavailableReason,
     terminalAgentIds,
     wheelReportAgentIds,
+    panes,
   };
 }

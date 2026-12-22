@@ -26,7 +26,12 @@ interface Asking {
  * which closes it too (the rejection modal says why).
  */
 export function useNewWorktree(
-  launch: (directory: Directory, palette: number | undefined, choices: WorktreeChoices) => void,
+  launch: (
+    directory: Directory,
+    palette: number | undefined,
+    agent: string | undefined,
+    choices: WorktreeChoices,
+  ) => void,
 ) {
   const [asking, setAsking] = useState<Asking | null>(null);
 

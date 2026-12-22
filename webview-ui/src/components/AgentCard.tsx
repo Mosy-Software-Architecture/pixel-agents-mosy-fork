@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
+import type { AgentWorktree } from '../../../core/src/messages.js';
 import { useCast } from '../characters/castStore.js';
 import { characterLabel } from '../characters/profiles.js';
 import { roleAgents, roleLabel, subscribeRoleAgents } from '../characters/roleAgents.js';
@@ -36,6 +37,7 @@ import {
   stopMode,
   stopTitle,
 } from './cardBar.js';
+import { CARD_VARIANT, CLOSE_MODE } from './cardStyles.js';
 import { CharacterMugShot } from './CharacterMugShot.js';
 import { STATUS_DOT } from './statusDot.js';
 import { Button } from './ui/Button.js';
@@ -47,6 +49,8 @@ export interface AgentAppearance {
   repeat: number;
   /** The Worktree the agent runs in: the card wears its icon, the title its branch. */
   worktree?: AgentWorktree;
+  /** The Nickname it was launched with: in the title, after the agent's number. */
+  nickname?: string;
 }
 
 /** Agent activity reflected by the tab's status dot. */
@@ -54,20 +58,6 @@ export type AgentActivity = 'idle' | 'working' | 'attention';
 
 /** Activity plus the drawer-owned "connection broken" state. */
 export type TabStatus = AgentActivity | 'disconnected';
-
-const CARD_VARIANT: Record<CardVariant, string> = {
-  default: 'bg-btn-bg border-transparent hover:bg-btn-hover',
-  focused: 'bg-active-bg border-transparent',
-  active: 'bg-active-bg border-accent',
-};
-
-// `hover` fades with opacity rather than visibility, so the × stays a
-// hit target (a pointer over it hovers the card anyway).
-const CLOSE_MODE: Record<CloseMode, string> = {
-  shown: '',
-  hover: 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity',
-  hidden: 'invisible',
-};
 
 // The skull: grey at rest, red under the pointer; red and pulsing while
 // armed, red while stopping, amber when the stop failed.
@@ -159,7 +149,11 @@ export function AgentCard({
     <div
       className={`group relative pointer-events-auto flex items-stretch gap-1 p-1 cursor-pointer border-2 shrink-0 ${CARD_VARIANT[variant]}`}
       onClick={() => onSelect(agentId)}
-      title={appearance.worktree ? `${title} · worktree ${appearance.worktree.branch}` : title}
+      title={[
+        title,
+        ...(appearance.nickname ? [appearance.nickname] : []),
+        ...(appearance.worktree ? [`worktree ${appearance.worktree.branch}`] : []),
+      ].join(' · ')}
       role="group"
       aria-label={`${sessionName(agentId, session?.title, role)}, ${activity}`}
       data-testid="agent-card"

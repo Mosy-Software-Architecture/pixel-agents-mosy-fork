@@ -21,6 +21,7 @@ import {
   DELETE_BUTTON_BG,
   DELETE_BUTTON_HOVER_BG,
   FALLBACK_FLOOR_COLOR,
+  FURNITURE_HOVER_OUTLINE_ALPHA,
   GHOST_BORDER_HOVER_FILL,
   GHOST_BORDER_HOVER_STROKE,
   GHOST_BORDER_STROKE,
@@ -47,6 +48,7 @@ import {
   SELECTION_DASH_PATTERN,
   SELECTION_HIGHLIGHT_COLOR,
   SUBAGENT_CHARACTER_ALPHA,
+  UNCOLORED,
   VOID_TILE_DASH_PATTERN,
   VOID_TILE_OUTLINE_COLOR,
 } from '../../constants.js';
@@ -67,6 +69,7 @@ import type {
   CarpetTile,
   Character,
   FurnitureInstance,
+  OfficeLayout,
   Pet,
   Seat,
   SpriteData,
@@ -74,8 +77,11 @@ import type {
 } from '../types.js';
 import { CharacterState, TILE_SIZE, TileType } from '../types.js';
 import { getWallInstances, hasWallSprites, wallColorToHex } from '../wallTiles.js';
+import type { BuildoutRender } from './buildout.js';
+import type { DissolvingSprite } from './buildoutRender.js';
+import { buildoutSceneDissolves, renderFloorDissolves } from './buildoutRender.js';
 import { getCharacterSprite } from './characters.js';
-import { renderMatrixEffect } from './matrixEffect.js';
+import { renderMatrixEffect, renderMatrixSprite } from './matrixEffect.js';
 import { getPetSpriteData } from './petEntity.js';
 import type {
   ButtonBounds,
@@ -345,7 +351,7 @@ export function renderTileGrid(
 
       // Floor tile: get colorized sprite
       const colorIdx = r * layoutCols + c;
-      const color = tileColors?.[colorIdx] ?? { h: 0, s: 0, b: 0, c: 0 };
+      const color = tileColors?.[colorIdx] ?? UNCOLORED;
       const sprite = getColorizedFloorSprite(tile, color);
       const cached = getCachedSprite(sprite, zoom);
       ctx.drawImage(cached, offsetX + c * s, offsetY + r * s);
@@ -366,17 +372,52 @@ export function renderScene(
   offsetX: number,
   offsetY: number,
   zoom: number,
-  selectedAgentId: number | null,
-  hoveredAgentId: number | null,
+  selection: Pick<SelectionRenderState, 'selectedAgentId' | 'hoveredAgentId' | 'hoveredPieceUid'>,
   pets: Pet[] = [],
+  dissolving: DissolvingSprite[] = [],
 ): void {
+  const { selectedAgentId, hoveredAgentId } = selection;
+  const hoveredPieceUid = selection.hoveredPieceUid ?? null;
   const drawables: ZDrawable[] = [];
+
+  // A Buildout's removed walls and furniture, dissolving in matrix rain where they stood
+  for (const d of dissolving) {
+    const { instance, timer, seeds } = d;
+    const sprite = instance.sprite; // mirrored ones come flipped (spritesOf)
+    const fx = offsetX + instance.x * zoom;
+    const fy = offsetY + instance.y * zoom;
+    drawables.push({
+      zY: instance.zY,
+      draw: (c) => renderMatrixSprite(c, sprite, fx, fy, zoom, { kind: 'despawn', timer, seeds }),
+    });
+  }
 
   // Furniture
   for (const f of furniture) {
     const cached = getCachedSprite(f.sprite, zoom);
     const fx = offsetX + f.x * zoom;
     const fy = offsetY + f.y * zoom;
+    // A hovered piece: a character's selection outline, faint, sorted just before it.
+    if (hoveredPieceUid !== null && f.uid === hoveredPieceUid) {
+      const outline = getCachedSprite(getOutlineSprite(f.sprite), zoom);
+      const mirrored = f.mirrored === true;
+      drawables.push({
+        zY: f.zY - OUTLINE_Z_SORT_OFFSET,
+        draw: (c) => {
+          c.save();
+          c.globalAlpha = FURNITURE_HOVER_OUTLINE_ALPHA;
+          if (mirrored) {
+            // The outline is the sprite's, a sprite pixel bigger all round: flip it the same way.
+            c.translate(fx + cached.width + zoom, fy - zoom);
+            c.scale(-1, 1);
+            c.drawImage(outline, 0, 0);
+          } else {
+            c.drawImage(outline, fx - zoom, fy - zoom);
+          }
+          c.restore();
+        },
+      });
+    }
     if (f.mirrored) {
       drawables.push({
         zY: f.zY,
@@ -902,40 +943,52 @@ export interface EditorRenderState {
 export interface SelectionRenderState {
   selectedAgentId: number | null;
   hoveredAgentId: number | null;
+  /** The hovered piece of interactive furniture (outlined faintly), or null. None
+   *  while the layout editor is open: opening it clears the hover (OfficeCanvas). */
+  hoveredPieceUid?: string | null;
   hoveredTile: { col: number; row: number } | null;
   seats: Map<string, Seat>;
   characters: Map<number, Character>;
 }
 
+/** Everything one frame draws: the canvas and camera, what the office shows
+ *  (layout, tile map, furniture, characters, pets), and the overlays. */
+export interface FrameInput {
+  canvasWidth: number;
+  canvasHeight: number;
+  zoom: number;
+  panX: number;
+  panY: number;
+  /** The layout as shown (during a Buildout, as built so far): its size, tile
+   *  colours, wall sets, carpets and Areas. */
+  layout: OfficeLayout;
+  /** The shown layout's tile map. */
+  tileMap: TileTypeVal[][];
+  furniture: FurnitureInstance[];
+  characters: Character[];
+  pets?: Pet[];
+  selection?: SelectionRenderState;
+  editor?: EditorRenderState;
+  showAreas?: boolean;
+  activeAreaLabel?: string | null;
+  /** The Buildout playing, if any (its dissolving removals). */
+  buildout?: BuildoutRender | null;
+}
+
 export function renderFrame(
   ctx: CanvasRenderingContext2D,
-  canvasWidth: number,
-  canvasHeight: number,
-  tileMap: TileTypeVal[][],
-  furniture: FurnitureInstance[],
-  characters: Character[],
-  zoom: number,
-  panX: number,
-  panY: number,
-  selection?: SelectionRenderState,
-  editor?: EditorRenderState,
-  tileColors?: Array<ColorValue | null>,
-  layoutCols?: number,
-  layoutRows?: number,
-  carpetTiles?: Array<CarpetTile | null>,
-  areas?: AreaDefinition[],
-  areaTiles?: Array<string | null>,
-  showAreas?: boolean,
-  activeAreaLabel?: string | null,
-  pets?: Pet[],
-  wallSets?: Array<number | null>,
+  frame: FrameInput,
 ): { offsetX: number; offsetY: number } {
+  const { canvasWidth, canvasHeight, zoom, panX, panY, layout, tileMap, furniture, characters } =
+    frame;
+  const { selection, editor, showAreas, activeAreaLabel, pets, buildout } = frame;
+  const { tileColors, carpetTiles, areas, areaTiles, wallSets } = layout;
+  const layoutCols = layout.cols;
   // Clear
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
-  // Use layout dimensions (fallback to tileMap size)
-  const cols = layoutCols ?? (tileMap.length > 0 ? tileMap[0].length : 0);
-  const rows = layoutRows ?? tileMap.length;
+  const cols = layout.cols;
+  const rows = layout.rows;
 
   // Center map in viewport + pan offset (integer device pixels). Shared with
   // the DOM overlays so a label lands exactly on the sprite it belongs to.
@@ -947,6 +1000,11 @@ export function renderFrame(
   // Carpet layer (above floor, below seat indicators / furniture / characters)
   if (carpetTiles && carpetTiles.length > 0) {
     renderCarpetLayer(ctx, carpetTiles, cols, rows, offsetX, offsetY, zoom);
+  }
+
+  // A Buildout's erased floor, dissolving (above the floor it left, below everything else)
+  if (buildout && buildout.dissolving.length > 0) {
+    renderFloorDissolves(ctx, buildout, offsetX, offsetY, zoom);
   }
 
   // Area overlay (translucent color wash) — above carpets, below seat indicators
@@ -975,8 +1033,6 @@ export function renderFrame(
   const allFurniture = wallInstances.length > 0 ? [...wallInstances, ...furniture] : furniture;
 
   // Draw walls + furniture + characters (z-sorted)
-  const selectedId = selection?.selectedAgentId ?? null;
-  const hoveredId = selection?.hoveredAgentId ?? null;
   renderScene(
     ctx,
     allFurniture,
@@ -984,9 +1040,9 @@ export function renderFrame(
     offsetX,
     offsetY,
     zoom,
-    selectedId,
-    hoveredId,
+    selection ?? { selectedAgentId: null, hoveredAgentId: null },
     pets ?? [],
+    buildout && buildout.dissolving.length > 0 ? buildoutSceneDissolves(buildout) : [],
   );
 
   // Characters' activity icons (their bubbles) render in ToolOverlay (DOM).

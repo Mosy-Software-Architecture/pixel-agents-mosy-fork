@@ -16,6 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import type { Directory, TerminalSessionOpened } from '../../../core/src/messages.js';
+import { isPcShellId } from '../../../core/src/pcShells.js';
 import type { BackgroundSessionStart, HookProvider } from '../../../core/src/provider.js';
 import type { PersistedAgent } from '../../../core/src/schemas.js';
 import { isPersistedSpawnChild, restoredAgentInit } from '../agentPersistence.js';
@@ -27,10 +28,12 @@ import { clearContextUsage } from '../contextUsage.js';
 import { sessionsLiveElsewhere } from '../conversations.js';
 import { startFileWatching } from '../fileWatcher.js';
 import { directoryNameFor } from '../hostDirectory.js';
+import { type AgentMcpAccess, officeMcpLaunchExtras } from '../mcp/officeMcp.js';
 import { assignPaletteIfNeeded } from '../paletteAssigner.js';
 import { seedProvisionalAgentSetting } from '../sessionInfo.js';
 import type { AgentState } from '../types.js';
 import { retireWorktreesLeftBy } from '../worktreeLeave.js';
+import type { CheckedLaunchAsks } from './launchAsks.js';
 import { inheritedEnv, terminalEnv } from './terminalEnv.js';
 import type { TerminalSession, TerminalSessions } from './terminalSessions.js';
 
@@ -39,6 +42,8 @@ export interface LaunchStandaloneAgentDeps {
   runtime: AgentRuntime;
   ptyManager: TerminalSessions;
   provider: HookProvider;
+  /** The Pixel Office MCP's per-agent access (absent = agents get no MCP). */
+  mcp?: AgentMcpAccess;
 }
 
 export interface LaunchStandaloneAgentOptions {
@@ -51,9 +56,10 @@ export interface LaunchStandaloneAgentOptions {
    *  the server's cwd (also the Directory standalone contributes as its host
    *  entry). It need not be the Directory's path. */
   cwd?: string;
-  /** Read from the host's persisted permission posture by the caller; never a
-   *  per-launch choice made in the office. */
-  bypassPermissions?: boolean;
+  /** What the launch asks for, checked (launchAsks.ts): its permission
+   *  posture (the host's, or the bypass mode that posture allows), Nickname,
+   *  model, first message and seat. Absent = none asked, permissions not skipped. */
+  asks?: CheckedLaunchAsks;
   /** The character picked from the roster (a palette index). Out of range or
    *  absent, the Directory's default characters apply, else a random pick. */
   palette?: number;
@@ -91,6 +97,14 @@ export interface LaunchStandaloneAgentOptions {
   /** The new session's id, when the caller already chose it (a Worktree
    *  records the session it was made for). Absent = a fresh UUID. */
   sessionId?: string;
+  /** The agent id the caller already took (launchBackgroundAgent: the Pixel
+   *  Office MCP's token was minted for it before `claude --bg` ran). */
+  reservedAgentId?: number;
+  /** Pixel Office MCP tools it may call without a prompt (the tutorial
+   *  agent's read-only ones); only with the MCP given. */
+  preapprovedMcpTools?: readonly string[];
+  /** A plugin folder this session alone loads (the tutorial's onboarding skill). */
+  pluginDir?: string;
   cols?: number;
   rows?: number;
 }
@@ -122,14 +136,7 @@ export function launchStandaloneAgent(
     crypto.randomUUID();
   const attach = options.resume?.attach ?? options.background?.backgroundId;
 
-  const launch = provider.buildLaunchCommand?.(sessionId, cwd, {
-    bypassPermissions: options.bypassPermissions,
-    resume: options.resume !== undefined,
-    ...(attach ? { attach } : {}),
-    ...(options.agent !== undefined && !options.resume && !attach ? { agent: options.agent } : {}),
-    ...(options.name !== undefined && !options.resume && !attach ? { name: options.name } : {}),
-  });
-  if (!launch) {
+  if (!provider.buildLaunchCommand) {
     console.error('[Pixel Agents] Terminal: provider.buildLaunchCommand is not implemented');
     return null;
   }
@@ -149,7 +156,26 @@ export function launchStandaloneAgent(
   const headless =
     options.resume?.agentId !== undefined ? store.get(options.resume.agentId) : undefined;
   if (headless && !headless.isExternal) return null;
-  const id = headless?.id ?? store.nextAgentId.current++;
+  const id = headless?.id ?? options.reservedAgentId ?? store.nextAgentId.current++;
+
+  // The Pixel Office MCP, when the user consented: a config file holding a
+  // token minted for this agent alone (the path on the command line, never
+  // the token). Launches and resumes alike.
+  // A terminal attaching to a background session starts no CLI of its
+  // own: nothing to hand it.
+  const mcpConfig = attach ? undefined : deps.mcp?.configFor(id);
+  const launch = provider.buildLaunchCommand(sessionId, cwd, {
+    bypassPermissions: options.asks?.bypassPermissions,
+    resume: options.resume !== undefined,
+    mcpConfig,
+    permissionMode: options.asks?.permissionMode,
+    model: options.asks?.model,
+    prompt: options.asks?.firstMessage,
+    ...officeMcpLaunchExtras(mcpConfig, options.preapprovedMcpTools, options.pluginDir),
+    ...(attach ? { attach } : {}),
+    ...(options.agent !== undefined && !options.resume && !attach ? { agent: options.agent } : {}),
+    ...(options.name !== undefined && !options.resume && !attach ? { name: options.name } : {}),
+  });
 
   const agent =
     headless ??
@@ -169,8 +195,9 @@ export function launchStandaloneAgent(
       // for a cwd that is no Directory at all.
       directoryName: directory?.name ?? directoryNameFor(launchPath),
       providerId: provider.id,
-      seatId: options.resume?.seatId,
+      seatId: options.asks?.seatId ?? options.resume?.seatId,
       worktree: options.worktree,
+      nickname: options.asks?.nickname,
       // Where its session runs: a hook naming this folder is no move.
       cwd,
     });
@@ -203,8 +230,10 @@ export function launchStandaloneAgent(
     });
   } catch (err) {
     // Roll the id back so a failed spawn doesn't burn an agent id (a Headless
-    // agent that was to take it stays as it was).
-    if (!headless) store.nextAgentId.current--;
+    // agent that was to take it stays as it was), and take back the token no
+    // agent will ever use.
+    deps.mcp?.revoke(id);
+    if (!headless && options.reservedAgentId === undefined) store.nextAgentId.current--;
     console.error(`[Pixel Agents] Terminal: spawn failed: ${String(err)}`);
     return null;
   }
@@ -250,20 +279,32 @@ export function launchBackgroundAgent(
   if (!ptyManager.isAvailable()) return launchStandaloneAgent(deps, options);
   const cwd = options.cwd ?? options.directory?.path ?? process.cwd();
   const launch = provider.buildLaunchCommand?.('', cwd, {});
+  // The Pixel Office MCP, when the user consented: the session starts in the
+  // background with `--mcp-config` (it never comes through the terminal that
+  // attaches), so its token is minted for an agent id taken now (MOS-1301).
+  const reservedId = deps.store.nextAgentId.current;
+  const mcpConfig = deps.mcp?.configFor(reservedId);
+  if (mcpConfig) deps.store.nextAgentId.current++;
+  const reserved = mcpConfig ? { reservedAgentId: reservedId } : {};
+  const release = () => {
+    if (mcpConfig) deps.mcp?.revoke(reservedId);
+  };
   const starting = provider.startBackgroundSession?.(cwd, {
-    bypassPermissions: options.bypassPermissions,
+    bypassPermissions: options.asks?.bypassPermissions,
     env: terminalEnv({ ...inheritedEnv(provider), ...launch?.env }),
     ...(options.agent !== undefined ? { agent: options.agent } : {}),
     ...(options.name !== undefined ? { name: options.name } : {}),
+    ...(mcpConfig ? { mcpConfig } : {}),
   });
   // No background service here: the launch stays as it always was.
-  if (!starting) return launchStandaloneAgent(deps, options);
+  if (!starting) return launchStandaloneAgent(deps, { ...options, ...reserved });
   return starting.then((background) => {
-    if (!background) return launchStandaloneAgent(deps, options);
+    if (!background) return launchStandaloneAgent(deps, { ...options, ...reserved });
     // One character per session: a Headless agent adopted from its hooks
     // while `claude --bg` ran takes the terminal instead of a second one.
     const holder = [...deps.store.values()].find((a) => a.sessionId === background.sessionId);
     if (holder?.isExternal) {
+      release();
       return launchStandaloneAgent(deps, {
         ...options,
         resume: {
@@ -274,8 +315,11 @@ export function launchBackgroundAgent(
         },
       });
     }
-    if (holder) return holder.id;
-    return launchStandaloneAgent(deps, { ...options, background });
+    if (holder) {
+      release();
+      return holder.id;
+    }
+    return launchStandaloneAgent(deps, { ...options, ...reserved, background });
   });
 }
 
@@ -357,6 +401,8 @@ export function reattachTerminalAgents(deps: LaunchStandaloneAgentDeps): number[
 
   for (const session of ptyManager.survivors()) {
     const id = session.agentId;
+    // A PC shell's terminal, not an agent's: its own id space, never an agent id.
+    if (isPcShellId(id)) continue;
     // Never hand a new launch an id a live terminal still holds.
     if (id >= store.nextAgentId.current) store.nextAgentId.current = id + 1;
     if (store.has(id)) continue;
