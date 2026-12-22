@@ -466,6 +466,10 @@ export const TERMINAL_DRAWER_MAX_WIDTH_RATIO = 0.8;
 /** Space above the desktop card bar's first card; the tutorial's checklist
  *  sits at the same height, so its collapsed header lines up with that card. */
 export const CARD_BAR_TOP_PX = 4;
+/** Fork (MOS-1301): the desktop card bar opens with its first group's title
+ *  (AgentCardList's GroupMark), so its first card sits this much lower. The
+ *  tutorial's checklist lines up with that card. */
+export const CARD_GROUP_TITLE_PX = 15;
 /** How long the checklist shows "Tutorial complete!" before it fades, and the fade. */
 export const TUTORIAL_COMPLETE_LINGER_MS = 4000;
 export const TUTORIAL_COMPLETE_FADE_MS = 600;

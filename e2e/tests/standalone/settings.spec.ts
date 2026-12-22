@@ -30,7 +30,7 @@ const CATEGORIES = [
   ['general', 'General'],
   ['sound', 'Sound'],
   ['agents', 'Agents'],
-  ['agent-labels', 'Labels'],
+  // Fork (MOS-1301): no Labels: the Agent Labels page is hidden.
   ['claude-code', 'Claude Code'],
   ['pixel-office-mcp', 'Pixel Office MCP'],
   ['external-assets', 'External assets'],
@@ -45,7 +45,6 @@ const A_ROW_OF: Record<Exclude<CategoryId, 'about'>, string> = {
   general: 'Show Areas',
   sound: 'Sound Notifications',
   agents: 'Permission Mode',
-  'agent-labels': 'Label Size',
   'claude-code': 'Instant Detection (Hooks)',
   'pixel-office-mcp': 'Pixel Office MCP',
   'external-assets': 'Link Asset',
@@ -53,9 +52,7 @@ const A_ROW_OF: Record<Exclude<CategoryId, 'about'>, string> = {
 };
 
 /** A page titled other than its entry: Labels, under Agents, is the Agent Labels page. */
-const PAGE_TITLE: Partial<Record<(typeof CATEGORIES)[number][0], string>> = {
-  'agent-labels': 'Agent Labels',
-};
+const PAGE_TITLE: Partial<Record<(typeof CATEGORIES)[number][0], string>> = {};
 
 /** The Pixel Office MCP answer recorded in config.json (absent = unanswered). */
 function readOfficeMcpConsent(tmpHome: string): string | undefined {
@@ -172,6 +169,9 @@ test.describe('Standalone / Settings window', () => {
       'Watch All Sessions',
       'Display Headless as Ghosts',
       'Show Start Directory',
+      // Fork (MOS-1301): the office's own label settings.
+      'Always Show Activity Icons',
+      'Show Directory Names',
       'Show Areas',
     ]);
     // A description is visible text under its name, not a hover title.

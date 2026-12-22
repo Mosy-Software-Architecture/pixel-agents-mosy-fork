@@ -236,7 +236,7 @@ test.describe('Standalone / roles in the roster', () => {
       mockClaude: true,
       seedConfig: {
         agents: [
-          { agent: 'mosy-orchestration:lead', name: 'Lead', character: 'Aura' },
+          { agent: 'mosy-orchestration:lead', name: 'Lead', character: 'Echo' },
           { agent: 'ghost', name: 'Ghost', character: 'nobody' },
         ],
       },
@@ -280,7 +280,7 @@ test.describe('Standalone / roles in the roster', () => {
           .filter((ch) => ch.id > 0 && !ch.isGreeter)
           .map(({ palette, repeat }) => ({ palette, repeat })),
       );
-    // Aura is the fourth character of the default cast.
+    // Echo is the fourth character of the default cast.
     await expect.poll(looks).toEqual([{ palette: 3, repeat: 0 }]);
     const invocations = path.join(standalone.tmpHome, '.claude-mock', 'invocations.log');
     await expect
@@ -314,8 +314,8 @@ test.describe('Standalone / the default role', () => {
       mockClaude: true,
       seedConfig: {
         agents: [
-          { name: 'Desarrollo', character: 'Tidy', default: true },
-          { agent: 'mosy-orchestration:lead', name: 'Lead', character: 'Aura' },
+          { name: 'Desarrollo', character: 'Dot', default: true },
+          { agent: 'mosy-orchestration:lead', name: 'Lead', character: 'Echo' },
         ],
       },
     },
@@ -349,7 +349,7 @@ test.describe('Standalone / the default role', () => {
     await expect(development).toHaveAttribute('data-default', 'true');
     await expect(development).toHaveAttribute('title', 'Desarrollo · claude');
 
-    // Its card launches a plain session wearing its character (Tidy, the fifth).
+    // Its card launches a plain session wearing its character (Dot, the fifth).
     await development.click();
     const drawer = getLaunchDrawer(page);
     await expect(drawer).toContainText('Launch Desarrollo in');

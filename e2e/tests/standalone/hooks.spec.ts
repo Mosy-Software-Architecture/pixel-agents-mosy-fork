@@ -109,12 +109,12 @@ test.describe('Standalone / hooks', () => {
     // as Done, never "Waiting for input".
     await sendHookEvent(standalone.hookServerConfig, {
       session_id: sessionId,
-      hook_event_name: 'PermissionRequest',
-      tool_name: 'AskUserQuestion',
+      hook_event_name: 'Notification',
+      notification_type: 'idle_prompt',
     });
-    await expectOverlayVisible(page, 'Waiting for input');
-    // A question is not a turn end: the agent is Waiting for input.
+    await expectOverlayVisible(page, 'Idle');
     const notificationMessages = await standalone.drainMessages();
+    expect(notificationMessages.some((message) => message.type === 'agentToolsClear')).toBe(true);
     expect(
       notificationMessages.some(
         (message) =>

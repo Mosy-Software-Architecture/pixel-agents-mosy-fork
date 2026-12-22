@@ -356,6 +356,8 @@ export async function launchVSCode(
     PIXEL_AGENTS_E2E_LAUNCH_LOG: launchLogFile,
     PIXEL_AGENTS_NODE_BIN: process.execPath,
     PIXEL_AGENTS_DEBUG_LOG: debugLogFile,
+    // The usage bars' other CLIs are never read here: the real `agy` asks Google (MOS-1301).
+    PIXEL_AGENTS_OTHER_CLIS: 'off',
     // Narration log paths, consumed by the mock-claude wrapper to background a
     // headerless tail into its own terminal tab (yellow [test] + magenta
     // [external] lines interleaved with the runner's cyan output). On Linux the

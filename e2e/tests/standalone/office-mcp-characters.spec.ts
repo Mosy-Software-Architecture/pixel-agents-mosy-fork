@@ -4,6 +4,7 @@ import {
   claudeScenario,
   waitForClaudeHookSetup,
 } from '../../helpers/mock-claude';
+import { agentCard } from '../../helpers/office';
 import { clickAddAgent } from '../../helpers/webview';
 
 /**
@@ -60,7 +61,7 @@ test.describe('Standalone / Pixel Office MCP characters', () => {
     );
 
     await clickAddAgent(page);
-    await expect(page.getByTitle('Agent 1', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(agentCard(page, 1)).toBeVisible({ timeout: 15_000 });
 
     // The roster carousel lists the agent's character, with no reload.
     const picker = page.getByTestId('character-picker');

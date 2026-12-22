@@ -10,7 +10,7 @@ import {
   claudeScenario,
   waitForClaudeHookSetup,
 } from '../../helpers/mock-claude';
-import { expectOverlayCount, expectOverlayVisibleWithTexts } from '../../helpers/office';
+import { agentCard, expectOverlayCount, expectOverlayVisibleWithTexts } from '../../helpers/office';
 import { appendJsonlRecord, createClaudeTranscript } from '../../helpers/team';
 import { heldTouch } from '../../helpers/touch';
 import {
@@ -553,7 +553,7 @@ test.describe('Standalone / Directory row buttons on a phone', () => {
     await expect(pencil).toBeVisible();
     // Revealing is all it did: the drawer is still open and no agent launched.
     await expect(drawer).toBeVisible();
-    await expect(page.getByTitle('Agent 1', { exact: true })).toHaveCount(0);
+    await expect(agentCard(page, 1)).toHaveCount(0);
 
     // A tap elsewhere (the office, above the drawer) hides them, closing
     // the drawer with them; reopened, it shows no stack until the next press.

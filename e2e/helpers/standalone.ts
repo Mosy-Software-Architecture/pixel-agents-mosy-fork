@@ -174,6 +174,9 @@ function spawnStandaloneHost(args: {
   }
   const env: NodeJS.ProcessEnv = {
     ...process.env,
+    // The usage bars' other CLIs are never read in a test host: the real `agy`
+    // would write under the test HOME and ask Google (MOS-1301).
+    PIXEL_AGENTS_OTHER_CLIS: 'off',
     ...args.hostEnv,
     HOME: args.homeDir,
     USERPROFILE: args.homeDir,

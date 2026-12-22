@@ -35,4 +35,11 @@ if (process.platform === 'win32') {
     '@echo [test guard] the real claude CLI is blocked in server tests 1>&2\r\n@exit /b 97\r\n',
   );
 }
+// The same for the usage bars' other CLIs: `agy` asks Google for the quota.
+fs.writeFileSync(
+  path.join(guardBin, 'agy'),
+  '#!/bin/sh\necho "[test guard] the real agy CLI is blocked in server tests" >&2\nexit 97\n',
+  { mode: 0o755 },
+);
+process.env.PIXEL_AGENTS_OTHER_CLIS = 'off';
 process.env.PATH = `${guardBin}${path.delimiter}${process.env.PATH ?? ''}`;

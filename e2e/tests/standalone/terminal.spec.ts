@@ -164,7 +164,7 @@ test.describe('Standalone / terminal', () => {
       claudeScenario('standalone pty beside a headless one').holdOpenFor(60_000).build(),
     );
     await clickAddAgent(page);
-    await expect(page.getByTitle('Agent 1')).toBeVisible({ timeout: 15_000 });
+    await expect(agentCard(page, 1)).toBeVisible({ timeout: 15_000 });
     await expectOverlayCount(page, 1);
     const [launchedId] = await readAgentOverlayIds(page);
 
@@ -456,7 +456,7 @@ test.describe('Standalone / terminal', () => {
 
     // Two things that read as paths, typed through the PTY echo: one is a
     // file under the agent's folder, the other names nothing.
-    await page.keyboard.type('see notes/todo.md:12 and notes/missing.md');
+    await page.keyboard.type('notes/todo.md:12 notes/missing.md');
     await expect(terminal).toContainText('notes/missing.md');
 
     // Hovering asks the host which exist. The one that does not stays text.

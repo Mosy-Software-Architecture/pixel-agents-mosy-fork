@@ -10,6 +10,7 @@ import {
   claudeScenario,
   waitForClaudeHookSetup,
 } from '../../helpers/mock-claude';
+import { agentCard } from '../../helpers/office';
 import { clickAddAgent } from '../../helpers/webview';
 
 /**
@@ -53,9 +54,9 @@ async function launchPair(
   await arrangeNextClaudeInvocation(tmpHome, sender.holdOpenFor(90_000).build());
   await arrangeNextClaudeInvocation(tmpHome, recipient.holdOpenFor(90_000).build());
   await clickAddAgent(page);
-  await expect(page.getByTitle('Agent 1', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(agentCard(page, 1)).toBeVisible({ timeout: 15_000 });
   await clickAddAgent(page);
-  await expect(page.getByTitle('Agent 2', { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(agentCard(page, 2)).toBeVisible({ timeout: 15_000 });
   // The whole office in view, and the pointer off it: a dialog under the
   // pointer would be held by the hover.
   await page.getByRole('button', { name: 'Hide terminal' }).click();
@@ -122,7 +123,7 @@ test.describe('Standalone / Message dialogs', () => {
     await expect(box).toBeHidden({ timeout: 3_000 });
 
     // The text reached the recipient's terminal, tagged with who sent it.
-    await page.getByTitle('Agent 2', { exact: true }).click();
+    await agentCard(page, 2).click();
     await expect(page.locator('.xterm:visible')).toContainText(`agent 1] ${text}`, {
       timeout: 15_000,
     });
@@ -157,7 +158,7 @@ test.describe('Standalone / Message dialogs', () => {
     await box.click();
     await expect(box).toBeHidden();
 
-    await page.getByTitle('Agent 2', { exact: true }).click();
+    await agentCard(page, 2).click();
     await expect(page.locator('.xterm:visible')).toContainText(`agent 1] ${text}`, {
       timeout: 15_000,
     });
@@ -277,7 +278,7 @@ test.describe('Standalone / Message dialogs', () => {
       claudeScenario('launched').holdOpenFor(90_000).build(),
     );
     await clickAddAgent(page);
-    await expect(page.getByTitle('Agent 1', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(agentCard(page, 1)).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: 'Hide terminal' }).click();
     await page.mouse.move(1275, 450);
 

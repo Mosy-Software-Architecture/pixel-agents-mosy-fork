@@ -11,6 +11,7 @@ import {
   claudeScenario,
   waitForClaudeHookSetup,
 } from '../../helpers/mock-claude';
+import { agentCard } from '../../helpers/office';
 import { clickAddAgent, closeSettings, openSettings, settingsRow } from '../../helpers/webview';
 
 /**
@@ -129,11 +130,11 @@ test.describe('Standalone / Pixel Office MCP', () => {
     );
 
     await clickAddAgent(page);
-    await expect(page.getByTitle('Agent 1', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(agentCard(page, 1)).toBeVisible({ timeout: 15_000 });
 
     // The helper joins the office: its card carries the nickname, and its
     // terminal shows the first message it was started with.
-    const helperCard = page.getByTitle('Agent 2 · reviewer', { exact: true });
+    const helperCard = agentCard(page, 2);
     await expect(helperCard).toBeVisible({ timeout: 30_000 });
     await expect.poll(async () => (await characterTiles(page)).length, { timeout: 15_000 }).toBe(2);
     await helperCard.click();
@@ -192,7 +193,7 @@ test.describe('Standalone / Pixel Office MCP', () => {
         .build(),
     );
     await clickAddAgent(page);
-    const card = page.getByTitle('Agent 1', { exact: true });
+    const card = agentCard(page, 1);
     await expect(card).toBeVisible({ timeout: 15_000 });
     await card.click();
     const terminal = page.locator('.xterm:visible');
@@ -257,7 +258,7 @@ test.describe('Standalone / Pixel Office MCP tool groups', () => {
         .build(),
     );
     await clickAddAgent(page);
-    const card = page.getByTitle('Agent 1', { exact: true });
+    const card = agentCard(page, 1);
     await expect(card).toBeVisible({ timeout: 15_000 });
     await card.click();
     const terminal = page.locator('.xterm:visible');
@@ -319,7 +320,7 @@ test.describe('Standalone / Pixel Office MCP tool groups', () => {
         .build(),
     );
     await clickAddAgent(page);
-    const card = page.getByTitle('Agent 1', { exact: true });
+    const card = agentCard(page, 1);
     await expect(card).toBeVisible({ timeout: 15_000 });
     await card.click();
     const terminal = page.locator('.xterm:visible');

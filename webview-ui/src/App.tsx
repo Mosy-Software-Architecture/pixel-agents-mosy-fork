@@ -32,6 +32,7 @@ import { WorktreeRejectedModal } from './components/WorktreeRejectedModal.js';
 import { MobileZoomLevel, ZoomControls } from './components/ZoomControls.js';
 import {
   CARD_BAR_TOP_PX,
+  CARD_GROUP_TITLE_PX,
   CONVERSATION_SIDEBAR_WIDTH_PX,
   OFFICE_CANVAS_TEST_ID,
   TERMINAL_SIDEBAR_WIDTH_PX,
@@ -840,7 +841,7 @@ function App() {
               onSkip={tutorial.skip}
               onQuit={tutorial.quit}
               rightInset={isMobile || isDebugMode ? 0 : TERMINAL_SIDEBAR_WIDTH_PX}
-              top={CARD_BAR_TOP_PX}
+              top={CARD_BAR_TOP_PX + CARD_GROUP_TITLE_PX}
             />
           )}
 

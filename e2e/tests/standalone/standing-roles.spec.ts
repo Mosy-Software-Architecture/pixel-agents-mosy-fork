@@ -46,8 +46,8 @@ test.describe('Standalone / standing roles', () => {
       mockClaude: true,
       seedConfig: {
         agents: [
-          { agent: LEAD, name: 'Lead', character: 'Aura' },
-          { agent: 'helper', name: 'Helper', character: 'Suit' },
+          { agent: LEAD, name: 'Lead', character: 'Echo' },
+          { agent: 'helper', name: 'Helper', character: 'Byte' },
         ],
       },
     },

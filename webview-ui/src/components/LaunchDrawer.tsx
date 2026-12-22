@@ -100,7 +100,10 @@ export function LaunchDrawer({
   const hideHeld = useCallback(() => dispatch({ type: 'pressOutside' }), []);
   useDismiss(stack.held, stackRef, hideHeld);
 
-  const stackDirectory = directories.find((d) => d.path === stack.row) ?? null;
+  // A remote host chosen in the roster's host picker: its Directories instead
+  // of this machine's, added and edited the same way (MOS-1057).
+  const { host: remoteHost, rows } = useLaunchTarget(directories);
+  const stackDirectory = rows.find((d) => d.path === stack.row) ?? null;
   const stackRow = stackDirectory ? (rowEls.current.get(stackDirectory.path) ?? null) : null;
 
   // Where the stack goes, re-measured whenever its row or the drawer changes
@@ -136,10 +139,6 @@ export function LaunchDrawer({
   // With a roster pick there are no mug shots: the launch wears the pick.
   const select = (directory: Directory, palette?: number, worktree?: boolean) =>
     onSelect(directory, pick ? pick.palette : palette, pick?.agent, worktree);
-
-  // A remote host chosen in the roster's host picker: its Directories instead
-  // of this machine's, added and edited the same way (MOS-1057).
-  const { host: remoteHost, rows } = useLaunchTarget(directories);
 
   const press = (id: RowButtonId, directory: Directory) => {
     dispatch({ type: 'used' });

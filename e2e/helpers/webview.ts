@@ -931,7 +931,7 @@ export async function setSettings(frame: WebviewSurface, settings: WebviewSettin
     await setSwitch(window, 'general', SHOW_START_DIRECTORY_LABEL, settings.showStartDirectory);
   }
   if (settings.showDirectoryNames !== undefined) {
-    await setCheckbox(settingsModal, 'Show Directory Names', settings.showDirectoryNames);
+    await setSwitch(window, 'general', 'Show Directory Names', settings.showDirectoryNames);
   }
 
   await closeSettings(frame);
