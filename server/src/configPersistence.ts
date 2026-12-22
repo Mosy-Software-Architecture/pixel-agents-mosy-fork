@@ -28,6 +28,9 @@ export interface AdapterSettings {
   /** Whether an agent's Directory name shows (under a Recent conversation, over
    *  its character). On by default. */
   showDirectoryNames: boolean;
+  /** Where files sent to a terminal are saved (absolute, or `~/…`). Empty =
+   *  the default, our own uploads folder (terminal/fileUploads.ts). */
+  uploadDirectory: string;
 }
 
 /** All keys in AdapterSettings. Used by adapters to map `pixel-agents.foo` → `foo`.
@@ -46,6 +49,7 @@ export const ADAPTER_SETTING_KEYS = [
   'bypassPermissions',
   'showHostDirectories',
   'showDirectoryNames',
+  'uploadDirectory',
 ] as const;
 
 export type AdapterSettingKey = (typeof ADAPTER_SETTING_KEYS)[number];
@@ -217,6 +221,7 @@ const DEFAULT_ADAPTER_SETTINGS: AdapterSettings = {
   bypassPermissions: false,
   showHostDirectories: false,
   showDirectoryNames: true,
+  uploadDirectory: '',
 };
 
 function getConfigFilePath(): string {
@@ -354,6 +359,10 @@ function parseAdapterSettings(raw: unknown): AdapterSettings {
       typeof obj.showDirectoryNames === 'boolean'
         ? obj.showDirectoryNames
         : DEFAULT_ADAPTER_SETTINGS.showDirectoryNames,
+    uploadDirectory:
+      typeof obj.uploadDirectory === 'string'
+        ? obj.uploadDirectory
+        : DEFAULT_ADAPTER_SETTINGS.uploadDirectory,
   };
 }
 

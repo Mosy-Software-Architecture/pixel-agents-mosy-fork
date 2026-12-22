@@ -88,6 +88,17 @@ export const GHOST_BORDER_STROKE = 'rgba(255, 255, 255, 0.06)';
 export const GHOST_VALID_TINT = '#00ff00';
 export const GHOST_INVALID_TINT = '#ff0000';
 export const SELECTION_HIGHLIGHT_COLOR = '#007fd4';
+/** Floor / wall sections: the picked ones' outline, and the one the Select tool hovers. */
+export const SECTION_PICKED_OUTLINE = '#4fb3ff';
+export const SECTION_PICKED_FILL = 'rgba(79, 179, 255, 0.10)';
+export const SECTION_HOVER_OUTLINE = 'rgba(255, 255, 255, 0.55)';
+export const SECTION_HOVER_FILL = 'rgba(255, 255, 255, 0.08)';
+/** How long selection outlines (sections, furniture) stay hidden after a colour edit, so the colour reads clean while it changes. */
+export const EDIT_OUTLINE_HIDE_MS = 700;
+/** Box selection dragged out on empty floor. */
+export const MARQUEE_FILL = 'rgba(0, 127, 212, 0.12)';
+/** Section outline thickness, in device pixels per zoom step (min 1). */
+export const SECTION_OUTLINE_PX_PER_ZOOM = 0.5;
 /** --color-danger, --color-accent, --color-shadow (index.css): canvas can't read CSS variables. */
 export const DELETE_BUTTON_BG = '#d14249';
 export const ROTATE_BUTTON_BG = '#6030ff';
@@ -99,6 +110,8 @@ export const BUTTON_SHADOW_COLOR = '#0a0a14';
 export const CANVAS_FALLBACK_TILE_COLOR = '#444';
 export const CANVAS_ERROR_TILE_COLOR = '#FF00FF';
 export const WALL_COLOR = '#3A3A5C';
+/** Rows of a wall piece's top cap (every set draws an 8-row cap above its face). */
+export const WALL_CAP_ROWS = 8;
 
 // ── Camera ───────────────────────────────────────────────────
 export const CAMERA_FOLLOW_LERP = 0.1;
@@ -129,6 +142,18 @@ export const LAYOUT_EXPORT_FILENAME = 'pixel-agents-layout.json';
 export const LAYOUT_EXPORT_MIME = 'application/json';
 export const DEFAULT_FLOOR_COLOR: ColorValue = { h: 35, s: 30, b: 15, c: 0 };
 export const DEFAULT_WALL_COLOR: ColorValue = { h: 240, s: 25, b: 0, c: 0 };
+/** Names of the bundled wall sets, by index (wall_N.png); sets past these are "Wall N". */
+export const WALL_SET_LABELS = [
+  'Plain',
+  'Brick',
+  'Wood planks',
+  'Stone',
+  'Wainscot',
+  'Office panel',
+  'Glass partition',
+  'Half panel',
+  'Cubicle',
+];
 export const DEFAULT_NEUTRAL_COLOR: ColorValue = { h: 0, s: 0, b: 0, c: 0 };
 
 // ── Carpets ──────────────────────────────────────────────────
@@ -714,6 +739,8 @@ export const MOBILE_TRACKPAD_NUDGE_MS = 90;
 /** The Paste pill's prompt where script can't read the clipboard (plain-http
  *  origins): the user pastes into the native field instead. */
 export const MOBILE_PASTE_PROMPT = 'Paste into the terminal:';
+/** How long a failed file send stays written over the terminal pane. */
+export const TERMINAL_FILE_STATUS_MS = 5000;
 /** visualViewport.height within this many px of innerHeight = nothing to
  *  clamp (the two disagree by sub-pixel rounding on some devices). */
 export const VISUAL_VIEWPORT_FULL_EPSILON_PX = 1;

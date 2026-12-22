@@ -142,6 +142,7 @@ function App() {
     setBypassPermissions,
     showHostDirectories,
     setShowHostDirectories,
+    uploadDirectory,
     officeReadOnly,
     terminalAvailable,
     terminalUnavailableReason,
@@ -731,6 +732,7 @@ function App() {
                   floorColor={editorState.floorColor}
                   wallColor={editorState.wallColor}
                   selectedWallSet={editorState.selectedWallSet}
+                  pickedSectionTiles={editorState.section?.tiles.length ?? 0}
                   onToolChange={editor.handleToolChange}
                   onTileTypeChange={editor.handleTileTypeChange}
                   onFloorColorChange={editor.handleFloorColorChange}
@@ -1172,6 +1174,7 @@ function App() {
           setShowDirectoryNames(newVal);
           transport.send({ type: 'setShowDirectoryNames', enabled: newVal });
         }}
+        uploadDirectory={terminalAvailable ? uploadDirectory : null}
         onExportLayout={handleExportLayout}
         onImportLayout={handleImportLayout}
       />

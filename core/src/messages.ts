@@ -99,6 +99,7 @@ export type ClientMessage =
   | SetBypassPermissions
   | SetShowHostDirectories
   | SetShowDirectoryNames
+  | SetUploadDirectory
   | SaveDirectory
   | RemoveDirectory
   | RequestDirectorySuggestions
@@ -463,6 +464,7 @@ export interface SettingsLoaded {
   bypassPermissions: boolean;
   showHostDirectories: boolean;
   showDirectoryNames: boolean;
+  uploadDirectory?: string;
 }
 
 export interface BypassPermissionsUpdated {
@@ -1052,6 +1054,11 @@ export interface SetShowHostDirectories {
 export interface SetShowDirectoryNames {
   type: 'setShowDirectoryNames';
   enabled: boolean;
+}
+
+export interface SetUploadDirectory {
+  type: 'setUploadDirectory';
+  path: string;
 }
 
 export interface SaveDirectory {

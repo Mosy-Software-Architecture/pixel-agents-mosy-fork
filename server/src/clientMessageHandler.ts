@@ -91,6 +91,7 @@ import {
   type SupersedeDeps,
   transcriptOfSession,
 } from './supersededSessions.js';
+import { parseUploadDirectory, resolveUploadDirectory } from './terminal/fileUploads.js';
 import { launchRemoteAgent } from './terminal/remoteAgentLauncher.js';
 import { resumeRemoteSession, startRemoteSession } from './terminal/remoteLaunch.js';
 import { terminalSessionOpenedMessage } from './terminal/standaloneAgentLauncher.js';
@@ -165,6 +166,7 @@ const KEY_SHOW_AREAS = 'pixel-agents.showAreas';
 const KEY_BYPASS_PERMISSIONS = 'pixel-agents.bypassPermissions';
 const KEY_SHOW_HOST_DIRECTORIES = 'pixel-agents.showHostDirectories';
 const KEY_SHOW_DIRECTORY_NAMES = 'pixel-agents.showDirectoryNames';
+const KEY_UPLOAD_DIRECTORY = 'pixel-agents.uploadDirectory';
 
 /** The provider whose conversations the sidebar lists and resumes: the first
  *  that names them and can launch (HookProvider.conversationTitle). */
@@ -1057,6 +1059,15 @@ export function handleClientMessage(
       break;
     }
 
+    case 'setUploadDirectory': {
+      const stored = parseUploadDirectory(msg.path);
+      if (stored !== null && adapter) adapter.setSetting(KEY_UPLOAD_DIRECTORY, stored);
+      // The field shows the folder as it now stands: the new one resolved, the
+      // default after a reset, the old one when the path was refused.
+      send(settingsSnapshot(adapter));
+      break;
+    }
+
     case 'saveDirectory':
     case 'removeDirectory':
     case 'requestDirectorySuggestions':
@@ -1426,7 +1437,14 @@ function settingsSnapshot(adapter: StateAdapter | undefined) {
     bypassPermissions: adapter?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false,
     showHostDirectories: adapter?.getSetting(KEY_SHOW_HOST_DIRECTORIES, false) ?? false,
     showDirectoryNames: adapter?.getSetting(KEY_SHOW_DIRECTORY_NAMES, true) ?? true,
+    uploadDirectory: uploadDirectoryOf(adapter),
   } as const;
+}
+
+/** Where files sent to a terminal are saved on this host, absolute: the
+ *  user's setting, else our own uploads folder (terminal/fileUploads.ts). */
+export function uploadDirectoryOf(adapter: StateAdapter | undefined): string {
+  return resolveUploadDirectory(adapter?.getSetting(KEY_UPLOAD_DIRECTORY, '') ?? '');
 }
 
 /** Message types already reported as refused, so a read-only client that keeps
@@ -1468,6 +1486,7 @@ function refuseReadOnly(
     case 'setBypassPermissions':
     case 'setShowHostDirectories':
     case 'setShowDirectoryNames':
+    case 'setUploadDirectory':
       send(settingsSnapshot(ctx.store.getAdapter()));
       return;
     case 'addExternalAssetDirectory':
