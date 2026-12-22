@@ -3,14 +3,15 @@
  * (or into a new Worktree of it) and a resume of a past conversation. The
  * drawer and the conversation list (clientMessageHandler) and the Pixel Office
  * MCP's launch_agent all run these, so Directory defaults, characters, the
- * seat preference, the Worktree rules, the resume checks and the permission
- * posture are one set of rules whoever asks.
+ * seat preference, the Worktree rules, the resume checks and the Permission
+ * mode are one set of rules whoever asks.
  */
 
 import * as fs from 'fs';
 import * as path from 'path';
 
 import type { WorktreeBranch } from '../../../core/src/messages.js';
+import { permissionModeOf } from '../adapterSettings.js';
 import type { AgentStateStore } from '../agentStateStore.js';
 import { LAUNCH_JOIN_SETTLE_MS, LAUNCH_JOIN_TIMEOUT_MS } from '../constants.js';
 import {
@@ -21,7 +22,7 @@ import {
 } from '../directories.js';
 import type { AgentLaunch, AgentLaunchOutcome } from '../mcp/officeOperations.js';
 import { recordCharacterUse } from '../recentCharacters.js';
-import { prepareWorktreeLaunch, retireUnlaunched } from '../worktreeLaunch.js';
+import { launchIntoNewWorktree } from '../worktreeLaunch.js';
 import { worktreeOptionsFor } from '../worktreeOptions.js';
 import { resumeConversation, type ResumeOutcome } from '../worktreeResume.js';
 import { checkLaunchAsks, type LaunchAsks } from './launchAsks.js';
@@ -31,9 +32,6 @@ import {
   type LaunchStandaloneAgentOptions,
 } from './standaloneAgentLauncher.js';
 import type { TerminalSession, TerminalSessions } from './terminalSessions.js';
-
-/** The host's skip-permissions setting (Settings → the launch posture). */
-export const KEY_BYPASS_PERMISSIONS = 'pixel-agents.bypassPermissions';
 
 export interface StandaloneLaunchDeps extends LaunchStandaloneAgentDeps {
   /** This host's own Directories (the start directory), shown or not: a
@@ -52,14 +50,9 @@ export function terminalUnavailableReason(ptyManager: TerminalSessions): string 
     : (ptyManager.unavailableReason() ?? 'The terminal is unavailable.');
 }
 
-/** Whether the office allows skipping permissions (its persisted posture). */
-export function bypassPermissionsAllowed(store: AgentStateStore): boolean {
-  return store.getAdapter()?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false;
-}
-
-/** A launch's asks checked against this office's posture (launchAsks.ts). */
+/** A launch's asks checked against this office's Permission mode (launchAsks.ts). */
 function checkedAsks(deps: StandaloneLaunchDeps, asks: LaunchAsks | undefined) {
-  return checkLaunchAsks(deps.provider, bypassPermissionsAllowed(deps.store), asks);
+  return checkLaunchAsks(deps.provider, permissionModeOf(deps.store.getAdapter()), asks);
 }
 
 /** A roster pick moves to the front of every office's roster, once an agent
@@ -111,18 +104,17 @@ export async function launchIntoDirectory(
     return id === null ? { ok: false, reason: couldNotStart(ptyManager) } : { ok: true, id };
   }
   const rejectedAt = directoryPath ?? process.cwd();
-  const prepared = await prepareWorktreeLaunch({
-    directoryPath: rejectedAt,
-    directory,
-    terminalUnavailable: terminalUnavailableReason(ptyManager),
-    ...request.worktree,
-  });
-  if (!prepared.ok) return { ok: false, reason: prepared.reason, rejectedAt };
-  const id = launch(prepared.where);
-  if (id === null) {
-    return { ok: false, reason: retireUnlaunched(store, prepared.where), rejectedAt };
-  }
-  return { ok: true, id };
+  const launched = await launchIntoNewWorktree(
+    store,
+    {
+      directoryPath: rejectedAt,
+      directory,
+      terminalUnavailable: terminalUnavailableReason(ptyManager),
+      ...request.worktree,
+    },
+    launch,
+  );
+  return launched.ok ? launched : { ...launched, rejectedAt };
 }
 
 /**

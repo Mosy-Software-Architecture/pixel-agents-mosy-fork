@@ -13,6 +13,7 @@ import { readRemoteOpens, releaseRemoteOpens } from '../src/remoteOpens.js';
 import type { IPty, PtyModule } from '../src/terminal/ptyModule.js';
 import { PtySessionManager } from '../src/terminal/ptySessionManager.js';
 import { launchRemoteAgent } from '../src/terminal/remoteAgentLauncher.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /** The agent terminal's ssh keepalive (remoteAttachArgs, MOS-1144). */
 const ALIVE = ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3'];
@@ -86,7 +87,7 @@ describe('launchRemoteAgent', () => {
     ptys = [];
     const module: PtyModule = {
       spawn: (file, args) => {
-        spawned.push({ file, args });
+        spawned.push({ file, args: Array.isArray(args) ? args : [args] });
         const pty = new FakePty();
         ptys.push(pty);
         return pty;
@@ -98,7 +99,7 @@ describe('launchRemoteAgent', () => {
   afterEach(() => {
     runtime.dispose();
     store.dispose();
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   /** A stand-in for the ssh tail: prints `lines`, then waits. */

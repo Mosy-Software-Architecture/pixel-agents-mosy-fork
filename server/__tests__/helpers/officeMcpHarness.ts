@@ -21,7 +21,11 @@ import { WebSocket } from 'ws';
 
 import { createVscodeOfficeMcp } from '../../../adapters/vscode/vscodeOfficeMcp.js';
 import type { CatalogSource } from '../../../core/src/layout/index.js';
-import type { OfficeMcpChoice } from '../../../core/src/messages.js';
+import type {
+  OfficeMcpChoice,
+  OfficeMcpToolGroupId,
+  OfficeMcpToolLevel,
+} from '../../../core/src/messages.js';
 import type { HookProvider } from '../../../core/src/provider.js';
 import type { TerminalHandle } from '../../../core/src/terminalAdapter.js';
 import { AgentRuntime } from '../../src/agentRuntime.js';
@@ -35,15 +39,17 @@ import {
   loadPetSprites,
   loadWallTiles,
 } from '../../src/assetLoader.js';
+import { buildAssetCache } from '../../src/assetReload.js';
 import { watchCharacterProfiles } from '../../src/characterProfilesPersistence.js';
-import { sharedCharacterRefsMessages } from '../../src/clientMessageHandler.js';
+import { type AssetCache, sharedCharacterRefsMessages } from '../../src/clientMessageHandler.js';
 import { readConfig, writeConfig } from '../../src/configPersistence.js';
 import { listDirectoryLocations, shownHostDirectories } from '../../src/directories.js';
+import { ExternalAssets } from '../../src/externalAssets.js';
 import { FileStateAdapter } from '../../src/fileStateAdapter.js';
 import type { JsonFileWatcher } from '../../src/jsonFileWatcher.js';
 import { readLayoutFromFile, writeLayoutToFile } from '../../src/layoutPersistence.js';
 import { composeOfficeMcp, type OfficeMcpFeature } from '../../src/mcp/composeOfficeMcp.js';
-import { screenTokenGuard } from '../../src/mcp/messaging.js';
+import { terminalGuard } from '../../src/mcp/messaging.js';
 import type { AgentMcpAccess } from '../../src/mcp/officeMcp.js';
 import type { AgentLaunch, OfficeOperations } from '../../src/mcp/officeOperations.js';
 import type { OfficeTool } from '../../src/mcp/tool.js';
@@ -61,6 +67,7 @@ import { launchForOffice } from '../../src/terminal/standaloneLaunches.js';
 import { standaloneTutorialSurface } from '../../src/terminal/standaloneTutorial.js';
 import type { TerminalSessions } from '../../src/terminal/terminalSessions.js';
 import { holdWorktreesOf } from '../../src/worktreeLeave.js';
+import { removeTempDir } from './removeTempDir.js';
 
 export type Json = Record<string, any>;
 export type Message = Record<string, unknown>;
@@ -234,8 +241,8 @@ function useTempHome(
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-    fs.rmSync(home, { recursive: true, force: true });
-    fs.rmSync(path.dirname(workspace), { recursive: true, force: true });
+    removeTempDir(home);
+    removeTempDir(path.dirname(workspace));
   });
   return { home: () => home, workspace: () => workspace };
 }
@@ -270,7 +277,7 @@ export interface StandaloneOfficeOptions {
   /** After the handshake, the office answers the MCP ask with allow. */
   grant?: boolean;
   /** The CLI the MCP writes agents' config files for, and the tutorial's
-   *  Guide is launched with. Default: Claude's. */
+   *  Guide and launch_agent's agents are launched with. Default: Claude's. */
   provider?: HookProvider;
   /** The office runs no terminals (`--no-terminal`). */
   noTerminal?: boolean;
@@ -279,6 +286,12 @@ export interface StandaloneOfficeOptions {
   /** The terminals live in a PTY host (`--pty-host`, real PTYs, its socket in
    *  the test's HOME) that outlives `restart()`; the test ends it. */
   ptyHost?: boolean;
+  /** The office loads the bundled assets and the external ones in config.json,
+   *  and offices add, remove and reload them, as cli.ts composes it. */
+  externalAssets?: boolean;
+  /** With `externalAssets`: the host's own picker (as VS Code's), asked by an
+   *  add or an import that names no path. Default: none (the browser's). */
+  pickExternalAsset?: () => Promise<string | undefined>;
 }
 
 export interface Launched {
@@ -304,6 +317,8 @@ export interface StandaloneOffice extends AgentSide {
   readonly office: OfficeOperations;
   readonly officeMcp: OfficeMcpFeature;
   readonly server: PixelAgentsServer;
+  /** The external assets' owner, as cli.ts composes it (with `externalAssets` only). */
+  readonly externalAssets: ExternalAssets | undefined;
   readonly port: number;
   /** The server token (privileged offices and hook posts carry it). */
   readonly token: string;
@@ -324,6 +339,11 @@ export interface StandaloneOffice extends AgentSide {
   send(message: Message, ws?: WebSocket): void;
   /** The office's answer to the MCP ask, once the status comes back. */
   answer(choice: OfficeMcpChoice): Promise<void>;
+  /** Settings sets one tool group's level (or every group's: `'all'`), once
+   *  the status says so. */
+  setToolGroup(group: OfficeMcpToolGroupId | 'all', level: OfficeMcpToolLevel): Promise<void>;
+  /** Settings switches one tool on or off by hand, once the status says so. */
+  setTool(tool: string, on: boolean): Promise<void>;
   /** What `claude` on the PATH runs from now on. */
   useClaude(script: string): void;
   /** mock-claude's invocations.log lines. */
@@ -350,9 +370,9 @@ export interface StandaloneOffice extends AgentSide {
   readTerminal(
     client: Client,
     agentId?: number,
-  ): Promise<{ status: string; screen: string; screen_token: string; agent_id: number }>;
-  /** A screen the mock is done drawing (its scenario ended), and its token. */
-  settled(client: Client, agentId: number): Promise<{ screen: string; token: string }>;
+  ): Promise<{ status: string; screen: string; agent_id: number }>;
+  /** A screen the mock is done drawing (its scenario ended). */
+  settled(client: Client, agentId: number): Promise<{ screen: string }>;
 }
 
 export function useStandaloneOffice(options: StandaloneOfficeOptions = {}): StandaloneOffice {
@@ -374,6 +394,7 @@ export function useStandaloneOffice(options: StandaloneOfficeOptions = {}): Stan
   let pcShells: StandalonePcShells;
   let officeMcp: OfficeMcpFeature;
   let server: PixelAgentsServer;
+  let externalAssets: ExternalAssets | undefined;
   let unhold: (() => void) | undefined;
   let profilesWatcher: JsonFileWatcher;
   let port: number;
@@ -430,6 +451,9 @@ export function useStandaloneOffice(options: StandaloneOfficeOptions = {}): Stan
     get server() {
       return server;
     },
+    get externalAssets() {
+      return externalAssets;
+    },
     get port() {
       return port;
     },
@@ -470,6 +494,44 @@ export function useStandaloneOffice(options: StandaloneOfficeOptions = {}): Stan
       await waitFor(
         () => received.slice(before).some((m) => m.type === 'officeMcpStatus'),
         'the answer',
+      );
+    },
+    async setToolGroup(group, level) {
+      const before = received.length;
+      h.send(
+        group === 'all'
+          ? { type: 'setAllOfficeMcpToolGroups', level }
+          : { type: 'setOfficeMcpToolGroup', group, level },
+      );
+      await waitFor(
+        () =>
+          received
+            .slice(before)
+            .some(
+              (m) =>
+                m.type === 'officeMcpStatus' &&
+                (m.toolGroups as Json[]).every(
+                  (g) => (group !== 'all' && g.id !== group) || g.level === level,
+                ),
+            ),
+        `tool group ${group} at ${level}`,
+      );
+    },
+    async setTool(tool, on) {
+      const before = received.length;
+      h.send({ type: 'setOfficeMcpTool', tool, on });
+      await waitFor(
+        () =>
+          received
+            .slice(before)
+            .some(
+              (m) =>
+                m.type === 'officeMcpStatus' &&
+                (m.toolGroups as Json[]).some((g) =>
+                  (g.tools as Json[]).some((t) => t.name === tool && t.on === on),
+                ),
+            ),
+        `${tool} switched ${on ? 'on' : 'off'}`,
       );
     },
     useClaude(script) {
@@ -528,15 +590,14 @@ export function useStandaloneOffice(options: StandaloneOfficeOptions = {}): Stan
       return reply.value as {
         status: string;
         screen: string;
-        screen_token: string;
         agent_id: number;
       };
     },
     async settled(client, agentId) {
       const deadline = Date.now() + 15_000;
       for (;;) {
-        const { screen, screen_token } = await h.readTerminal(client, agentId);
-        if (screen.includes('holding session open')) return { screen, token: screen_token };
+        const { screen } = await h.readTerminal(client, agentId);
+        if (screen.includes('holding session open')) return { screen };
         if (Date.now() > deadline) throw new Error(`agent ${agentId} never settled:\n${screen}`);
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -605,7 +666,7 @@ export function useStandaloneOffice(options: StandaloneOfficeOptions = {}): Stan
         },
       },
       terminals,
-      deliveryGuard: screenTokenGuard(terminals),
+      deliveryGuard: terminalGuard(terminals),
       ...(options.launch
         ? {
             launch: (request: AgentLaunch, mcp: AgentMcpAccess) =>
@@ -614,7 +675,7 @@ export function useStandaloneOffice(options: StandaloneOfficeOptions = {}): Stan
                   store,
                   runtime,
                   ptyManager,
-                  provider: claudeProvider,
+                  provider: options.provider ?? claudeProvider,
                   mcp,
                   hostDirectories: directories,
                 },
@@ -649,6 +710,20 @@ export function useStandaloneOffice(options: StandaloneOfficeOptions = {}): Stan
       officeMcp.charactersChanged();
     }, store);
     pcShells.restore();
+    // As cli.ts: the one load of the bundled and external assets, the cache
+    // every connect reads updated in place after each change.
+    externalAssets = undefined;
+    let assetCache: AssetCache | undefined;
+    if (options.externalAssets) {
+      const assets = new ExternalAssets({
+        assetsRoot: () => BUNDLED,
+        ...(options.pickExternalAsset ? { pick: options.pickExternalAsset } : {}),
+        broadcast: (message) => store.broadcast(message),
+        changed: (loaded) => Object.assign(assetCache!, loaded),
+      });
+      assetCache = await buildAssetCache(BUNDLED, await assets.load());
+      externalAssets = assets;
+    }
     server = new PixelAgentsServer();
     const config = await server.start({
       store,
@@ -658,6 +733,7 @@ export function useStandaloneOffice(options: StandaloneOfficeOptions = {}): Stan
       pcShells,
       pcShellControl: pcShells,
       officeMcp,
+      ...(externalAssets ? { assetCache, externalAssets } : {}),
     });
     if (options.forwardHooks) {
       server.onHookEvent((providerId, event) => runtime.handleHookEvent(providerId, event));

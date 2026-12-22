@@ -42,6 +42,39 @@ export const ICONS = {
     '#......#',
     '########',
   ],
+  // The layout editor's Erase: an eraser tilted on its edge over the line it
+  // rubs out.
+  erase: [
+    '....##..',
+    '...####.',
+    '..######',
+    '.#..###.',
+    '#....#..',
+    '.#..#...',
+    '..##....',
+    '...#####',
+  ],
+  // Export / Import Layout: an arrow out of a tray, an arrow into it.
+  export: [
+    '...##...',
+    '..####..',
+    '.######.',
+    '...##...',
+    '...##...',
+    '#..##..#',
+    '#......#',
+    '########',
+  ],
+  import: [
+    '...##...',
+    '...##...',
+    '.######.',
+    '..####..',
+    '...##...',
+    '#......#',
+    '#......#',
+    '########',
+  ],
   settings: [
     '...##...',
     '.#.##.#.',
@@ -197,6 +230,17 @@ export const ICONS = {
     '.##.....',
     '##..####',
     '....####',
+  ],
+  // A clock: the conversations' history (the sidebar's empty view).
+  history: [
+    '..####..',
+    '.#....#.',
+    '#..#...#',
+    '#..#...#',
+    '#..###.#',
+    '#......#',
+    '.#....#.',
+    '..####..',
   ],
   office: [
     '...##...',
@@ -554,6 +598,18 @@ export const ICONS = {
     '.##..##.',
     '..####..',
     '..#..#..',
+  ],
+  // A brand mark keeps the website header's own grid, the one exception to
+  // 8×8: Discord's logo at 11×8.
+  discord: [
+    '..##...##..',
+    '.#########.',
+    '###########',
+    '##..###..##',
+    '##..###..##',
+    '###########',
+    '.###...###.',
+    '..#.....#..',
   ],
 } as const satisfies Record<string, readonly string[]>;
 

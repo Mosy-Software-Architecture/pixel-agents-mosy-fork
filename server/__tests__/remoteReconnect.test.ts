@@ -71,7 +71,7 @@ describe('remote sessions opened again', () => {
     spawned = [];
     const module: PtyModule = {
       spawn: (_file, args) => {
-        spawned.push(args);
+        spawned.push(Array.isArray(args) ? args : [args]);
         return new FakePty();
       },
     };

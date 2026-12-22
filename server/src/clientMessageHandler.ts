@@ -5,13 +5,26 @@ import { WORKTREES_ENABLED } from '../../core/src/constants.js';
 import type { Directory, RoleAgent } from '../../core/src/messages.js';
 import { rosterPick } from '../../core/src/paletteUtils.js';
 import type { HookProvider } from '../../core/src/provider.js';
+import {
+  type AdapterSettingEffects,
+  handleAdapterSettingMessage,
+  KEY_SHOW_DIRECTORY_NAMES,
+  KEY_UPLOAD_DIRECTORY,
+  KEY_WATCH_ALL_SESSIONS,
+  permissionModeOf,
+  settingsSnapshot,
+} from './adapterSettings.js';
 import { resendAgentActivity } from './agentActivityResend.js';
 import { handleAgentCharacterClientMessage } from './agentCharacter.js';
 import { buildAgentDiagnostics } from './agentDiagnostics.js';
 import { existingAgentNicknames, existingAgentWorktrees } from './agentMessages.js';
 import type { AgentRuntime } from './agentRuntime.js';
 import type { AgentStateStore } from './agentStateStore.js';
-import type { LoadedAssets, LoadedCharacterSprites, LoadedPetSprites } from './assetLoader.js';
+import {
+  characterSpritesMessage,
+  furnitureAssetsMessage,
+  petSpritesMessage,
+} from './assetMessages.js';
 import { agentBackgroundSessionsMessage, stopBackgroundAgent } from './backgroundSessionAgents.js';
 import { cardOrderMessage, saveCardOrder } from './cardOrder.js';
 import {
@@ -19,12 +32,14 @@ import {
   handleCharacterProfilesClientMessage,
   refusedSaveAnswer,
 } from './characterProfilesPersistence.js';
+import { cliSignIns } from './cliSignIn.js';
 import {
   getHooksConsent,
   getHooksEnabled,
+  readAreaMappings,
   readConfig,
   setHooksEnabled,
-  writeConfig,
+  writeAreaMappings,
 } from './configPersistence.js';
 import { MAX_CHARACTER_REPEAT, TERMINAL_REQUIRES_TOKEN_REASON } from './constants.js';
 import {
@@ -52,6 +67,7 @@ import {
   shownHostDirectories,
 } from './directories.js';
 import { collectDirectorySuggestions } from './directorySuggestions.js';
+import type { ExternalAssets, OfficeAssets } from './externalAssets.js';
 import { goalsLoadedMessage } from './goals.js';
 import { hostDirectory } from './hostDirectory.js';
 import { readLayoutFromFile, writeLayoutToFile } from './layoutPersistence.js';
@@ -60,7 +76,12 @@ import { getPaletteCount } from './paletteAssigner.js';
 import { handlePcShellMessage, type PcShellRegistry, type PcShellView } from './pcShells.js';
 import type { ConsentEffects } from './providers/hook/consentExecutor.js';
 import { applyConsentChoice } from './providers/hook/consentExecutor.js';
-import { hooksConsentRequest } from './providers/hook/consentGate.js';
+import {
+  hooksConsentRequest,
+  hooksStatusMessage,
+  replayIntroAsks,
+  returningToOffice,
+} from './providers/hook/consentGate.js';
 import { claudeProvider, hookProviderById, hookProviders } from './providers/index.js';
 import { recentCharactersMessage, recordCharacterUse } from './recentCharacters.js';
 import {
@@ -98,7 +119,8 @@ import {
   type SupersedeDeps,
   transcriptOfSession,
 } from './supersededSessions.js';
-import { parseUploadDirectory, resolveUploadDirectory } from './terminal/fileUploads.js';
+import { parseUploadDirectory } from './terminal/fileUploads.js';
+import { type CheckedLaunchAsks, checkLaunchAsks } from './terminal/launchAsks.js';
 import { launchRemoteAgent } from './terminal/remoteAgentLauncher.js';
 import { resumeRemoteSession, startRemoteSession } from './terminal/remoteLaunch.js';
 import { terminalSessionOpenedMessage } from './terminal/standaloneAgentLauncher.js';
@@ -110,7 +132,6 @@ import {
 } from './terminal/standaloneAgentLauncher.js';
 import { closeStandaloneAgent } from './terminal/standaloneClose.js';
 import {
-  KEY_BYPASS_PERMISSIONS,
   type StandaloneLaunchDeps,
   terminalUnavailableReason,
 } from './terminal/standaloneLaunches.js';
@@ -139,21 +160,11 @@ export type SetHooksEnabledSideEffect = (
   enabled: boolean,
 ) => Promise<void> | void;
 
-/**
- * Reload server-side assets after an external-asset-directory change and
- * re-broadcast the updated sprites to the requesting client. Provided by cli.ts,
- * which owns the dist root needed to re-run the loaders.
- */
-export type ReloadAssetsSideEffect = (send: WsSend) => Promise<void> | void;
-
 /** Cached assets loaded at server startup. Sent to each WebSocket client on webviewReady. */
-export interface AssetCache {
-  characters: LoadedCharacterSprites;
-  pets: LoadedPetSprites | null;
+export interface AssetCache extends OfficeAssets {
   floorTiles: string[][][] | null;
   wallTiles: string[][][][] | null;
   carpetTiles: string[][][][] | null;
-  furniture: LoadedAssets | null;
   defaultLayout: Record<string, unknown> | null;
 }
 
@@ -163,8 +174,9 @@ export interface ClientMessageContext {
   cache: AssetCache | null;
   /** Install/uninstall hooks side effect. Needs server url+token known only to cli.ts. */
   onSetHooksEnabled?: SetHooksEnabledSideEffect;
-  /** Reload assets after an external-asset-directory change. Needs the dist root, known only to cli.ts. */
-  onReloadAssets?: ReloadAssetsSideEffect;
+  /** The external assets: their add, remove and reload, and the list in a
+   *  privileged office's snapshot. Absent = those messages ignored. */
+  externalAssets?: ExternalAssets;
   /**
    * Whether this client may change ANYTHING. An unprivileged client is
    * read-only: it may load and watch the office (`webviewReady`) and every
@@ -195,16 +207,6 @@ export interface ClientMessageContext {
   /** This connection, as the editing lock keys its report (dropped when it closes). */
   client?: object;
 }
-
-// ── Setting key constants (mirror adapters/vscode/constants.ts) ──
-const KEY_SOUND_ENABLED = 'pixel-agents.soundEnabled';
-const KEY_LAST_SEEN_VERSION = 'pixel-agents.lastSeenVersion';
-const KEY_ALWAYS_SHOW_LABELS = 'pixel-agents.alwaysShowLabels';
-const KEY_GHOST_HEADLESS_AGENTS = 'pixel-agents.ghostHeadlessAgents';
-const KEY_WATCH_ALL_SESSIONS = 'pixel-agents.watchAllSessions';
-const KEY_SHOW_AREAS = 'pixel-agents.showAreas';
-const KEY_SHOW_DIRECTORY_NAMES = 'pixel-agents.showDirectoryNames';
-const KEY_UPLOAD_DIRECTORY = 'pixel-agents.uploadDirectory';
 
 /** The provider whose conversations the sidebar lists and resumes: the first
  *  that names them and can launch (HookProvider.conversationTitle). */
@@ -270,7 +272,7 @@ function redirectResume(
   redirect: ResumeRedirect,
   msg: Record<string, unknown>,
   send: WsSend,
-  bypassPermissions: boolean,
+  asks: CheckedLaunchAsks,
   directory: Directory | undefined,
 ): void {
   const sessionId = msg.sessionId as string;
@@ -308,7 +310,7 @@ function redirectResume(
     const opened = launchStandaloneAgent(deps, {
       directory,
       cwd: msg.directoryPath as string,
-      asks: { bypassPermissions },
+      asks,
       palette: conversationLook(redirect.liveSessionId)?.palette,
       resume: {
         sessionId: redirect.liveSessionId,
@@ -358,7 +360,7 @@ function openConversation(
   // Whether it runs in the background (attach, never resume) is asked of
   // the CLI anew: a resume beside a background session starts a copy.
   const deps = { ...launchDepsFor(ctx, runtime, ptyManager), provider };
-  const bypassPermissions = store.getAdapter()?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false;
+  const asks = officeLaunchAsks(store);
   void (provider.refreshLiveSessions?.() ?? Promise.resolve(false))
     .then(() => {
       // The conversation continues as another session (a /clear left it
@@ -371,7 +373,7 @@ function openConversation(
           redirect,
           msg,
           send,
-          bypassPermissions,
+          asks,
           launchDirectoryFor(ctx, msg.directoryPath as string | undefined),
         );
         return;
@@ -383,7 +385,7 @@ function openConversation(
       } = {
         directory: launchDirectoryFor(ctx, resume.directoryPath),
         cwd: resume.directoryPath,
-        asks: { bypassPermissions },
+        asks,
         palette: resume.look?.palette,
         resume: {
           sessionId: resume.sessionId,
@@ -592,6 +594,13 @@ function launchDirectoryFor(
   return directoryAt(directoryPath ?? process.cwd(), hostDirectoriesFor(ctx));
 }
 
+/** The asks every launch from the office carries: the host's Permission mode
+ *  (Settings → Agents), as the CLI takes it (launchAsks.ts). */
+function officeLaunchAsks(store: AgentStateStore): CheckedLaunchAsks {
+  const checked = checkLaunchAsks(claudeProvider, permissionModeOf(store.getAdapter()), {});
+  return checked.ok ? checked.asks : { bypassPermissions: false };
+}
+
 /** What this client's launches and resumes run with. */
 function launchDepsFor(
   ctx: ClientMessageContext,
@@ -650,6 +659,19 @@ export function handleClientMessage(
     return;
   }
 
+  // The Pixel Office MCP's own messages (its consent, its switches, the editing
+  // locks and undo, and the tutorial that runs on it): it says which are its.
+  if (ctx.officeMcp?.handleMessage(msg, ctx.client, (m) => send({ ...m }))) return;
+
+  // The settings messages, shared with the VS Code provider (adapterSettings.ts).
+  // Every office shows (and, for the Permission mode, launches with) what is
+  // stored, so every office hears of a change; a refusal's answer is the sender's.
+  const settingEffects: AdapterSettingEffects = {
+    broadcast: (m) => store.broadcast({ ...m }),
+    reply: (m) => send({ ...m }),
+  };
+  if (handleAdapterSettingMessage(msg, adapter, settingEffects)) return;
+
   switch (msg.type) {
     case 'webviewReady':
       handleWebviewReady(send, ctx);
@@ -658,7 +680,7 @@ export function handleClientMessage(
     case 'launchAgent': {
       // Standalone can launch: the agent runs in a server-side PTY streamed to
       // the browser drawer (a shell running as the operator -- privileged, like
-      // every message past the read-only gate above). Permission posture is a
+      // every message past the read-only gate above). The Permission mode is a
       // persisted per-host setting, never a per-launch field: the client sends
       // only where to launch (no directoryPath = the server cwd).
       if (!runtime || !ctx.ptyManager) break;
@@ -685,7 +707,7 @@ export function handleClientMessage(
       const picked = rosterPick(msg.palette, getPaletteCount());
       const directoryPath = msg.directoryPath as string | undefined;
       const directory = launchDirectoryFor(ctx, directoryPath);
-      const bypassPermissions = adapter?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false;
+      const asks = officeLaunchAsks(store);
       // A roster pick moves to the front of every office's roster, once an
       // agent wears it: a launch that failed (no PTY, no command) records nothing.
       const recordPick = (id: number | null) => {
@@ -710,7 +732,7 @@ export function handleClientMessage(
             const launched = launchStandaloneAgent(launchDepsFor(ctx, runtime, ptyManager), {
               ...prepared.where,
               directory,
-              asks: { bypassPermissions },
+              asks,
               palette: picked,
             });
             if (launched === null) {
@@ -726,7 +748,7 @@ export function handleClientMessage(
       const launched = launchBackgroundAgent(launchDepsFor(ctx, runtime, ctx.ptyManager), {
         directory,
         cwd: directoryPath,
-        asks: { bypassPermissions },
+        asks,
         palette: picked,
         ...(agent !== undefined ? { agent } : {}),
         ...(name !== undefined ? { name } : {}),
@@ -1011,22 +1033,6 @@ export function handleClientMessage(
       }
       break;
 
-    case 'layoutEditing':
-    case 'undoAgentLayoutEdit':
-    case 'layoutPicture':
-    case 'charactersEditing':
-    case 'undoAgentCharacterEdit':
-    case 'officeMcpConsentResponse':
-    case 'setOfficeMcpEnabled':
-    case 'setOfficeMcpReadOnly':
-    case 'startTutorial':
-    case 'skipTutorialQuest':
-    case 'quitTutorial':
-      // The Pixel Office MCP's consent, its switches, the editing lock and undo,
-      // and the tutorial that runs on it.
-      ctx.officeMcp?.handleMessage(msg, ctx.client, (m) => send({ ...m }));
-      break;
-
     case 'saveCharacterProfiles':
       // Shared with the VS Code adapter. A save that lands is broadcast to every office
       // (each draws agents from the profiles); a refused one is answered to this client.
@@ -1086,25 +1092,10 @@ export function handleClientMessage(
       }
       break;
 
-    case 'setSoundEnabled':
-      adapter?.setSetting(KEY_SOUND_ENABLED, msg.enabled);
-      break;
-
-    case 'setLastSeenVersion':
-      adapter?.setSetting(KEY_LAST_SEEN_VERSION, msg.version as string);
-      break;
-
     case 'setShowDirectoryNames':
+      // Fork: Directory names on or off; anything but a boolean is ignored.
       if (typeof msg.enabled !== 'boolean') break;
       adapter?.setSetting(KEY_SHOW_DIRECTORY_NAMES, msg.enabled);
-      break;
-
-    case 'setAlwaysShowLabels':
-      adapter?.setSetting(KEY_ALWAYS_SHOW_LABELS, msg.enabled);
-      break;
-
-    case 'setGhostHeadlessAgents':
-      adapter?.setSetting(KEY_GHOST_HEADLESS_AGENTS, msg.enabled);
       break;
 
     case 'setWatchAllSessions': {
@@ -1136,6 +1127,19 @@ export function handleClientMessage(
       break;
     }
 
+    case 'requestCliSignInStatus':
+    case 'startCliSignIn':
+    case 'submitCliSignInCode':
+      // The Intro's sign-in step. Shared with the VS Code adapter; a sign-in
+      // belongs to the connection that started it, so it needs a connection.
+      if (ctx.client) cliSignIns.handle(msg, ctx.client, (m) => send({ ...m }));
+      break;
+
+    case 'replayIntro':
+      // The Intro's asks again, to this office alone. Shared with the VS Code adapter.
+      replayIntroAsks(hookProviders, ctx.officeMcp, send);
+      break;
+
     case 'hooksConsentResponse': {
       // Fail-closed on the provider exactly like on the choice: an id naming
       // no registered provider writes nothing.
@@ -1149,29 +1153,13 @@ export function handleClientMessage(
       break;
     }
 
-    case 'addExternalAssetDirectory': {
-      const newPath = msg.path as string | undefined;
-      if (!newPath) break;
-      const cfg = readConfig();
-      if (!cfg.externalAssetDirectories.includes(newPath)) {
-        cfg.externalAssetDirectories.push(newPath);
-        writeConfig(cfg);
-      }
-      send({ type: 'externalAssetDirectoriesUpdated', dirs: cfg.externalAssetDirectories });
-      void ctx.onReloadAssets?.(send);
+    case 'addLinkedAsset':
+    case 'importExternalAsset':
+    case 'removeExternalAsset':
+    case 'reloadExternalAssets':
+      // Shared with the VS Code adapter, which brings only its picker.
+      ctx.externalAssets?.handle(msg, send);
       break;
-    }
-
-    case 'removeExternalAssetDirectory': {
-      const removePath = msg.path as string | undefined;
-      if (!removePath) break;
-      const cfg = readConfig();
-      cfg.externalAssetDirectories = cfg.externalAssetDirectories.filter((d) => d !== removePath);
-      writeConfig(cfg);
-      send({ type: 'externalAssetDirectoriesUpdated', dirs: cfg.externalAssetDirectories });
-      void ctx.onReloadAssets?.(send);
-      break;
-    }
 
     case 'saveCardOrder': {
       // Agents' cards and PC shells' cards share the one order.
@@ -1190,30 +1178,9 @@ export function handleClientMessage(
       if (!rawMappings || typeof rawMappings !== 'object') {
         break;
       }
-      const cfg = readConfig();
-      cfg.standalone.areaMappings = rawMappings as Record<string, string[]>;
-      writeConfig(cfg);
+      writeAreaMappings('standalone', rawMappings as Record<string, string[]>);
       // Mappings an agent's edit wrote, changed by hand: its undo no longer applies.
       ctx.officeMcp?.layoutSaved();
-      break;
-    }
-
-    case 'setShowAreas': {
-      const enabled = msg.enabled as boolean;
-      adapter?.setSetting(KEY_SHOW_AREAS, enabled);
-      break;
-    }
-
-    case 'setBypassPermissions': {
-      if (typeof msg.enabled !== 'boolean' || !adapter) break;
-      adapter.setSetting(KEY_BYPASS_PERMISSIONS, msg.enabled);
-      // Every launch reads the persisted posture, so every office must show it:
-      // a second tab still reading "off" would launch with the flag regardless.
-      // Published as read back, so a failed write shows the truth, not the ask.
-      store.broadcast({
-        type: 'bypassPermissionsUpdated',
-        enabled: adapter.getSetting(KEY_BYPASS_PERMISSIONS, false),
-      });
       break;
     }
 
@@ -1231,7 +1198,7 @@ export function handleClientMessage(
       if (stored !== null && adapter) adapter.setSetting(KEY_UPLOAD_DIRECTORY, stored);
       // The field shows the folder as it now stands: the new one resolved, the
       // default after a reset, the old one when the path was refused.
-      send(settingsSnapshot(adapter));
+      send({ ...standaloneSettings(adapter) });
       break;
     }
 
@@ -1299,7 +1266,7 @@ async function applyHooksPreference(
     }
     // Always report the ACTUAL install state — the toggle expresses intent,
     // not outcome (the installer refuses to touch an unparseable file).
-    send({ type: 'hooksStatus', providerId: provider.id, installed });
+    send({ ...hooksStatusMessage(provider, installed) });
   } catch (err) {
     console.error('[Pixel Agents] Applying the hooks preference failed:', err);
   }
@@ -1338,11 +1305,7 @@ function standaloneConsentEffects(
     },
     reportHooksStatus: async () => {
       try {
-        send({
-          type: 'hooksStatus',
-          providerId: provider.id,
-          installed: await provider.areHooksInstalled(),
-        });
+        send({ ...hooksStatusMessage(provider, await provider.areHooksInstalled()) });
       } catch {
         // Never let a status broadcast mask the error already surfaced.
       }
@@ -1390,14 +1353,8 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
   send(characterProfilesLoadedMessage());
   send(recentCharactersMessage());
   if (cache) {
-    send({ type: 'characterSpritesLoaded', characters: cache.characters.characters });
-    if (cache.pets) {
-      send({
-        type: 'petSpritesLoaded',
-        pets: cache.pets.pets,
-        petNames: cache.pets.manifests.map((m) => m.name),
-      });
-    }
+    send({ ...characterSpritesMessage(cache.characters) });
+    if (cache.pets) send({ ...petSpritesMessage(cache.pets) });
     if (cache.floorTiles) {
       send({ type: 'floorTilesLoaded', sprites: cache.floorTiles });
     }
@@ -1407,14 +1364,11 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
     if (cache.carpetTiles) {
       send({ type: 'carpetTilesLoaded', sets: cache.carpetTiles });
     }
-    if (cache.furniture) {
-      send({
-        type: 'furnitureAssetsLoaded',
-        catalog: cache.furniture.catalog,
-        sprites: Object.fromEntries(cache.furniture.sprites),
-      });
-    }
+    if (cache.furniture) send({ ...furnitureAssetsMessage(cache.furniture) });
   }
+  // 2b. The external assets that art came from, privileged offices only: a
+  // view-only office sees the art, never the host's paths.
+  if (ctx.externalAssets && ctx.privileged) send({ ...ctx.externalAssets.message() });
 
   // 3. Layout is sent AFTER existingAgents — see step 7 below. The webview
   // buffers agents from existingAgents and only materializes them on the next
@@ -1424,9 +1378,9 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
 
   // 4. Settings (from adapter, with sensible defaults when adapter is absent)
   const cfg = readConfig();
-  const settings = settingsSnapshot(adapter);
+  const settings = standaloneSettings(adapter);
   const { watchAllSessions, hooksEnabled } = settings;
-  send(settings);
+  send({ ...settings });
 
   // 4a. Actual install state, distinct from the hooksEnabled preference —
   // hooksEnabled defaults true while first-run consent is still pending. The
@@ -1447,7 +1401,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
         return false;
       })
       .then((installed) => {
-        send({ type: 'hooksStatus', providerId: provider.id, installed });
+        send({ ...hooksStatusMessage(provider, installed) });
         // 4a-bis. First-run consent, asked in the app: this connect is the moment the user can be asked, so the ask
         // rides the handshake and consentGate owns every condition (VS Code calls the same function). The record is
         // re-read here rather than taken from startup — another tab may have answered while this one loaded.
@@ -1458,6 +1412,7 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
             hooksEnabled: getHooksEnabled(provider.id),
             consentAnswered: getHooksConsent(provider.id) !== 'unanswered',
             privileged: ctx.privileged === true,
+            returning: returningToOffice(provider),
           },
           provider,
         );
@@ -1611,36 +1566,15 @@ function handleWebviewReady(send: WsSend, ctx: ClientMessageContext): void {
 }
 
 /**
- * The settingsLoaded snapshot: sent on connect, and re-sent to a read-only
- * client whose setting change was refused (refuseReadOnly), so its optimistic
- * toggle snaps back to the truth.
+ * The settingsLoaded snapshot as this surface sends it (adapterSettings.ts):
+ * on connect, and re-sent to a read-only client whose setting change was
+ * refused (refuseReadOnly), so its optimistic toggle snaps back to the truth.
  */
-function settingsSnapshot(adapter: StateAdapter | undefined) {
-  return {
-    type: 'settingsLoaded',
-    soundEnabled: adapter?.getSetting(KEY_SOUND_ENABLED, true) ?? true,
-    lastSeenVersion: adapter?.getSetting(KEY_LAST_SEEN_VERSION, '') ?? '',
+function standaloneSettings(adapter: StateAdapter | undefined) {
+  return settingsSnapshot(adapter, {
     extensionVersion: process.env.PIXEL_AGENTS_VERSION ?? '',
-    watchAllSessions: adapter?.getSetting(KEY_WATCH_ALL_SESSIONS, false) ?? false,
-    alwaysShowLabels: adapter?.getSetting(KEY_ALWAYS_SHOW_LABELS, false) ?? false,
-    ghostHeadlessAgents: adapter?.getSetting(KEY_GHOST_HEADLESS_AGENTS, false) ?? false,
-    // A single boolean carrying the CLAUDE provider's preference until the
-    // Settings UI grows a per-provider list -- its sole webview reader is the
-    // hooks tooltip gate.
-    hooksEnabled: getHooksEnabled(claudeProvider.id),
-    externalAssetDirectories: readConfig().externalAssetDirectories,
-    showAreas: adapter?.getSetting(KEY_SHOW_AREAS, false) ?? false,
-    bypassPermissions: adapter?.getSetting(KEY_BYPASS_PERMISSIONS, false) ?? false,
-    showHostDirectories: adapter?.getSetting(KEY_SHOW_HOST_DIRECTORIES, false) ?? false,
-    showDirectoryNames: adapter?.getSetting(KEY_SHOW_DIRECTORY_NAMES, true) ?? true,
-    uploadDirectory: uploadDirectoryOf(adapter),
-  } as const;
-}
-
-/** Where files sent to a terminal are saved on this host, absolute: the
- *  user's setting, else our own uploads folder (terminal/fileUploads.ts). */
-export function uploadDirectoryOf(adapter: StateAdapter | undefined): string {
-  return resolveUploadDirectory(adapter?.getSetting(KEY_UPLOAD_DIRECTORY, '') ?? '');
+    uploadDirectory: true,
+  });
 }
 
 /** Message types already reported as refused, so a read-only client that keeps
@@ -1671,33 +1605,28 @@ function refuseReadOnly(
       if (!provider) return;
       void provider
         .areHooksInstalled()
-        .then((installed) => send({ type: 'hooksStatus', providerId: provider.id, installed }));
+        .then((installed) => send({ ...hooksStatusMessage(provider, installed) }));
       return;
     }
     case 'setSoundEnabled':
-    case 'setAlwaysShowLabels':
+    case 'setSound':
+    case 'setAgentLabel':
     case 'setGhostHeadlessAgents':
     case 'setWatchAllSessions':
     case 'setShowAreas':
-    case 'setBypassPermissions':
+    case 'setPermissionMode':
     case 'setShowHostDirectories':
     case 'setShowDirectoryNames':
+    case 'setAlwaysShowLabels':
     case 'setUploadDirectory':
-      send(settingsSnapshot(ctx.store.getAdapter()));
-      return;
-    case 'addExternalAssetDirectory':
-    case 'removeExternalAssetDirectory':
-      send({
-        type: 'externalAssetDirectoriesUpdated',
-        dirs: readConfig().externalAssetDirectories,
-      });
+      send({ ...standaloneSettings(ctx.store.getAdapter()) });
       return;
     case 'saveCardOrder':
       // The bar showed the reorder already: put it back.
       send(cardOrderMessage(ctx.store.getAdapter()));
       return;
     case 'saveAreaMappings':
-      send({ type: 'areaMappingsLoaded', mappings: readConfig().standalone.areaMappings ?? {} });
+      send({ type: 'areaMappingsLoaded', mappings: readAreaMappings('standalone') });
       return;
     case 'saveCharacterProfiles':
       // Answered like any refused save, so the editor drops the edit instead of keeping it.

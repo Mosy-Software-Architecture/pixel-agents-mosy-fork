@@ -223,3 +223,25 @@ export const NOT_A_PROMPT_PREFIXES: readonly string[] = [
 /** A user record's `origin.kind` for text Claude Code writes as the user's
  *  but nobody typed: a background task's notice, a peer session's message. */
 export const NOT_A_PROMPT_ORIGINS: readonly string[] = ['task-notification', 'peer'];
+
+/** The folder under `~/.claude` where every running Claude Code keeps a record
+ *  of itself, one `<pid>.json` each (sessionMessaging.ts reads them). */
+export const CLAUDE_SESSION_RECORDS_DIR = 'sessions';
+
+/** The tool a Claude Code session messages another running session with. */
+export const CLAUDE_SEND_MESSAGE_TOOL = 'SendMessage';
+
+/** How SendMessage's address names a session by its inbox socket. */
+export const CLAUDE_SOCKET_ADDRESS_PREFIX = 'uds:';
+
+/** What a sender should know of a message sent with it (the tool's own terms). */
+export const CLAUDE_SEND_MESSAGE_NOTE =
+  "It is left in that session's inbox and read at its next tool round; a session running in " +
+  "another permission mode than yours holds it for its user's approval first. Your ListAgents " +
+  'tool lists the session under that name.';
+
+/** A session name the office passes on as an address: letters, digits, spaces,
+ *  dots, dashes and underscores, at most 64 characters. A session can be
+ *  renamed, and its name reaches other agents inside a tool result, so one
+ *  that could read as more than a name is not passed on. */
+export const CLAUDE_SESSION_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;

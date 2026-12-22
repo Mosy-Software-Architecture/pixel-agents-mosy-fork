@@ -238,8 +238,18 @@ export function idlePrompt(sessionId: string): HookEventPayload {
   };
 }
 
-/** Stop = the agent finished its turn. Normalizes to turnEnd, surfaced as the
- *  "Done" checkmark. */
+/** The agent asks the user a question (AskUserQuestion's PermissionRequest):
+ *  Waiting for input until the answer lands. */
+export function askUserQuestion(sessionId: string): HookEventPayload {
+  return {
+    session_id: sessionId,
+    hook_event_name: 'PermissionRequest',
+    tool_name: 'AskUserQuestion',
+  };
+}
+
+/** Stop = the agent finished its turn. Normalizes to turnEnd (no awaitingInput),
+ *  surfaced as the "Done" label (vs askUserQuestion's "Waiting for input"). */
 export function stop(sessionId: string): HookEventPayload {
   return {
     session_id: sessionId,

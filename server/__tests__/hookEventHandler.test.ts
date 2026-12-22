@@ -216,6 +216,37 @@ describe('HookEventHandler', () => {
     expect(msg?.awaitingInput).toBe(false);
   });
 
+  it('a question is Waiting for input, not a permission request, until its answer', () => {
+    const agent = createTestAgent({ id: 1 });
+    agents.set(1, agent);
+    handler.registerAgent('sess-1', 1);
+    const send = (event: { hook_event_name: string; [key: string]: unknown }) =>
+      handler.handleEvent('claude', { session_id: 'sess-1', ...event });
+
+    send({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'AskUserQuestion',
+      tool_input: {},
+      tool_use_id: 'toolu_Q',
+    });
+    send({ hook_event_name: 'PermissionRequest', tool_name: 'AskUserQuestion', tool_input: {} });
+    // Its notification names no tool: the same question, not a second request.
+    send({ hook_event_name: 'Notification', notification_type: 'permission_prompt' });
+
+    expect(agent.turnStatus).toBe('waiting for input');
+    expect(agent.permissionSent).toBe(false);
+    expect(mockWebview.messages.some((m) => m.type === 'agentToolPermission')).toBe(false);
+    const waiting = mockWebview.messages.filter(
+      (m) => m.type === 'agentStatus' && m.status === 'waiting',
+    );
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0].awaitingInput).toBe(true);
+
+    send({ hook_event_name: 'PostToolUse', tool_use_id: 'toolu_Q' });
+    expect(agent.turnStatus).toBe('active');
+    expect(agent.awaitingAnswer).toBe(false);
+  });
+
   it('Notification idle_prompt after a Stop changes nothing (no second ring)', () => {
     const agent = createTestAgent({ id: 1 });
     agents.set(1, agent);
@@ -821,6 +852,41 @@ describe('HookEventHandler', () => {
     const doneMsg = mockWebview.messages.find((m) => m.type === 'agentToolDone');
     expect(doneMsg).toBeTruthy();
     expect(doneMsg?.toolId).toBe('hook-456');
+    expect(agent.currentHookToolId).toBeUndefined();
+  });
+
+  it('parallel tool calls each end their own row, so a later permission flags none of them', () => {
+    const agent = createTestAgent({ id: 1 });
+    agents.set(1, agent);
+    handler.registerAgent('sess-1', 1);
+    const pre = (id: string) =>
+      handler.handleEvent('claude', {
+        hook_event_name: 'PreToolUse',
+        session_id: 'sess-1',
+        tool_name: 'Bash',
+        tool_input: { command: 'true' },
+        tool_use_id: id,
+      });
+    const post = (id: string) =>
+      handler.handleEvent('claude', {
+        hook_event_name: 'PostToolUse',
+        session_id: 'sess-1',
+        tool_use_id: id,
+      });
+
+    pre('toolu_A');
+    pre('toolu_B');
+    post('toolu_A');
+    post('toolu_B');
+
+    const started = mockWebview.messages
+      .filter((m) => m.type === 'agentToolStart')
+      .map((m) => m.toolId);
+    const done = mockWebview.messages
+      .filter((m) => m.type === 'agentToolDone')
+      .map((m) => m.toolId);
+    expect(started).toEqual(['hook-toolu_A', 'hook-toolu_B']);
+    expect(done.sort()).toEqual(['hook-toolu_A', 'hook-toolu_B']);
     expect(agent.currentHookToolId).toBeUndefined();
   });
 

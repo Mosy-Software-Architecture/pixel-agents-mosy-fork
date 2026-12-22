@@ -1,5 +1,7 @@
 // ── JSONL File Watching ─────────────────────────────────────
 export const JSONL_POLL_INTERVAL_MS = 1000;
+/** Polls (1 s each) of a launch's missing transcript before a terminal /resume is looked for. */
+export const RESUME_FALLBACK_POLLS = 10;
 export const FILE_WATCHER_POLL_INTERVAL_MS = 500;
 export const PROJECT_SCAN_INTERVAL_MS = 1000;
 
@@ -132,6 +134,10 @@ export const HOOK_EVENT_BUFFER_MS = 5_000;
  *  the agent is cleaned up instead of staying as a zombie with pendingClear forever. */
 export const SESSION_END_GRACE_MS = 2000;
 export const MAX_HOOK_BODY_SIZE = 65_536; // 64KB
+/** How long a browser keeps a Vite bundle (its name carries its content's hash). */
+export const STATIC_HASHED_MAX_AGE_SECONDS = 31_536_000; // a year
+/** How long a browser keeps the font, whose name does not change with its content. */
+export const STATIC_FONT_MAX_AGE_SECONDS = 2_592_000; // 30 days
 
 // ── Standalone Embedded Terminal ────────────────────────────
 /** PTY module ids tried in order by the loader. @lydell/node-pty ships prebuilt
@@ -199,6 +205,12 @@ export const UPLOAD_FALLBACK_FILE_NAME = 'file';
 /** Looking for a sent file's original on this machine (terminal/localFile.ts):
  *  how long the check may take before it is given up. */
 export const LOCAL_FILE_SEARCH_TIMEOUT_MS = 2_000;
+/** Asking the OS which folder a terminal's process is in (terminal/terminalPaths.ts):
+ *  how long the answer may take before relative paths go without it. */
+export const PROCESS_CWD_LOOKUP_TIMEOUT_MS = 1_000;
+/** Checking which printed paths exist (terminal/terminalPaths.ts): how long
+ *  the disk may take before none of them counts as there. */
+export const PATH_EXISTS_TIMEOUT_MS = 2_000;
 /** A file system and a browser round a modification time differently: this
  *  far apart still counts as the same moment. */
 export const LOCAL_FILE_MTIME_TOLERANCE_MS = 1_000;
@@ -248,6 +260,25 @@ export const LAYOUT_FILE_NAME = 'layout.json';
 export const JSON_FILE_POLL_INTERVAL_MS = 2000;
 export const LAYOUT_REVISION_KEY = 'layoutRevision';
 export const CONFIG_FILE_NAME = 'config.json';
+
+// ── External assets ─────────────────────────────────────────
+/** Hex characters of an external asset's id (a hash of its origin and path). */
+export const EXTERNAL_ASSET_ID_HASH_CHARS = 12;
+/** The office's own copies of imported assets, one folder each, under the
+ *  persistence dir. Only the office writes here. */
+export const IMPORTED_ASSETS_DIRECTORY_NAME = 'imported-assets';
+/** An import is received and checked in a folder of this prefix inside the
+ *  imported-assets folder (so moving it into place is one rename), and an
+ *  import being replaced is set aside under the other while the new one moves in. */
+export const IMPORT_STAGING_PREFIX = '.incoming-';
+export const IMPORT_REPLACED_PREFIX = '.replaced-';
+/** The longest name an imported asset's folder gets. */
+export const IMPORTED_ASSET_NAME_MAX_LENGTH = 64;
+/** The most bytes an import's list of files may take, before its files. */
+export const EXTERNAL_ASSET_IMPORT_MAX_LIST_BYTES = 1024 * 1024;
+/** The longest relative path, and path segment, a file of an import may have. */
+export const EXTERNAL_ASSET_IMPORT_MAX_PATH_LENGTH = 1024;
+export const EXTERNAL_ASSET_IMPORT_MAX_SEGMENT_LENGTH = 255;
 
 // ── Usage bars (plan rate limits) ───────────────────────────
 /** The last usage report per provider, in the persistence dir (shared by both surfaces). */
@@ -303,6 +334,10 @@ export const TICKETS_AGENTS_COALESCE_MS = 500;
 export const TICKETS_SESSIONS_CHECK_MS = 5_000;
 /** At most this many characters of `ticketStrip.userLabel` are kept. */
 export const TICKET_STRIP_USER_LABEL_MAX = 40;
+/** A window that has reset and is missing from this many reports in a row is no longer part of the plan
+ *  (it is dropped, and its bar with it). One report without it is not enough: the CLI drops a window as it
+ *  resets and reports it again with the next reply. */
+export const USAGE_WINDOW_GONE_AFTER_REPORTS = 3;
 
 // ── Avatar Customization ────────────────────────────────────
 /** The character profiles agents are drawn from, in the persistence dir (shared by both surfaces). */
@@ -494,12 +529,9 @@ export const OFFICE_MCP_CONFIG_DIR = 'mcp';
 export const OFFICE_MCP_MAX_BODY_SIZE = 1_048_576; // 1MB
 /** Bytes of randomness in an agent's MCP token. */
 export const OFFICE_MCP_TOKEN_BYTES = 32;
-/** What a changing tool answers while the MCP is read-only. */
-export const OFFICE_MCP_READ_ONLY_REASON =
-  'The Pixel Office MCP is read-only in Pixel Agents settings: listing and reading work, changes are refused. Ask the user to turn read-only off in Settings if this change is needed.';
 
 // ── Messages (read_agent_terminal / send_message) ───────────
-/** A Message's gist (shown in the sender's speech bubble) is at most this long. */
+/** A Message's gist, all its dialog in the office shows of it, is at most this long. */
 export const MESSAGE_GIST_MAX_LENGTH = 80;
 /** Wait between a Message's text and the Enter that submits it. Claude Code's
  *  TUI takes an Enter arriving with (or right on the heels of) a paste as
@@ -511,6 +543,16 @@ export const MESSAGE_SCREEN_TOKEN_LENGTH = 16;
 /** Wait between a Message's keys: each key is its own write, as a person's
  *  keypresses are — a TUI may read one chunk of several keys as one input. */
 export const MESSAGE_KEY_DELAY_MS = 50;
+
+// ── Auto-resume (server/src/autoResume.ts) ─────────────────
+/** How long an agent whose response stream broke midway stays quiet before
+ *  the office types `continue` into its terminal. */
+export const AUTO_RESUME_DELAY_MS = 30_000;
+/** Auto-resumes in a row per agent before the office leaves it to the user
+ *  (a turn that ends normally starts the count again). */
+export const AUTO_RESUME_MAX_IN_A_ROW = 3;
+/** What the office types to resume it. */
+export const AUTO_RESUME_TEXT = 'continue';
 
 // ── Visits (server/src/visits.ts) ────────────────────────────
 /** A visit without `stay` is over once its character has walked there and
@@ -558,3 +600,17 @@ export const MAX_DIRECTORY_OPS = 20;
 export const CHARACTER_ROSTER_HINT_MAX = 30;
 /** Where the build puts the wardrobe art, under dist/ (esbuild.js copyWardrobeArt). */
 export const WARDROBE_ART_DIST_DIR = 'assets/wardrobe';
+
+// ── The CLI's trust question (--trust-directories) ───────────
+/** How often a launched agent's screen is read for the question. */
+export const TRUST_PROMPT_POLL_MS = 500;
+/** How long after a launch it is looked for: it is the first thing a session shows, or it never comes. */
+export const TRUST_PROMPT_WATCH_MS = 30_000;
+
+// ── CLI sign-in (the Intro's sign-in step) ───────────────────
+/** How long asking a CLI whether it is signed in may take. */
+export const CLI_SIGN_IN_STATUS_TIMEOUT_MS = 10_000;
+/** How long a sign-in may stay open before it is ended: the user left the page, or the Intro. */
+export const CLI_SIGN_IN_TIMEOUT_MS = 15 * 60_000;
+/** The longest code a sign-in page hands back that is passed on to the CLI. */
+export const CLI_SIGN_IN_CODE_MAX_LENGTH = 1024;

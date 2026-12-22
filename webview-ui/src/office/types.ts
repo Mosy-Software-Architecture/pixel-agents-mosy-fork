@@ -18,7 +18,6 @@ export type {
   Seat,
 } from '../../../core/src/layout/types.js';
 export { Direction, TileType } from '../../../core/src/layout/types.js';
-import type { FurnitureInteractive } from '../../../core/src/furniture/interactive.js';
 import type { Direction } from '../../../core/src/layout/types.js';
 import type { AgentWorktree } from '../../../core/src/messages.js';
 
@@ -76,28 +75,6 @@ export const EditTool = {
 } as const;
 export type EditTool = (typeof EditTool)[keyof typeof EditTool];
 
-export interface FurnitureCatalogEntry {
-  type: string; // asset ID from furniture manifest
-  label: string;
-  footprintW: number;
-  footprintH: number;
-  sprite: SpriteData;
-  isDesk: boolean;
-  category?: string;
-  /** Orientation from rotation group: 'front' | 'back' | 'left' | 'right' */
-  orientation?: string;
-  /** Whether this item can be placed on top of desk/table surfaces */
-  canPlaceOnSurfaces?: boolean;
-  /** Number of tile rows from the top of the footprint that are "background" (allow placement, still block walking). Default 0. */
-  backgroundTiles?: number;
-  /** Whether this item can be placed on wall tiles */
-  canPlaceOnWalls?: boolean;
-  /** Whether this is a side-oriented asset that produces a mirrored "left" variant */
-  mirrorSide?: boolean;
-  /** How the furniture takes part in the office (core's furniture/interactive.ts); absent = plain furniture. */
-  interactive?: FurnitureInteractive;
-}
-
 /** A blink clock (office/engine/blink.ts drives it). */
 export interface Blinker {
   /** Seconds until the eyes next shut. */
@@ -120,6 +97,10 @@ export interface VisitStop {
   say?: string;
   /** Working there (a Buildout's builder): typing, standing, while arrived. */
   work?: boolean;
+  /** Called once the character stands there (a Message show: its dialog opens). */
+  onArrive?: () => void;
+  /** Stay on after the linger while this holds (a Message show: while its dialog shows). */
+  holdWhile?: () => boolean;
 }
 
 /** What a character does once its visit's last stop is over: wander as usual,
@@ -222,6 +203,10 @@ export interface Character extends Blinker {
   matrixEffectTimer: number;
   /** Per-column random seeds (16 values) for staggered rain timing */
   matrixEffectSeeds: number[];
+  /** Not here yet: an agent another one launched, waiting for its launcher to
+   *  reach its seat (OfficeState.holdSpawn). Not drawn, labelled or hit, its
+   *  spawn effect held at its start until `releaseSpawn`. */
+  spawnHeld?: boolean;
   /** Directory name — the agent's origin label (only set for multi-root workspaces) */
   directoryName?: string;
   /** The Worktree the agent runs in (its label and card show the branch);

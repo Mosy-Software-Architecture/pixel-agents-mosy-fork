@@ -1,12 +1,12 @@
 import type { ColorValue } from './components/ui/types.js';
 import { OfficeState } from './office/engine/officeState.js';
-import { isGhostHeadlessAgentsEnabled } from './office/engine/renderer.js';
 import { carpetJunctionCase } from './office/sprites/carpetTiles.js';
+import { officeSettings } from './settings/settingsStore.js';
 
 declare global {
   interface Window {
     __pixelAgentsTestHooks?: {
-      playedSounds?: Array<{ kind: string; at: number }>;
+      playedSounds?: Array<{ kind: string; moment?: string; at: number }>;
       getCharacters?: () => Array<{
         id: number;
         matrixEffect: 'spawn' | 'despawn' | null;
@@ -15,6 +15,8 @@ declare global {
         waitingAwaitingInput?: boolean;
         isHeadless?: boolean;
         isGreeter?: boolean;
+        /** Not drawn yet: waiting for the agent that launched it to arrive. */
+        spawnHeld?: boolean;
         /** The character profile it wears, and which copy of it (0 = the first). */
         palette: number;
         repeat: number;
@@ -164,6 +166,7 @@ export function installTestHooks(officeStateRef: { current: OfficeState | null }
       waitingAwaitingInput: ch.waitingAwaitingInput,
       isHeadless: ch.isHeadless,
       isGreeter: ch.isGreeter,
+      spawnHeld: ch.spawnHeld,
       palette: ch.palette,
       repeat: ch.repeat,
       col: ch.tileCol,
@@ -171,9 +174,10 @@ export function installTestHooks(officeStateRef: { current: OfficeState | null }
     }));
   };
 
-  // The ghost setting lives in the renderer module (read every rAF frame), not
-  // in OfficeState, so e2e reads it from there to assert what is actually drawn.
-  hooks.getGhostHeadlessAgents = () => isGhostHeadlessAgentsEnabled();
+  // The ghost setting lives in the settings store (the renderer reads it every
+  // rAF frame), not in OfficeState, so e2e reads it from there to assert what
+  // is actually drawn.
+  hooks.getGhostHeadlessAgents = () => officeSettings().ghostHeadlessAgents;
 
   hooks.getCameraFollowId = () => officeStateRef.current?.cameraFollowId ?? null;
   hooks.getCameraPieceUid = () => officeStateRef.current?.cameraPieceUid ?? null;

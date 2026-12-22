@@ -33,12 +33,12 @@ function floorLayout(): Json {
   };
 }
 
-/** Turn the office's Skip Permissions on, as Settings does, and wait for it. */
+/** Choose the office's Permission mode skip, as Settings does, and wait for it. */
 async function skipPermissions(h: ReturnType<typeof useStandaloneOffice>): Promise<void> {
-  h.send({ type: 'setBypassPermissions', enabled: true });
+  h.send({ type: 'setPermissionMode', mode: 'skip' });
   await waitFor(
-    () => h.received.find((m) => m.type === 'bypassPermissionsUpdated' && m.enabled === true),
-    'Skip Permissions to be on',
+    () => h.received.find((m) => m.type === 'permissionModeUpdated' && m.mode === 'skip'),
+    'the Permission mode to be skip',
   );
 }
 
@@ -95,10 +95,10 @@ describe('the tutorial (composed server, the Guide in a PTY)', () => {
 
     await h.answer('allow');
     const offered = await waitFor(() => latest()?.available === true && latest(), 'the offer');
-    expect(offered.headline).toBe('Want Byte to show you around?');
+    expect(offered.headline).toBe('Want me to show you around?');
     expect(offered.disclosure).toMatch(/real Claude Code session in proj/);
     expect(offered.disclosure).toMatch(/Claude plan/);
-    expect(offered.disclosure).toMatch(/^Byte takes a desk/);
+    expect(offered.disclosure).toMatch(/^I'll take a desk/);
   });
 
   it('refuses to start before the MCP is granted, launching nothing', async () => {
@@ -120,13 +120,12 @@ describe('the tutorial (composed server, the Guide in a PTY)', () => {
     expect(args[args.indexOf('--model') + 1]).toBe('opus');
     expect(args).not.toContain('--dangerously-skip-permissions');
     const tools = args.indexOf('--allowedTools');
-    expect(args.slice(tools + 1, tools + 7)).toEqual([
+    expect(args.slice(tools + 1, tools + 6)).toEqual([
       'mcp__pixel-office__tutorial',
       'mcp__pixel-office__get_feature_guide',
       'mcp__pixel-office__list_agents',
       'mcp__pixel-office__get_layout',
       'mcp__pixel-office__list_catalog',
-      'mcp__pixel-office__picture_layout',
     ]);
     expect(args.slice(-2)).toEqual(['--', tutorialFirstMessage(claudeProvider.skills)]);
     expect(tutorialFirstMessage(claudeProvider.skills)).toBe('/pixel-agents:onboarding');
@@ -150,12 +149,44 @@ describe('the tutorial (composed server, the Guide in a PTY)', () => {
     expect(run.finished).toBe(false);
   });
 
-  it("launches the Guide in auto mode, never skipping prompts, while the office's Skip Permissions is on", async () => {
-    await skipPermissions(h);
-    const { start } = await startGuide();
-    expect(start.args[start.args.indexOf('--permission-mode') + 1]).toBe('auto');
-    expect(start.args).not.toContain('--dangerously-skip-permissions');
+  it('stays available whatever the tool groups, and pre-approves the Guide only the reading tools that are on', async () => {
+    await h.answer('allow');
+    await h.setToolGroup('all', 'off');
+    await h.setToolGroup('layout', 'readOnly');
+    const { start, client } = await startGuide();
+    const args = start.args;
+    const tools = args.indexOf('--allowedTools');
+    expect(args.slice(tools + 1, tools + 5)).toEqual([
+      'mcp__pixel-office__tutorial',
+      'mcp__pixel-office__get_layout',
+      'mcp__pixel-office__list_catalog',
+      'mcp__pixel-office__picture_layout',
+    ]);
+    expect(args[tools + 5]).toBe('--');
+    // And the Guide is offered exactly what the user set, plus its own tool.
+    expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+      'get_layout',
+      'list_catalog',
+      'picture_layout',
+      'tutorial',
+    ]);
   });
+
+  for (const mode of ['ask', 'auto', 'skip'] as const) {
+    it(`launches the Guide in auto mode, never skipping prompts, while the office's Permission mode is ${mode}`, async () => {
+      if (mode === 'skip') await skipPermissions(h);
+      else if (mode === 'auto') {
+        h.send({ type: 'setPermissionMode', mode });
+        await waitFor(
+          () => h.received.find((m) => m.type === 'permissionModeUpdated' && m.mode === mode),
+          'the Permission mode to be auto',
+        );
+      }
+      const { start } = await startGuide();
+      expect(start.args[start.args.indexOf('--permission-mode') + 1]).toBe('auto');
+      expect(start.args).not.toContain('--dangerously-skip-permissions');
+    });
+  }
 
   it('a second start while one runs is refused', async () => {
     await startGuide();
@@ -218,10 +249,8 @@ describe('the tutorial (composed server, the Guide in a PTY)', () => {
       saveId: 'rename',
     });
     await waitFor(
-      () =>
-        /Zed takes a desk/.test(String(latest()?.disclosure)) &&
-        latest()?.headline === 'Want Zed to show you around?',
-      'the renamed offer',
+      () => h.received.some((m) => m.type === 'characterProfilesLoaded' && m.saveId === 'rename'),
+      'the rename to be saved',
     );
     const { client } = await startGuide();
     const withBrief = await h.callJson(client, 'tutorial', { brief: true });
@@ -331,7 +360,7 @@ describe('the tutorial with a CLI that declares no auto permission mode', () => 
     provider: { ...claudeProvider, autoPermissionMode: undefined },
   });
 
-  it("launches the Guide in the CLI's default mode, never skipping prompts, while the office's Skip Permissions is on", async () => {
+  it("launches the Guide in the CLI's ask mode, never skipping prompts, while the office's Permission mode is skip", async () => {
     await skipPermissions(h);
     await h.answer('allow');
     await waitFor(
@@ -342,6 +371,6 @@ describe('the tutorial with a CLI that declares no auto permission mode', () => 
     h.send({ type: 'startTutorial', palette: 0 });
     const start = await waitFor(() => h.starts()[before], "the Guide's CLI to start");
     expect(start.args).not.toContain('--dangerously-skip-permissions');
-    expect(start.args).not.toContain('--permission-mode');
+    expect(start.args[start.args.indexOf('--permission-mode') + 1]).toBe('default');
   });
 });

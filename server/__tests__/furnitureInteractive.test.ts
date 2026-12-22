@@ -23,13 +23,25 @@ import {
   stateVariantOf,
 } from '../../core/src/layout/index.js';
 import { loadFurnitureAssets } from '../src/assetLoader.js';
-import { loadAllFurniture } from '../src/assetReload.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 const ASSETS_ROOT = path.resolve(__dirname, '../../webview-ui/public');
 const ON_OFF = new Set(['on', 'off']);
 
-const FREE: PieceFacts = { agentAtWork: null, panelInUse: null, places: [], readOnly: false };
-const AGENT: PieceFacts = { ...FREE, agentAtWork: { id: 7, name: 'Ada' } };
+const FREE: PieceFacts = {
+  agentAtWork: null,
+  agentSeated: null,
+  panelInUse: null,
+  places: [],
+  readOnly: false,
+};
+const AGENT: PieceFacts = {
+  ...FREE,
+  agentAtWork: { id: 7, name: 'Ada' },
+  agentSeated: { id: 7, name: 'Ada' },
+};
+/** Ada's desk, Ada idle between turns. */
+const SEATED: PieceFacts = { ...FREE, agentSeated: { id: 7, name: 'Ada' } };
 const SHELL: PieceFacts = { ...FREE, panelInUse: { name: 'pixel-agents' } };
 const BOTH: PieceFacts = { ...AGENT, panelInUse: { name: 'pixel-agents' } };
 
@@ -39,7 +51,7 @@ const PC_LIKE: FurnitureInteractive = {
     name: 'PC',
     lines: [
       { when: ['panelInUse'], text: 'Shell in {panel}' },
-      { when: ['agentWorking'], text: '{agent} works here' },
+      { when: ['agentSeated'], text: '{agent} works here' },
       { when: ['free'], text: 'Free' },
     ],
   },
@@ -101,7 +113,7 @@ describe('parseInteractive: the one validator', () => {
     ['states that are not a list', { states: { state: 'on', when: 'free' } }],
     ['an unknown placeholder', { label: { name: 'PC', lines: [{ when: 'free', text: '{who}' }] } }],
     [
-      '{agent} on a line not shown on agentWorking alone',
+      '{agent} on a line not shown on agentWorking / agentSeated alone',
       { label: { name: 'PC', lines: [{ when: ['agentWorking', 'free'], text: '{agent}' }] } },
     ],
     [
@@ -184,6 +196,9 @@ describe('pieceView: the one rules function', () => {
     expect(pieceView(PC_LIKE, FREE).label).toEqual({ name: 'PC', line: 'Free' });
     expect(pieceView(PC_LIKE, AGENT).label).toEqual({ name: 'PC', line: 'Ada works here' });
     expect(pieceView(PC_LIKE, SHELL).label).toEqual({ name: 'PC', line: 'Shell in pixel-agents' });
+    // Ada's desk while she is idle: hers, not free, and off.
+    expect(pieceView(PC_LIKE, SEATED).label).toEqual({ name: 'PC', line: 'Ada works here' });
+    expect(pieceView(PC_LIKE, SEATED).state).toBeNull();
     // An agent at work AND a live shell: one line, the first that holds.
     expect(pieceView(PC_LIKE, BOTH).label).toEqual({ name: 'PC', line: 'Shell in pixel-agents' });
     const agentFirst: FurnitureInteractive = {
@@ -299,7 +314,7 @@ describe('furniture from an external asset directory', () => {
   const warn = vi.spyOn(console, 'warn');
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
     warn.mockClear();
   });
 
@@ -333,15 +348,13 @@ describe('furniture from an external asset directory', () => {
   }
 
   it('goes through the same validation: a valid block is carried', async () => {
-    const loaded = await loadAllFurniture(ASSETS_ROOT, [
-      furnitureFolder({ label: { name: 'Lamp' } }),
-    ]);
+    const loaded = await loadFurnitureAssets(furnitureFolder({ label: { name: 'Lamp' } }));
     const lamp = loaded?.catalog.find((a) => a.id === 'LAMP');
     expect(lamp?.interactive).toEqual({ label: { name: 'Lamp' } });
   });
 
   it('loads as plain furniture with a logged warning when its block is malformed', async () => {
-    const loaded = await loadAllFurniture(ASSETS_ROOT, [furnitureFolder({ agentUse: 'bed' })]);
+    const loaded = await loadFurnitureAssets(furnitureFolder({ agentUse: 'bed' }));
     const lamp = loaded?.catalog.find((a) => a.id === 'LAMP');
     expect(lamp).toBeDefined();
     expect(lamp).not.toHaveProperty('interactive');

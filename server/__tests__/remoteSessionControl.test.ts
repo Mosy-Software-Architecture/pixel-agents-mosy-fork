@@ -13,6 +13,7 @@ import {
   stopRemoteSession,
 } from '../src/remoteSessionControl.js';
 import type { RemoteRunner } from '../src/terminal/remoteLaunch.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * A remote host's sessions handled as the laptop's (MOS-1170): the skull's
@@ -134,7 +135,7 @@ describe.skipIf(process.platform === 'win32')('the mark script in a real shell',
         output: `mark ${SID} --by office --no-title`,
       });
     } finally {
-      fs.rmSync(home, { recursive: true, force: true });
+      removeTempDir(home);
     }
   });
 });

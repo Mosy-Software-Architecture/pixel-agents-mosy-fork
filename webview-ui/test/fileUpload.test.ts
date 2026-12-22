@@ -1,9 +1,10 @@
 /** Sending files to a terminal: the upload's address and what gets pasted. */
 import { expect, test } from 'vitest';
 
+import { isLoopbackHostname } from '../src/loopbackHostname.js';
 import {
   dragCarriesFiles,
-  isLoopbackHostname,
+  pasteCarriesFiles,
   pathsToPaste,
   pathTextOf,
   terminalFileLocateUrl,
@@ -60,4 +61,18 @@ test("a file route's answer gives its path text, or nothing", () => {
   expect(pathTextOf({ text: '' })).toBeNull();
   expect(pathTextOf({ text: 7 })).toBeNull();
   expect(pathTextOf(null)).toBeNull();
+});
+
+test("a paste is one of files unless the clipboard holds a document's text beside them", () => {
+  // A screenshot; files copied in Explorer.
+  expect(pasteCarriesFiles(['Files'], 1)).toBe(true);
+  // A file copied in Finder also carries its name as text.
+  expect(pasteCarriesFiles(['text/plain', 'Files'], 1)).toBe(true);
+  // An image copied off a web page carries its markup.
+  expect(pasteCarriesFiles(['text/html', 'Files'], 1)).toBe(true);
+  // Cells copied from a spreadsheet: text, markup and a picture of them.
+  expect(pasteCarriesFiles(['text/plain', 'text/html', 'Files'], 1)).toBe(false);
+  // Plain text, and a type list that names files where none came.
+  expect(pasteCarriesFiles(['text/plain'], 0)).toBe(false);
+  expect(pasteCarriesFiles(['Files'], 0)).toBe(false);
 });

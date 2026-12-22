@@ -18,6 +18,7 @@
  */
 
 import type { ServerMessage, TutorialStatus } from '../../../core/src/messages.js';
+import type { PermissionMode } from '../../../core/src/permissionMode.js';
 import type { SkillPackaging } from '../../../core/src/provider.js';
 import { questById, type TutorialQuestId } from '../../../core/src/tutorial/quests.js';
 import type { AgentStateStore } from '../agentStateStore.js';
@@ -26,7 +27,6 @@ import type { AgentLaunchOutcome } from '../mcp/officeOperations.js';
 import { writeOnboardingPlugin } from './onboardingPlugin.js';
 import {
   TUTORIAL_NICKNAME,
-  TUTORIAL_PREAPPROVED_TOOLS,
   tutorialBrief,
   tutorialDisclosure,
   tutorialFirstMessage,
@@ -54,6 +54,13 @@ export interface TutorialLaunch {
   /** A plugin directory for this session alone, holding the onboarding skill,
    *  where the CLI packages skills. */
   pluginDir?: string;
+  /** The Permission mode it runs in, whatever the office's (the tutorial's
+   *  choice, not held to the setting): auto, as the provider maps it. Never
+   *  skip, and the type carries that promise on both surfaces. */
+  permissionMode: Exclude<PermissionMode, 'skip'>;
+  /** The model it runs on, whatever the user's default (the CLI's most
+   *  capable), when the provider names one. */
+  model?: string;
 }
 
 /** What a surface brings so its office can run the tutorial. */
@@ -79,6 +86,10 @@ export interface TutorialDeps {
   mcpGranted(): boolean;
   /** The MCP access the Guide's launch is given. */
   mcp: AgentMcpAccess;
+  /** The Pixel Office MCP tools the Guide may call without a permission
+   *  prompt, as the tool groups stand at its launch: the reading tools among
+   *  TUTORIAL_PREAPPROVED_TOOLS that are on (`tutorial` always is). */
+  preapprovedTools(): readonly string[];
   /** The office's facts its server quests are judged on (tutorialSightings.ts). */
   readFacts(): TutorialFacts;
   /** The Guide's name: the character `palette` names, else the greeter's. */
@@ -86,6 +97,8 @@ export interface TutorialDeps {
   /** How the Guide's CLI packages skills, or absent where it has none: the
    *  Guide is then sent to the `tutorial` tool's brief. */
   skills?: SkillPackaging;
+  /** The model the Guide runs on (the provider's most capable), if it names one. */
+  model?: string;
   /** What the user did for a quest that is done: the office's facts now seen
    *  against the run's start (the new characters, Directories, agents, or what
    *  changed in the layout), told to the Guide alone. */
@@ -134,8 +147,6 @@ export class Tutorial {
   /** The facts each done quest was seen against (the baseline as it stood
    *  then: the layout's moves with agents' edits later). */
   private doneFrom = new Map<TutorialQuestId, TutorialFacts>();
-  /** The Guide's name the last offer gave. */
-  private offeredName = '';
   private readonly detach: () => void;
 
   constructor(private readonly deps: TutorialDeps) {
@@ -164,15 +175,14 @@ export class Tutorial {
 
   statusMessage(): TutorialStatus {
     const where = this.deps.surface?.where();
-    this.offeredName = this.deps.guideName();
     const reason = this.unavailableReason(where);
     const run = this.progress;
     return {
       type: 'tutorialStatus',
       available: reason === null,
       ...(reason !== null ? { unavailableReason: reason } : {}),
-      headline: tutorialHeadline(this.deps.guideName()),
-      disclosure: tutorialDisclosure(this.deps.guideName(), where?.ok ? where.directoryName : null),
+      headline: tutorialHeadline(),
+      disclosure: tutorialDisclosure(where?.ok ? where.directoryName : null),
       ...(run
         ? {
             run: {
@@ -250,9 +260,12 @@ export class Tutorial {
           seatId,
           firstMessage: tutorialFirstMessage(this.deps.skills),
           nickname: TUTORIAL_NICKNAME,
-          preapprovedTools: TUTORIAL_PREAPPROVED_TOOLS,
+          preapprovedTools: this.deps.preapprovedTools(),
           // The onboarding skill, written for this launch (as `name`).
           pluginDir: this.deps.skills ? writeOnboardingPlugin(this.deps.skills, name) : undefined,
+          // Safe actions go through, risky ones still ask (the ask says so).
+          permissionMode: 'auto',
+          model: this.deps.model,
         },
         this.deps.mcp,
       );
@@ -291,7 +304,7 @@ export class Tutorial {
     if (!run) {
       return {
         running: false,
-        note: 'No tutorial is running. The user starts one from the Intro or Settings → Play the tutorial.',
+        note: 'No tutorial is running. The user starts one from the Intro or Settings → Help → Replay the Tutorial.',
       };
     }
     const you = run.agentId === caller;
@@ -364,12 +377,6 @@ export class Tutorial {
 
   /** A broadcast the offer or the quests may hang on. */
   private heard(message: Record<string, unknown>): void {
-    // The offer names the greeter's character: a renamed one is re-offered.
-    if (message.type === 'characterProfilesLoaded' && !this.progress) {
-      const name = this.deps.guideName();
-      if (name !== this.offeredName) this.broadcastStatus();
-      return;
-    }
     if (!this.progress || !this.baseline) return;
     if (message.type === 'layoutLoaded') {
       // An agent's edit or an undo moved the layout: not the user's change.

@@ -46,19 +46,24 @@ export type ServerMessage =
   | CarpetTilesLoaded
   | OfficeAccess
   | SettingsLoaded
-  | BypassPermissionsUpdated
+  | SoundUpdated
+  | PermissionModeUpdated
+  | AgentLabelUpdated
   | HooksStatus
   | HooksConsentRequest
   | OfficeMcpConsentRequest
   | OfficeMcpStatus
   | TutorialStatus
   | TutorialRejected
+  | CliSignInStatus
   | UsageBridgeStatus
   | UsageLimits
   | CliUsage
   | GoalsLoaded
   | TicketsLoaded
-  | ExternalAssetDirectoriesUpdated
+  | ExternalAssetsLoaded
+  | ExternalAssetRejected
+  | ExternalAssetImportCollision
   | AreaMappingsLoaded
   | CardOrderLoaded
   | DirectoriesLoaded
@@ -104,15 +109,21 @@ export type ClientMessage =
   | CharactersEditing
   | UndoAgentCharacterEdit
   | SetSoundEnabled
+  | SetSound
   | SetLastSeenVersion
-  | SetAlwaysShowLabels
+  | SetAgentLabel
   | SetGhostHeadlessAgents
   | SetHooksEnabled
   | HooksConsentResponse
   | SetUsageBridgeEnabled
+  | RequestCliSignInStatus
+  | StartCliSignIn
+  | SubmitCliSignInCode
   | OfficeMcpConsentResponse
   | SetOfficeMcpEnabled
-  | SetOfficeMcpReadOnly
+  | SetOfficeMcpToolGroup
+  | SetAllOfficeMcpToolGroups
+  | SetOfficeMcpTool
   | StartTutorial
   | SkipTutorialQuest
   | QuitTutorial
@@ -121,15 +132,20 @@ export type ClientMessage =
   | ImportLayout
   | ExportFile
   | OpenSessionsFolder
-  | AddExternalAssetDirectory
-  | RemoveExternalAssetDirectory
+  | AddLinkedAsset
+  | ImportExternalAsset
+  | RemoveExternalAsset
+  | ReloadExternalAssets
   | SaveAreaMappings
   | SaveCardOrder
   | SetShowAreas
-  | SetBypassPermissions
+  | SetDiscordInvite
+  | SetPermissionMode
   | SetShowHostDirectories
+  | SetAlwaysShowLabels
   | SetShowDirectoryNames
   | SetUploadDirectory
+  | ReplayIntro
   | SaveDirectory
   | RemoveDirectory
   | RequestDirectorySuggestions
@@ -164,11 +180,17 @@ export interface AgentCreated {
   seatId?: string;
   worktree?: AgentWorktree;
   nickname?: string;
+  launchedBy?: AgentLauncher;
 }
 
 export interface AgentWorktree {
   name: string;
   branch: string;
+}
+
+export interface AgentLauncher {
+  id: number;
+  gist?: string;
 }
 
 export interface AgentClosed {
@@ -422,7 +444,7 @@ export interface FurnitureLabelLine {
   text: string;
 }
 
-export type FurnitureCondition = 'agentWorking' | 'panelInUse' | 'free';
+export type FurnitureCondition = 'agentWorking' | 'agentSeated' | 'panelInUse' | 'free';
 
 export type FurniturePanel = 'terminal';
 
@@ -602,29 +624,85 @@ export interface OfficeAccess {
 export interface SettingsLoaded {
   type: 'settingsLoaded';
   soundEnabled: boolean;
+  sound: SoundSetting;
   lastSeenVersion: string;
   extensionVersion: string;
   watchAllSessions: boolean;
-  alwaysShowLabels: boolean;
+  agentLabel: AgentLabelSetting;
   ghostHeadlessAgents: boolean;
   hooksEnabled: boolean;
-  externalAssetDirectories: string[];
   showAreas: boolean;
-  bypassPermissions: boolean;
+  permissionMode: PermissionMode;
+  offeredPermissionModes: PermissionMode[];
   showHostDirectories: boolean;
+  alwaysShowLabels?: boolean;
   showDirectoryNames: boolean;
+  discordInvite: DiscordInvite;
   uploadDirectory?: string;
 }
 
-export interface BypassPermissionsUpdated {
-  type: 'bypassPermissionsUpdated';
-  enabled: boolean;
+export interface SoundSetting {
+  volume: number;
+  turnDone: boolean;
+  waitingForInput: boolean;
+  permissionRequest: boolean;
+}
+
+export interface AgentLabelSetting {
+  resting: RestingAgentLabel;
+  hovered: HoveredAgentLabel;
+  size: AgentLabelSize;
+  restingOpacity: AgentLabelOpacity;
+  permissionBubble: boolean;
+}
+
+export interface RestingAgentLabel {
+  statuses: AgentLabelStatus[];
+  parts: AgentLabelPart[];
+}
+
+export type AgentLabelStatus = 'active' | 'permissionRequest' | 'waitingForInput' | 'done';
+
+export type AgentLabelPart =
+  'dot' | 'name' | 'teamRole' | 'activity' | 'directory' | 'branch' | 'gauge';
+
+export interface HoveredAgentLabel {
+  parts: AgentLabelPart[];
+}
+
+export type AgentLabelSize = 'small' | 'normal' | 'large';
+
+export type AgentLabelOpacity = 50 | 75 | 100;
+
+export type PermissionMode = 'ask' | 'auto' | 'skip';
+
+export interface DiscordInvite {
+  shown: number;
+  joined: boolean;
+}
+
+export interface SoundUpdated {
+  type: 'soundUpdated';
+  soundEnabled: boolean;
+  sound: SoundSetting;
+}
+
+export interface PermissionModeUpdated {
+  type: 'permissionModeUpdated';
+  mode: PermissionMode;
+}
+
+export interface AgentLabelUpdated {
+  type: 'agentLabelUpdated';
+  agentLabel: AgentLabelSetting;
 }
 
 export interface HooksStatus {
   type: 'hooksStatus';
   providerId: string;
   installed: boolean;
+  headline?: string;
+  disclosure?: string;
 }
 
 export interface HooksConsentRequest {
@@ -633,6 +711,7 @@ export interface HooksConsentRequest {
   headline: string;
   summary: string;
   cliInstalled: boolean;
+  returning?: boolean;
   disclosure: string;
 }
 
@@ -646,12 +725,32 @@ export interface OfficeMcpConsentRequest {
 export interface OfficeMcpStatus {
   type: 'officeMcpStatus';
   consent: OfficeMcpConsentState;
-  readOnly: boolean;
+  toolGroups: OfficeMcpToolGroup[];
   headline: string;
   disclosure: string;
 }
 
 export type OfficeMcpConsentState = 'unanswered' | 'granted' | 'declined';
+
+export interface OfficeMcpToolGroup {
+  id: OfficeMcpToolGroupId;
+  title: string;
+  description: string;
+  level: OfficeMcpToolGroupLevel;
+  tools: OfficeMcpToolState[];
+}
+
+export type OfficeMcpToolGroupId =
+  'layout' | 'characters' | 'agents' | 'directories' | 'shells' | 'help';
+
+export type OfficeMcpToolGroupLevel = 'off' | 'readOnly' | 'full' | 'custom';
+
+export interface OfficeMcpToolState {
+  name: string;
+  title: string;
+  changes: boolean;
+  on: boolean;
+}
 
 export interface TutorialStatus {
   type: 'tutorialStatus';
@@ -678,6 +777,17 @@ export type TutorialQuestState = 'open' | 'done' | 'skipped';
 export interface TutorialRejected {
   type: 'tutorialRejected';
   reason: string;
+}
+
+export interface CliSignInStatus {
+  type: 'cliSignInStatus';
+  providerId: string;
+  signedIn: boolean;
+  planLimits?: boolean;
+  cliMissing?: boolean;
+  signInUrl?: string;
+  openedOnHost?: boolean;
+  error?: string;
 }
 
 export interface UsageBridgeStatus {
@@ -918,9 +1028,48 @@ export interface CodeSessions {
   total: number;
 }
 
-export interface ExternalAssetDirectoriesUpdated {
-  type: 'externalAssetDirectoriesUpdated';
-  dirs: string[];
+export interface ExternalAssetsLoaded {
+  type: 'externalAssetsLoaded';
+  assets: ExternalAsset[];
+}
+
+export interface ExternalAsset {
+  id: string;
+  kind: ExternalAssetKind;
+  origin: ExternalAssetOrigin;
+  path: string;
+  counts: ExternalAssetCounts;
+  loaded: ExternalAssetLoadedIds;
+  problems: string[];
+}
+
+export type ExternalAssetKind = 'pack' | 'furniture' | 'image';
+
+export type ExternalAssetOrigin = 'linked' | 'imported';
+
+export interface ExternalAssetCounts {
+  furniture: number;
+  characters: number;
+  pets: number;
+}
+
+export interface ExternalAssetLoadedIds {
+  furniture: string[];
+  characters: number[];
+  pets: number[];
+}
+
+export interface ExternalAssetRejected {
+  type: 'externalAssetRejected';
+  path: string;
+  reason: string;
+  import?: boolean;
+}
+
+export interface ExternalAssetImportCollision {
+  type: 'externalAssetImportCollision';
+  path: string;
+  name: string;
 }
 
 export interface AreaMappingsLoaded {
@@ -1282,14 +1431,19 @@ export interface SetSoundEnabled {
   enabled: boolean;
 }
 
+export interface SetSound {
+  type: 'setSound';
+  sound: SoundSetting;
+}
+
 export interface SetLastSeenVersion {
   type: 'setLastSeenVersion';
   version: string;
 }
 
-export interface SetAlwaysShowLabels {
-  type: 'setAlwaysShowLabels';
-  enabled: boolean;
+export interface SetAgentLabel {
+  type: 'setAgentLabel';
+  agentLabel: AgentLabelSetting;
 }
 
 export interface SetGhostHeadlessAgents {
@@ -1317,6 +1471,26 @@ export interface SetUsageBridgeEnabled {
   enabled: boolean;
 }
 
+export interface RequestCliSignInStatus {
+  type: 'requestCliSignInStatus';
+  providerId: string;
+}
+
+export interface StartCliSignIn {
+  type: 'startCliSignIn';
+  providerId: string;
+  onHost: boolean;
+  account?: CliSignInAccount;
+}
+
+export type CliSignInAccount = 'subscription' | 'api';
+
+export interface SubmitCliSignInCode {
+  type: 'submitCliSignInCode';
+  providerId: string;
+  code: string;
+}
+
 export interface OfficeMcpConsentResponse {
   type: 'officeMcpConsentResponse';
   choice: OfficeMcpChoice;
@@ -1329,9 +1503,23 @@ export interface SetOfficeMcpEnabled {
   enabled: boolean;
 }
 
-export interface SetOfficeMcpReadOnly {
-  type: 'setOfficeMcpReadOnly';
-  readOnly: boolean;
+export interface SetOfficeMcpToolGroup {
+  type: 'setOfficeMcpToolGroup';
+  group: OfficeMcpToolGroupId;
+  level: OfficeMcpToolLevel;
+}
+
+export type OfficeMcpToolLevel = 'off' | 'readOnly' | 'full';
+
+export interface SetAllOfficeMcpToolGroups {
+  type: 'setAllOfficeMcpToolGroups';
+  level: OfficeMcpToolLevel;
+}
+
+export interface SetOfficeMcpTool {
+  type: 'setOfficeMcpTool';
+  tool: string;
+  on: boolean;
 }
 
 export interface StartTutorial {
@@ -1356,6 +1544,7 @@ export interface SetWatchAllSessions {
 
 export interface ExportLayout {
   type: 'exportLayout';
+  layout: Record<string, any>;
 }
 
 export interface ImportLayout {
@@ -1372,14 +1561,25 @@ export interface OpenSessionsFolder {
   type: 'openSessionsFolder';
 }
 
-export interface AddExternalAssetDirectory {
-  type: 'addExternalAssetDirectory';
+export interface AddLinkedAsset {
+  type: 'addLinkedAsset';
   path?: string;
 }
 
-export interface RemoveExternalAssetDirectory {
-  type: 'removeExternalAssetDirectory';
-  path: string;
+export interface ImportExternalAsset {
+  type: 'importExternalAsset';
+  path?: string;
+  replace?: boolean;
+}
+
+export interface RemoveExternalAsset {
+  type: 'removeExternalAsset';
+  id: string;
+}
+
+export interface ReloadExternalAssets {
+  type: 'reloadExternalAssets';
+  id?: string;
 }
 
 export interface SaveAreaMappings {
@@ -1397,13 +1597,23 @@ export interface SetShowAreas {
   enabled: boolean;
 }
 
-export interface SetBypassPermissions {
-  type: 'setBypassPermissions';
-  enabled: boolean;
+export interface SetDiscordInvite {
+  type: 'setDiscordInvite';
+  invite: DiscordInvite;
+}
+
+export interface SetPermissionMode {
+  type: 'setPermissionMode';
+  mode: PermissionMode;
 }
 
 export interface SetShowHostDirectories {
   type: 'setShowHostDirectories';
+  enabled: boolean;
+}
+
+export interface SetAlwaysShowLabels {
+  type: 'setAlwaysShowLabels';
   enabled: boolean;
 }
 
@@ -1415,6 +1625,10 @@ export interface SetShowDirectoryNames {
 export interface SetUploadDirectory {
   type: 'setUploadDirectory';
   path: string;
+}
+
+export interface ReplayIntro {
+  type: 'replayIntro';
 }
 
 export interface SaveDirectory {

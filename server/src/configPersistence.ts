@@ -1,35 +1,81 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
 import {
+  type AgentLabelSetting,
+  DEFAULT_AGENT_LABEL,
+  readAgentLabelSetting,
+} from '../../core/src/agentLabelSetting.js';
+import {
   parseCharacterOrder,
   parseDirectoryCharacters,
 } from '../../core/src/directoryCharacters.js';
+import {
+  DEFAULT_DISCORD_INVITE,
+  type DiscordInvite,
+  parseDiscordInvite,
+} from '../../core/src/discordInvite.js';
 import type { RoleAgent } from '../../core/src/messages.js';
-import type { DirectoryCharacterOrder, WorktreeBase } from '../../core/src/messages.js';
+import type {
+  DirectoryCharacterOrder,
+  ExternalAssetKind,
+  ExternalAssetOrigin,
+  SoundSetting,
+  WorktreeBase,
+} from '../../core/src/messages.js';
+import {
+  DEFAULT_PERMISSION_MODE,
+  isPermissionMode,
+  type PermissionMode,
+} from '../../core/src/permissionMode.js';
 import { parseRoleAgents } from '../../core/src/roleAgents.js';
-import { CONFIG_FILE_NAME, PIXEL_AGENTS_DIR, TICKET_STRIP_USER_LABEL_MAX } from './constants.js';
+import { DEFAULT_SOUND_SETTING, readSoundSetting } from '../../core/src/soundSetting.js';
+import {
+  CONFIG_FILE_NAME,
+  EXTERNAL_ASSET_ID_HASH_CHARS,
+  PIXEL_AGENTS_DIR,
+  TICKET_STRIP_USER_LABEL_MAX,
+} from './constants.js';
+import {
+  impliesLegacyReadOnly,
+  noToolSettings,
+  sameToolSettings,
+  storedToolSettings,
+  type ToolSettings,
+} from './mcp/toolGroups.js';
 
 export interface AdapterSettings {
+  /** The master switch: off silences every moment of `sound`. */
   soundEnabled: boolean;
+  /** The chime's volume and which moments play it (core/src/soundSetting.ts). */
+  sound: SoundSetting;
   lastSeenVersion: string;
-  alwaysShowLabels: boolean;
+  /** How the label over each character is shown (core agentLabelSetting.ts). */
+  agentLabel: AgentLabelSetting;
   ghostHeadlessAgents: boolean;
   watchAllSessions: boolean;
   showAreas: boolean;
   areaMappings: Record<string, string[]>;
-  /** Permission posture for every launch on this host (the CLI's skip-permissions flag). */
-  bypassPermissions: boolean;
+  /** The Permission mode every launch and resume on this host runs in. An
+   *  older config's `bypassPermissions` flag is read as skip (on) or the
+   *  default, auto. */
+  permissionMode: PermissionMode;
   /** Whether the host's own Directories (VS Code's workspace folders, standalone's
    *  start directory) are listed in the launch drawer. Off by default. */
   showHostDirectories: boolean;
   /** Whether an agent's Directory name shows (under a Recent conversation, over
    *  its character). On by default. */
+  /** Fork (MOS-1301): every character's activity icon shows (General →
+   *  Always Show Activity Icons). Kept apart from upstream's agentLabel. */
+  alwaysShowLabels: boolean;
   showDirectoryNames: boolean;
   /** Where files sent to a terminal are saved (absolute, or `~/…`). Empty =
    *  the default, our own uploads folder (terminal/fileUploads.ts). */
   uploadDirectory: string;
+  /** How often the Intro has shown the Discord invite here, and whether it was followed (core discordInvite.ts). */
+  discordInvite: DiscordInvite;
 }
 
 /** All keys in AdapterSettings. Used by adapters to map `pixel-agents.foo` → `foo`.
@@ -38,16 +84,19 @@ export interface AdapterSettings {
  *  lives beside `hooksConsent` at the config top level, not per namespace. */
 export const ADAPTER_SETTING_KEYS = [
   'soundEnabled',
+  'sound',
   'lastSeenVersion',
-  'alwaysShowLabels',
+  'agentLabel',
   'ghostHeadlessAgents',
   'watchAllSessions',
   'showAreas',
   'areaMappings',
-  'bypassPermissions',
+  'permissionMode',
   'showHostDirectories',
   'showDirectoryNames',
+  'alwaysShowLabels',
   'uploadDirectory',
+  'discordInvite',
 ] as const;
 
 export type AdapterSettingKey = (typeof ADAPTER_SETTING_KEYS)[number];
@@ -77,10 +126,37 @@ export interface UserDirectory {
   worktreeBranchPrefix?: string;
 }
 
+/**
+ * A host Directory's default characters, as persisted: the one thing of a host
+ * row the user sets (its name and path are the host's). Kept by path, apart
+ * from `directories`, so the row stays a host row; stored only while it has
+ * characters.
+ */
+export interface HostDirectoryDefaults {
+  path: string;
+  /** Default characters (palette indices), highest priority first. */
+  characters: number[];
+  /** Absent = 'priority'. */
+  characterOrder?: DirectoryCharacterOrder;
+}
+
+/** An external asset the user added, as stored (its kind and origin: the
+ *  protocol's ExternalAssetKind / ExternalAssetOrigin). */
+export interface ExternalAssetEntry {
+  id: string;
+  kind: ExternalAssetKind;
+  origin: ExternalAssetOrigin;
+  /** Absolute, on the host. */
+  path: string;
+}
+
 export interface PixelAgentsConfig {
   vscode: AdapterSettings;
   standalone: AdapterSettings;
-  externalAssetDirectories: string[];
+  /** The external assets the user added, in the order they were added (later
+   *  furniture of the same id wins). Machine-wide: every office on the host
+   *  loads them. Replaces `externalAssetDirectories`, migrated on read. */
+  externalAssets: ExternalAssetEntry[];
   /** Per-provider consent to modify that provider's settings file (Claude:
    *  ~/.claude/settings.json). Shared across surfaces — consent is per-human
    *  per-provider, not per-adapter. A provider absent from the map has never
@@ -92,6 +168,9 @@ export interface PixelAgentsConfig {
   /** User-defined Directories. Machine-wide by decision: a Directory defined
    *  from the phone shows up in VS Code and vice versa. */
   directories: UserDirectory[];
+  /** The default characters of host Directories (the start directory, a
+   *  workspace folder), by path. Absent = none. */
+  hostDirectoryDefaults?: HostDirectoryDefaults[];
   /** Characters launched most recently, most recent first (profile indices).
    *  Machine-wide like the profiles themselves, so every office's roster
    *  agrees. See recentCharacters.ts. */
@@ -110,9 +189,11 @@ export interface PixelAgentsConfig {
    *  Absent = unanswered (launches get nothing, the Intro asks). Machine-wide,
    *  like hooks consent: it is per human, not per surface. */
   officeMcpConsent?: OfficeMcpConsentAnswer;
-  /** Pixel Office MCP read-only: agents may list and read, nothing else.
-   *  Absent = false. */
-  officeMcpReadOnly?: boolean;
+  /** The Pixel Office MCP's tool settings: each tool group's level (and the
+   *  tools switched by hand). Absent = every group full. Machine-wide, beside
+   *  the consent, so an agent has the same tools whichever surface launched it.
+   *  Kept when the MCP is turned off and on. */
+  officeMcpTools?: ToolSettings;
 }
 
 export interface TicketStripConfig {
@@ -223,16 +304,19 @@ export type OfficeMcpConsentAnswer = 'granted' | 'declined';
 
 const DEFAULT_ADAPTER_SETTINGS: AdapterSettings = {
   soundEnabled: true,
+  sound: DEFAULT_SOUND_SETTING,
   lastSeenVersion: '',
-  alwaysShowLabels: false,
+  agentLabel: DEFAULT_AGENT_LABEL,
   ghostHeadlessAgents: false,
   watchAllSessions: false,
   showAreas: false,
   areaMappings: {},
-  bypassPermissions: false,
+  permissionMode: DEFAULT_PERMISSION_MODE,
   showHostDirectories: false,
   showDirectoryNames: true,
+  alwaysShowLabels: false,
   uploadDirectory: '',
+  discordInvite: DEFAULT_DISCORD_INVITE,
 };
 
 function getConfigFilePath(): string {
@@ -333,6 +417,35 @@ export function withDirectoryCharacters(
 }
 
 /**
+ * A host Directory's default characters as stored, from a loose object: its
+ * path and the characters that pass `withDirectoryCharacters`, or undefined
+ * when there are none to store.
+ */
+export function hostDirectoryDefaults(
+  dirPath: string,
+  raw: { characters?: unknown; characterOrder?: unknown },
+): HostDirectoryDefaults | undefined {
+  const { characters, characterOrder } = withDirectoryCharacters({ name: '', path: dirPath }, raw);
+  if (!characters) return undefined;
+  return { path: dirPath, characters, ...(characterOrder ? { characterOrder } : {}) };
+}
+
+/** The stored host Directory defaults, from a loose value: entries with no
+ *  path or no characters are dropped, and with none left the field is absent. */
+function hostDirectoryDefaultsOf(raw: unknown): Pick<PixelAgentsConfig, 'hostDirectoryDefaults'> {
+  if (!Array.isArray(raw)) return {};
+  const out: HostDirectoryDefaults[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const dirPath = (entry as { path?: unknown }).path;
+    if (typeof dirPath !== 'string' || dirPath.length === 0) continue;
+    const defaults = hostDirectoryDefaults(dirPath, entry);
+    if (defaults) out.push(defaults);
+  }
+  return out.length > 0 ? { hostDirectoryDefaults: out } : {};
+}
+
+/**
  * `entry` with the Worktree settings in `raw` (a loose object), stored only
  * when they differ from the defaults: base `head`, no branch prefix. The
  * prefix is trimmed; whether git accepts it is the saver's check.
@@ -353,6 +466,14 @@ export function withDirectoryWorktrees(
   };
 }
 
+/** The saved Permission mode, else the one an older config's Skip Permissions
+ *  flag meant (on = skip, else the default, auto): migrated once, as settings are read, and
+ *  written as the mode by the next write (the flag is no setting any more). */
+function permissionModeFrom(obj: { permissionMode?: unknown; bypassPermissions?: unknown }) {
+  if (isPermissionMode(obj.permissionMode)) return obj.permissionMode;
+  return obj.bypassPermissions === true ? 'skip' : DEFAULT_PERMISSION_MODE;
+}
+
 /** Coerce a loose object into a valid AdapterSettings with defaults for missing/wrong-typed fields. */
 function parseAdapterSettings(raw: unknown): AdapterSettings {
   const obj = (raw && typeof raw === 'object' ? raw : {}) as Partial<AdapterSettings>;
@@ -361,14 +482,14 @@ function parseAdapterSettings(raw: unknown): AdapterSettings {
       typeof obj.soundEnabled === 'boolean'
         ? obj.soundEnabled
         : DEFAULT_ADAPTER_SETTINGS.soundEnabled,
+    sound: readSoundSetting(obj.sound),
     lastSeenVersion:
       typeof obj.lastSeenVersion === 'string'
         ? obj.lastSeenVersion
         : DEFAULT_ADAPTER_SETTINGS.lastSeenVersion,
-    alwaysShowLabels:
-      typeof obj.alwaysShowLabels === 'boolean'
-        ? obj.alwaysShowLabels
-        : DEFAULT_ADAPTER_SETTINGS.alwaysShowLabels,
+    // The retired `alwaysShowLabels` flag is migrated here, on read; the
+    // next write leaves it behind.
+    agentLabel: readAgentLabelSetting(obj),
     ghostHeadlessAgents:
       typeof obj.ghostHeadlessAgents === 'boolean'
         ? obj.ghostHeadlessAgents
@@ -380,10 +501,7 @@ function parseAdapterSettings(raw: unknown): AdapterSettings {
     showAreas:
       typeof obj.showAreas === 'boolean' ? obj.showAreas : DEFAULT_ADAPTER_SETTINGS.showAreas,
     areaMappings: parseAreaMappings(obj.areaMappings),
-    bypassPermissions:
-      typeof obj.bypassPermissions === 'boolean'
-        ? obj.bypassPermissions
-        : DEFAULT_ADAPTER_SETTINGS.bypassPermissions,
+    permissionMode: permissionModeFrom(obj),
     showHostDirectories:
       typeof obj.showHostDirectories === 'boolean'
         ? obj.showHostDirectories
@@ -392,18 +510,73 @@ function parseAdapterSettings(raw: unknown): AdapterSettings {
       typeof obj.showDirectoryNames === 'boolean'
         ? obj.showDirectoryNames
         : DEFAULT_ADAPTER_SETTINGS.showDirectoryNames,
+    alwaysShowLabels:
+      typeof obj.alwaysShowLabels === 'boolean'
+        ? obj.alwaysShowLabels
+        : DEFAULT_ADAPTER_SETTINGS.alwaysShowLabels,
     uploadDirectory:
       typeof obj.uploadDirectory === 'string'
         ? obj.uploadDirectory
         : DEFAULT_ADAPTER_SETTINGS.uploadDirectory,
+    discordInvite: parseDiscordInvite(obj.discordInvite),
   };
+}
+
+/** The kinds and origins an entry may have (the protocol's ExternalAssetKind / ExternalAssetOrigin). */
+const EXTERNAL_ASSET_KINDS: readonly ExternalAssetKind[] = ['pack', 'furniture', 'image'];
+const EXTERNAL_ASSET_ORIGINS: readonly ExternalAssetOrigin[] = ['linked', 'imported'];
+
+function isExternalAssetKind(v: unknown): v is ExternalAssetKind {
+  return EXTERNAL_ASSET_KINDS.includes(v as ExternalAssetKind);
+}
+
+function isExternalAssetOrigin(v: unknown): v is ExternalAssetOrigin {
+  return EXTERNAL_ASSET_ORIGINS.includes(v as ExternalAssetOrigin);
+}
+
+/** An external asset's id: the same for the same origin and path, so a list
+ *  migrated on every read (until the next write) keeps its ids. */
+export function externalAssetId(origin: ExternalAssetOrigin, assetPath: string): string {
+  const hash = crypto.createHash('sha256').update(`${origin}:${assetPath}`).digest('hex');
+  return `asset-${hash.slice(0, EXTERNAL_ASSET_ID_HASH_CHARS)}`;
+}
+
+/** The stored external assets, or the asset directories saved before them
+ *  (`externalAssetDirectories`), each a linked pack. Junk entries are dropped. */
+function parseExternalAssets(parsed: Record<string, unknown>): ExternalAssetEntry[] {
+  if (Array.isArray(parsed.externalAssets)) {
+    const out: ExternalAssetEntry[] = [];
+    for (const raw of parsed.externalAssets as unknown[]) {
+      if (!raw || typeof raw !== 'object') continue;
+      const { id, kind, origin, path: assetPath } = raw as Record<string, unknown>;
+      if (!isExternalAssetKind(kind) || !isExternalAssetOrigin(origin)) continue;
+      if (typeof assetPath !== 'string' || assetPath === '') continue;
+      if (out.some((e) => e.id === id || (e.path === assetPath && e.origin === origin))) continue;
+      out.push({
+        id: typeof id === 'string' && id !== '' ? id : externalAssetId(origin, assetPath),
+        kind,
+        origin,
+        path: assetPath,
+      });
+    }
+    return out;
+  }
+  const legacy = Array.isArray(parsed.externalAssetDirectories)
+    ? parsed.externalAssetDirectories.filter((d): d is string => typeof d === 'string' && d !== '')
+    : [];
+  return [...new Set(legacy)].map((dir) => ({
+    id: externalAssetId('linked', dir),
+    kind: 'pack',
+    origin: 'linked',
+    path: dir,
+  }));
 }
 
 function emptyConfig(): PixelAgentsConfig {
   return {
     vscode: { ...DEFAULT_ADAPTER_SETTINGS },
     standalone: { ...DEFAULT_ADAPTER_SETTINGS },
-    externalAssetDirectories: [],
+    externalAssets: [],
     hooksConsent: {},
     hooksEnabled: {},
     directories: [],
@@ -421,13 +594,11 @@ export function readConfig(): PixelAgentsConfig {
       return emptyConfig();
     }
     const raw = fs.readFileSync(filePath, 'utf-8');
-    const parsed = JSON.parse(raw) as Partial<PixelAgentsConfig>;
+    const parsed = JSON.parse(raw) as Partial<PixelAgentsConfig> & Record<string, unknown>;
     return {
       vscode: parseAdapterSettings(parsed.vscode),
       standalone: parseAdapterSettings(parsed.standalone),
-      externalAssetDirectories: Array.isArray(parsed.externalAssetDirectories)
-        ? parsed.externalAssetDirectories.filter((d): d is string => typeof d === 'string')
-        : [],
+      externalAssets: parseExternalAssets(parsed),
       hooksConsent: parseHooksConsent(parsed.hooksConsent),
       hooksEnabled: parseHooksEnabled(parsed.hooksEnabled),
       directories: parseUserDirectories(parsed.directories),
@@ -440,7 +611,8 @@ export function readConfig(): PixelAgentsConfig {
       ...(parsed.officeMcpConsent === 'granted' || parsed.officeMcpConsent === 'declined'
         ? { officeMcpConsent: parsed.officeMcpConsent }
         : {}),
-      ...(parsed.officeMcpReadOnly === true ? { officeMcpReadOnly: true } : {}),
+      ...officeMcpToolsOf(parsed as Record<string, unknown>),
+      ...hostDirectoryDefaultsOf(parsed.hostDirectoryDefaults),
     };
   } catch (err) {
     console.error('[Pixel Agents] Failed to read config file:', err);
@@ -533,7 +705,17 @@ export function clearHooksEnabled(providerId: string): void {
   }
 }
 
-// ── Pixel Office MCP consent + read-only ────────────────────
+/** The stored tool settings, the old read-only switch migrated
+ *  (mcp/toolGroups.ts `storedToolSettings`). The old key is never kept in
+ *  memory; a write puts it back only as `withReadOnlyShadow` derives it. */
+function officeMcpToolsOf(
+  parsed: Record<string, unknown>,
+): Pick<PixelAgentsConfig, 'officeMcpTools'> {
+  const tools = storedToolSettings(parsed);
+  return tools ? { officeMcpTools: tools } : {};
+}
+
+// ── Pixel Office MCP consent + tool groups ──────────────────
 // docs/adr/0001's rules, simpler: nothing is installed, so an answer is only
 // its record. Each answer is ONE readConfig→writeConfig cycle.
 
@@ -552,17 +734,38 @@ export function setOfficeMcpConsent(answer: OfficeMcpConsentAnswer | 'unanswered
   return writeConfig(cfg);
 }
 
-/** Whether the Pixel Office MCP is read-only (absent = false). */
-export function getOfficeMcpReadOnly(): boolean {
-  return readConfig().officeMcpReadOnly === true;
+/** The Pixel Office MCP's tool settings (nothing stored = every group full). */
+export function getOfficeMcpTools(): ToolSettings {
+  return readConfig().officeMcpTools ?? noToolSettings();
 }
 
-/** Turn read-only on or off; off deletes the key (the default). */
-export function setOfficeMcpReadOnly(readOnly: boolean): boolean {
+/** Apply `change` (one of mcp/toolGroups.ts's pure edits) to the stored tool
+ *  settings in ONE write; nothing is written when it changes nothing. Returns
+ *  whether the record now says so. */
+export function updateOfficeMcpTools(change: (current: ToolSettings) => ToolSettings): boolean {
   const cfg = readConfig();
-  if ((cfg.officeMcpReadOnly === true) === readOnly) return true;
-  if (readOnly) cfg.officeMcpReadOnly = true;
-  else delete cfg.officeMcpReadOnly;
+  const current = cfg.officeMcpTools ?? noToolSettings();
+  const next = change(current);
+  if (sameToolSettings(next, current)) return true;
+  cfg.officeMcpTools = next;
+  return writeConfig(cfg);
+}
+
+// ── Area mappings ───────────────────────────────────────────
+
+/** A namespace's Area mappings (Area name → Directory names). */
+export function readAreaMappings(ns: ConfigNamespace): Record<string, string[]> {
+  return readConfig()[ns].areaMappings ?? {};
+}
+
+/** Replace a namespace's Area mappings in ONE readConfig→writeConfig cycle.
+ *  Returns whether the write landed. */
+export function writeAreaMappings(
+  ns: ConfigNamespace,
+  mappings: Record<string, string[]>,
+): boolean {
+  const cfg = readConfig();
+  cfg[ns].areaMappings = mappings;
   return writeConfig(cfg);
 }
 
@@ -575,6 +778,25 @@ export function resetHooksConfig(): void {
   cfg.hooksConsent = {};
   cfg.hooksEnabled = {};
   writeConfig(cfg);
+}
+
+/**
+ * A COMPATIBILITY SHADOW, not a setting: what a build from before tool groups
+ * must read so that rolling the office back never widens what agents may do.
+ * Such a build knows only `officeMcpReadOnly` (absent = every tool on), and
+ * `readConfig` drops that key, so without this the first write after an update
+ * would hand an older build every changing tool where the user had allowed
+ * none. While no tool group is at full, the file also says
+ * `officeMcpReadOnly: true` (mcp/toolGroups.ts `impliesLegacyReadOnly`);
+ * once any group is at full the key is absent. Derived here, on the way to
+ * disk, and never held in memory or sent: the current code reads the key
+ * only to migrate a file that has no `officeMcpTools`. Remove once no build
+ * from before tool groups is in use.
+ */
+function withReadOnlyShadow(config: PixelAgentsConfig): object {
+  return config.officeMcpTools && impliesLegacyReadOnly(config.officeMcpTools)
+    ? { ...config, officeMcpReadOnly: true }
+    : config;
 }
 
 /**
@@ -592,7 +814,7 @@ export function writeConfig(config: PixelAgentsConfig): boolean {
     }
     const json = JSON.stringify(
       {
-        ...config,
+        ...withReadOnlyShadow(config),
         remoteHosts: config.remoteHosts.map((host) =>
           host.directories
             ? { ...host, directories: host.directories.map(serializeRemoteDirectory) }

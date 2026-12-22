@@ -16,6 +16,7 @@ import {
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
 import { TRANSCRIPT_CWD_SCAN_BYTES } from '../src/providers/hook/claude/constants.js';
 import { nestedSessionDirs, transcriptCwd } from '../src/providers/hook/claude/nestedSessions.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * Sessions filed below a Directory: Claude Code files a session under the
@@ -70,7 +71,7 @@ describe('sessions filed below a Directory', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(base, { recursive: true, force: true });
+    removeTempDir(base);
   });
 
   describe('nestedSessionDirs', () => {

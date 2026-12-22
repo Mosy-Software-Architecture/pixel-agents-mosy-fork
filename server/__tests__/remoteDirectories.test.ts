@@ -16,6 +16,7 @@ import {
   tildeForm,
 } from '../src/remoteDirectories.js';
 import { remoteDirectoryWord, type RemoteRunner } from '../src/terminal/remoteLaunch.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * A remote host's Directories from the office (MOS-1057): checked on the host
@@ -67,7 +68,7 @@ describe('remote Directories', () => {
   afterEach(() => {
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   it('writes the home as ~ and reads the check', () => {

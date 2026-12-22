@@ -11,6 +11,7 @@ import { FileStateAdapter } from '../src/fileStateAdapter.js';
 import { getGoals, goalsFilePath, goalsLoadedMessage, watchGoals } from '../src/goals.js';
 import type { JsonFileWatcher } from '../src/jsonFileWatcher.js';
 import { PRIVILEGED_BROADCAST_TYPES } from '../src/usageLimits.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /** The contract's example (MOS-1065), with the fields the toolkit's skill adds. */
 function sampleFile(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -147,7 +148,7 @@ describe('goals.json on disk', () => {
     watcher = null;
     vi.restoreAllMocks();
     process.env.HOME = originalHome;
-    fs.rmSync(home, { recursive: true, force: true });
+    removeTempDir(home);
   });
 
   it('no file: no goals', () => {

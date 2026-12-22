@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentActivity, AgentAppearance, TabStatus } from '../components/AgentCard.js';
 import { TERMINAL_DRAWER_DEFAULT_WIDTH_PX } from '../constants.js';
 import { activityStateOf, activityText } from '../office/activityText.js';
+import { waitsForInput } from '../office/agentLabelView.js';
 import { autoAckTarget, createAutoAckTimer } from '../office/autoAck.js';
 import type { OfficeState } from '../office/engine/officeState.js';
 import { pendingAckOf, subscribePendingAck } from '../office/pendingAck.js';
@@ -250,8 +251,8 @@ export function useTerminalDrawer({
       if (!agentSeenActivity[id]) return null;
       const tools = agentTools[id];
       if (tools?.some((t) => t.permissionWait && !t.done)) return 'attention';
-      const asksUser = getOfficeState().characters.get(id)?.waitingAwaitingInput === true;
-      if (agentStatuses[id] === 'waiting' && asksUser) return 'attention';
+      const ch = getOfficeState().characters.get(id);
+      if (ch && waitsForInput(ch)) return 'attention';
       if (tools?.some((t) => !t.done)) return 'working';
       if (agentStatuses[id] === 'waiting') return 'idle';
       return 'working';

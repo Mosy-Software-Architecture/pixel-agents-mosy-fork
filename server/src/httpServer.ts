@@ -4,27 +4,29 @@ import fastifyWebsocket from '@fastify/websocket';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import Fastify from 'fastify';
 
+import { uploadDirectoryOf } from './adapterSettings.js';
 import { agentCreatedMessage } from './agentMessages.js';
 import type { AgentRuntime } from './agentRuntime.js';
 import type { AgentStateStore } from './agentStateStore.js';
-import type {
-  AssetCache,
-  ReloadAssetsSideEffect,
-  SetHooksEnabledSideEffect,
-} from './clientMessageHandler.js';
-import { handleClientMessage, uploadDirectoryOf } from './clientMessageHandler.js';
+import type { AssetCache, SetHooksEnabledSideEffect } from './clientMessageHandler.js';
+import { handleClientMessage } from './clientMessageHandler.js';
 import { readConfig } from './configPersistence.js';
 import {
   HOOK_API_PREFIX,
   MAX_HOOK_BODY_SIZE,
+  STATIC_FONT_MAX_AGE_SECONDS,
+  STATIC_HASHED_MAX_AGE_SECONDS,
   USAGE_API_PREFIX,
   WS_CLOSE_FORBIDDEN_ORIGIN,
   WS_CLOSE_UNAUTHORIZED,
 } from './constants.js';
 import { applyReportedContext } from './contextUsage.js';
+import { registerExternalAssetRoutes } from './externalAssetRoutes.js';
+import type { ExternalAssets } from './externalAssets.js';
 import type { OfficeMcpFeature } from './mcp/composeOfficeMcp.js';
 import type { PcShellRegistry, PcShellView } from './pcShells.js';
 import { hookProviderById } from './providers/index.js';
+import { printingFolders } from './terminal/terminalPaths.js';
 import { registerTerminalRoutes } from './terminal/terminalRoutes.js';
 import type { TerminalSessions } from './terminal/terminalSessions.js';
 import type { AgentState } from './types.js';
@@ -64,8 +66,8 @@ export interface HttpServerOptions {
   onHookEvent?: (providerId: string, event: Record<string, unknown>) => void;
   /** Invoked when setHooksEnabled is toggled via WebSocket. Standalone installs/uninstalls hooks here. */
   onSetHooksEnabled?: SetHooksEnabledSideEffect;
-  /** Invoked when an external asset directory is added/removed. Standalone reloads + re-broadcasts assets here. */
-  onReloadAssets?: ReloadAssetsSideEffect;
+  /** The external assets: add, remove and reload over /ws, the list in a privileged office's snapshot. */
+  externalAssets?: ExternalAssets;
   /** PTY terminals for standalone-launched agents. Absent = terminal feature off
    *  (VS Code embedded mode, where the editor owns terminals). */
   ptyManager?: TerminalSessions;
@@ -95,6 +97,20 @@ export interface HttpServerHandle {
 
 const startTime = Date.now();
 
+/** A Vite bundle: `assets/<name>-<8 hash characters>.js|css`. */
+const HASHED_BUNDLE = /[\\/]assets[\\/][^\\/]+-[A-Za-z0-9_-]{8}\.(?:js|css)$/;
+const FONT_FILE = /[\\/]fonts[\\/][^\\/]+\.woff2$/;
+
+/** The `Cache-Control` of a static file the browser may keep, or null to
+ *  leave it revalidated on every load. */
+export function staticCacheControl(filePath: string): string | null {
+  if (HASHED_BUNDLE.test(filePath)) {
+    return `public, max-age=${STATIC_HASHED_MAX_AGE_SECONDS}, immutable`;
+  }
+  if (FONT_FILE.test(filePath)) return `public, max-age=${STATIC_FONT_MAX_AGE_SECONDS}`;
+  return null;
+}
+
 /**
  * Create a Fastify server with hook endpoint, health check, and WebSocket support.
  *
@@ -119,6 +135,15 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
     await app.register(fastifyStatic, {
       root: options.staticDir,
       prefix: '/',
+      // Files that never change under their name are kept by the browser, so a
+      // reopened office (a phone's home-screen app above all) doesn't fetch the
+      // font and the bundle again: Vite's hashed bundles for good, the font for
+      // STATIC_FONT_MAX_AGE_SECONDS. Everything else (index.html, the manifest,
+      // furniture art) is revalidated on every load, as before.
+      setHeaders: (res, filePath) => {
+        const cacheControl = staticCacheControl(filePath);
+        if (cacheControl) res.header('Cache-Control', cacheControl);
+      },
     });
     // HTML5 history fallback: serve index.html for unmatched routes
     app.setNotFoundHandler((_req, reply) => {
@@ -142,7 +167,25 @@ export async function createHttpServer(options: HttpServerOptions): Promise<Http
     ptyManager: options.ptyManager,
     uploadDirectory: () => uploadDirectoryOf(options.store.getAdapter()),
     sourceDirectories: () => readConfig().directories.map((directory) => directory.path),
+    workingDirectories: (id, live) => {
+      const shell = options.pcShellControl?.records().find((record) => record.id === id);
+      const agent = options.store.get(id);
+      return printingFolders(live, {
+        shellStartedIn: shell?.cwd,
+        agentFolder: agent?.cwd,
+        agentWorktree: agent?.worktree?.path,
+      });
+    },
   });
+  // An imported asset's files, sent from the office's device (standalone: a
+  // VS Code webview cannot reach a route, it imports through the picker).
+  if (!options.embedded && options.externalAssets) {
+    registerExternalAssetRoutes(app, {
+      token: options.token,
+      allowedHostnames,
+      externalAssets: options.externalAssets,
+    });
+  }
 
   // ── Listen ──────────────────────────────────────────────────
 
@@ -309,7 +352,7 @@ function registerWebSocketRoute(
           runtime: options.runtime,
           cache: options.assetCache ?? null,
           onSetHooksEnabled: options.onSetHooksEnabled,
-          onReloadAssets: options.onReloadAssets,
+          externalAssets: options.externalAssets,
           packageRoot: options.packageRoot,
           privileged,
           ptyManager: options.ptyManager,

@@ -352,5 +352,23 @@ describe('Pixel Office MCP: close_agent', () => {
       message: 'Claude is waiting for your input',
     });
     expect(await status()).toBe('done');
+
+    // A question is.
+    await hook(id, {
+      hook_event_name: 'PreToolUse',
+      tool_name: 'AskUserQuestion',
+      tool_input: {},
+      tool_use_id: 'toolu_2',
+    });
+    await hook(id, {
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'AskUserQuestion',
+      tool_input: {},
+    });
+    await waitFor(
+      () => h.received.some((m) => m.type === 'agentStatus' && m.id === id && m.awaitingInput),
+      'the question',
+    );
+    expect(await status()).toBe('waiting for input');
   });
 });

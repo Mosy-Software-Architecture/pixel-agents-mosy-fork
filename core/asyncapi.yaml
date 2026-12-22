@@ -128,7 +128,9 @@ components:
         # Settings & config
         - $ref: '#/components/schemas/OfficeAccess'
         - $ref: '#/components/schemas/SettingsLoaded'
-        - $ref: '#/components/schemas/BypassPermissionsUpdated'
+        - $ref: '#/components/schemas/SoundUpdated'
+        - $ref: '#/components/schemas/PermissionModeUpdated'
+        - $ref: '#/components/schemas/AgentLabelUpdated'
         - $ref: '#/components/schemas/HooksStatus'
         - $ref: '#/components/schemas/HooksConsentRequest'
         # Pixel Office MCP (consent + settings)
@@ -137,6 +139,8 @@ components:
         # The tutorial (the Guide's hands-on tour, on top of the Pixel Office MCP)
         - $ref: '#/components/schemas/TutorialStatus'
         - $ref: '#/components/schemas/TutorialRejected'
+        # Sign-in to the provider's CLI (the Intro's sign-in step)
+        - $ref: '#/components/schemas/CliSignInStatus'
         # Usage bars (the account's plan limits)
         - $ref: '#/components/schemas/UsageBridgeStatus'
         - $ref: '#/components/schemas/UsageLimits'
@@ -145,7 +149,9 @@ components:
         - $ref: '#/components/schemas/GoalsLoaded'
         # Ticket strip (who holds each ticket)
         - $ref: '#/components/schemas/TicketsLoaded'
-        - $ref: '#/components/schemas/ExternalAssetDirectoriesUpdated'
+        - $ref: '#/components/schemas/ExternalAssetsLoaded'
+        - $ref: '#/components/schemas/ExternalAssetRejected'
+        - $ref: '#/components/schemas/ExternalAssetImportCollision'
         - $ref: '#/components/schemas/AreaMappingsLoaded'
         - $ref: '#/components/schemas/CardOrderLoaded'
         - $ref: '#/components/schemas/DirectoriesLoaded'
@@ -200,15 +206,21 @@ components:
         - $ref: '#/components/schemas/CharactersEditing'
         - $ref: '#/components/schemas/UndoAgentCharacterEdit'
         - $ref: '#/components/schemas/SetSoundEnabled'
+        - $ref: '#/components/schemas/SetSound'
         - $ref: '#/components/schemas/SetLastSeenVersion'
-        - $ref: '#/components/schemas/SetAlwaysShowLabels'
+        - $ref: '#/components/schemas/SetAgentLabel'
         - $ref: '#/components/schemas/SetGhostHeadlessAgents'
         - $ref: '#/components/schemas/SetHooksEnabled'
         - $ref: '#/components/schemas/HooksConsentResponse'
         - $ref: '#/components/schemas/SetUsageBridgeEnabled'
+        - $ref: '#/components/schemas/RequestCliSignInStatus'
+        - $ref: '#/components/schemas/StartCliSignIn'
+        - $ref: '#/components/schemas/SubmitCliSignInCode'
         - $ref: '#/components/schemas/OfficeMcpConsentResponse'
         - $ref: '#/components/schemas/SetOfficeMcpEnabled'
-        - $ref: '#/components/schemas/SetOfficeMcpReadOnly'
+        - $ref: '#/components/schemas/SetOfficeMcpToolGroup'
+        - $ref: '#/components/schemas/SetAllOfficeMcpToolGroups'
+        - $ref: '#/components/schemas/SetOfficeMcpTool'
         - $ref: '#/components/schemas/StartTutorial'
         - $ref: '#/components/schemas/SkipTutorialQuest'
         - $ref: '#/components/schemas/QuitTutorial'
@@ -217,15 +229,20 @@ components:
         - $ref: '#/components/schemas/ImportLayout'
         - $ref: '#/components/schemas/ExportFile'
         - $ref: '#/components/schemas/OpenSessionsFolder'
-        - $ref: '#/components/schemas/AddExternalAssetDirectory'
-        - $ref: '#/components/schemas/RemoveExternalAssetDirectory'
+        - $ref: '#/components/schemas/AddLinkedAsset'
+        - $ref: '#/components/schemas/ImportExternalAsset'
+        - $ref: '#/components/schemas/RemoveExternalAsset'
+        - $ref: '#/components/schemas/ReloadExternalAssets'
         - $ref: '#/components/schemas/SaveAreaMappings'
         - $ref: '#/components/schemas/SaveCardOrder'
         - $ref: '#/components/schemas/SetShowAreas'
-        - $ref: '#/components/schemas/SetBypassPermissions'
+        - $ref: '#/components/schemas/SetDiscordInvite'
+        - $ref: '#/components/schemas/SetPermissionMode'
         - $ref: '#/components/schemas/SetShowHostDirectories'
+        - $ref: '#/components/schemas/SetAlwaysShowLabels'
         - $ref: '#/components/schemas/SetShowDirectoryNames'
         - $ref: '#/components/schemas/SetUploadDirectory'
+        - $ref: '#/components/schemas/ReplayIntro'
         - $ref: '#/components/schemas/SaveDirectory'
         - $ref: '#/components/schemas/RemoveDirectory'
         - $ref: '#/components/schemas/RequestDirectorySuggestions'
@@ -303,6 +320,26 @@ components:
             The Nickname the agent was launched with (Pixel Office MCP
             launch_agent): shown after its Directory on its card and label.
             Only a label: it never makes the agent a Teammate.
+        launchedBy:
+          $ref: '#/components/schemas/AgentLauncher'
+
+    AgentLauncher:
+      description: >-
+        The agent that launched another through the Pixel Office MCP
+        (launch_agent), and its gist of the first message it gave it
+        (`gist`, at most 80 characters). An office
+        showing the launcher walks it to the new agent's seat; the new
+        character appears as it arrives and the first message shows as a
+        Message. Only on the launch's own agentCreated: never in the connect
+        snapshot.
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id:
+          type: integer
+        gist:
+          type: string
 
     AgentClosed:
       description: An agent has been removed from the office.
@@ -670,13 +707,16 @@ components:
 
     AgentMessageShow:
       description: |
-        Agent `fromId` messaged the agents `toIds` (delivered, in order)
-        through the Pixel Office MCP, saying `gist` (one line, at most 80
-        characters). Each office shows it: the sender's character walks to
-        a tile beside each recipient's character in turn, faces it with the
-        gist in its speech bubble, then goes back to its desk. Only offices
-        open at the time show it — it is not part of the connect snapshot —
-        and delivery never waits for it.
+        Agent `fromId` messaged the agents `toIds` (in order): through the
+        Pixel Office MCP (delivered), or with its CLI's own session messaging
+        (seen in its transcript). `gist` is one line of at most 80 characters
+        (an MCP Message's own; a native one's summary, else the start of its
+        text), and is all the office shows of it. Each office shows it: the sender's character walks to a
+        tile beside each recipient's character in turn and faces it, then
+        goes back to its desk, while a dialog at the office's foot shows the
+        sender, the recipients and the gist. Only offices open at the time
+        show it — it is not part of the connect snapshot — and delivery never
+        waits for it.
       type: object
       additionalProperties: false
       required: [type, fromId, toIds, gist]
@@ -1034,51 +1074,61 @@ components:
       required:
         - type
         - soundEnabled
+        - sound
         - lastSeenVersion
         - extensionVersion
         - watchAllSessions
-        - alwaysShowLabels
+        - agentLabel
         - ghostHeadlessAgents
         - hooksEnabled
-        - externalAssetDirectories
         - showAreas
-        - bypassPermissions
+        - permissionMode
+        - offeredPermissionModes
         - showHostDirectories
         - showDirectoryNames
+        - discordInvite
       properties:
         type:
           const: settingsLoaded
         soundEnabled:
           type: boolean
+        sound:
+          $ref: '#/components/schemas/SoundSetting'
         lastSeenVersion:
           type: string
         extensionVersion:
           type: string
         watchAllSessions:
           type: boolean
-        alwaysShowLabels:
-          type: boolean
+        agentLabel:
+          $ref: '#/components/schemas/AgentLabelSetting'
         ghostHeadlessAgents:
           type: boolean
         hooksEnabled:
           type: boolean
-        externalAssetDirectories:
-          type: array
-          items:
-            type: string
         showAreas:
           type: boolean
-        bypassPermissions:
-          type: boolean
+        permissionMode:
+          $ref: '#/components/schemas/PermissionMode'
+        offeredPermissionModes:
+          type: array
+          items:
+            $ref: '#/components/schemas/PermissionMode'
           description: >-
-            Persistent per-host permission posture. While true, every launch on
-            this host runs the CLI with its skip-permissions flag.
+            The permission modes the launching provider can run, in the order
+            Settings offers them: ask always, auto only when it declares an
+            auto mode, skip only when it declares a skip mode.
         showHostDirectories:
           type: boolean
           description: >-
             Persistent per-host choice whether the host's own Directories (VS
             Code's workspace folders, standalone's start directory) are listed
             in `directoriesLoaded`. Off by default.
+        alwaysShowLabels:
+          type: boolean
+          description: >-
+            Fork (MOS-1301): every character's activity icon shows, not only
+            the hovered or selected one's. Off by default.
         showDirectoryNames:
           type: boolean
           description: >-
@@ -1086,6 +1136,8 @@ components:
             shown: under each Recent conversation and search result, and as
             the last line of the label over its character. On by default; off
             suits a host whose sessions all live in one Directory.
+        discordInvite:
+          $ref: '#/components/schemas/DiscordInvite'
         uploadDirectory:
           type: string
           description: >-
@@ -1093,21 +1145,150 @@ components:
             path: the user's choice, else the server's own uploads folder.
             Sent by hosts with a terminal (standalone).
 
-    BypassPermissionsUpdated:
+    AgentLabelSetting:
       description: |
-        The host's skip-permissions posture changed (an accepted
-        `setBypassPermissions`). Broadcast to every connected office, the one
-        that sent it included, so every Settings toggle shows the posture the
-        next launch will actually use. `enabled` is the persisted value read
-        back after the write, not an echo of the request.
+        How the agent label over each character is shown, kept per adapter.
+        `resting.statuses`: the statuses (the glossary's Active, Permission
+        request, Waiting for input, Done; an agent that has not taken a turn
+        yet counts as Done) in which an agent's short resting label stays on
+        screen; empty = no label until the character is hovered or selected.
+        `resting.parts` / `hovered.parts`: the parts each form shows (a part
+        the agent lacks is left out; a resting form with none shows nothing).
+        `size`: the label's text size, for sub-agents' labels too.
+        `restingOpacity`: how opaque a resting label is, in percent; a hovered
+        or selected one is always opaque. `permissionBubble`: whether the "…"
+        speech bubble shows over an agent (or sub-agent) in a permission
+        request; off, nothing else about the request changes, and a label
+        stands where it would with no bubble. Each status and part at most once.
       type: object
       additionalProperties: false
-      required: [type, enabled]
+      required: [resting, hovered, size, restingOpacity, permissionBubble]
+      properties:
+        resting:
+          $ref: '#/components/schemas/RestingAgentLabel'
+        hovered:
+          $ref: '#/components/schemas/HoveredAgentLabel'
+        size:
+          $ref: '#/components/schemas/AgentLabelSize'
+        restingOpacity:
+          $ref: '#/components/schemas/AgentLabelOpacity'
+        permissionBubble:
+          type: boolean
+
+    RestingAgentLabel:
+      description: The agent label's short resting form.
+      type: object
+      additionalProperties: false
+      required: [statuses, parts]
+      properties:
+        statuses:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentLabelStatus'
+        parts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentLabelPart'
+
+    HoveredAgentLabel:
+      description: The agent label's full form, on a hovered or selected character.
+      type: object
+      additionalProperties: false
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentLabelPart'
+
+    AgentLabelStatus:
+      description: An agent's status, as the agent label setting names it.
+      type: string
+      enum: [active, permissionRequest, waitingForInput, done]
+
+    AgentLabelPart:
+      description: >-
+        One part of an agent label: the status dot, the agent's name (its
+        Nickname, else its character's name), its team role, the activity
+        label, its Directory, its worktree branch, its context gauge.
+      type: string
+      enum: [dot, name, teamRole, activity, directory, branch, gauge]
+
+    AgentLabelSize:
+      description: The agent label's text size.
+      type: string
+      enum: [small, normal, large]
+
+    AgentLabelOpacity:
+      description: A resting agent label's opacity, in percent.
+      type: integer
+      enum: [50, 75, 100]
+
+    AgentLabelUpdated:
+      description: |
+        The agent label setting changed (an accepted `setAgentLabel`).
+        Broadcast to every connected office of the adapter, the one that sent
+        it included, so they all draw the same labels; `agentLabel` is the
+        setting read back after the write. A malformed `setAgentLabel` is
+        answered to its sender alone with `agentLabelUpdated` carrying the
+        setting that stands; a read-only office's is answered with the
+        settings snapshot (`settingsLoaded`), like every refused setting.
+      type: object
+      additionalProperties: false
+      required: [type, agentLabel]
       properties:
         type:
-          const: bypassPermissionsUpdated
-        enabled:
+          const: agentLabelUpdated
+        agentLabel:
+          $ref: '#/components/schemas/AgentLabelSetting'
+
+    SoundUpdated:
+      description: |
+        The chime's settings on this adapter, as stored: broadcast to every
+        connected office after an accepted `setSoundEnabled` or `setSound`, so
+        every office plays what its Settings shows; sent to the sender alone
+        when its `setSound` was refused (a malformed value), so its controls
+        snap back to the stored setting.
+      type: object
+      additionalProperties: false
+      required: [type, soundEnabled, sound]
+      properties:
+        type:
+          const: soundUpdated
+        soundEnabled:
           type: boolean
+          description: The master switch (Sound Notifications); off silences every moment.
+        sound:
+          $ref: '#/components/schemas/SoundSetting'
+
+    PermissionMode:
+      description: |
+        How much the agents launched from the office ask before they act,
+        one setting per host for every launch and resume (the Tutorial's
+        Guide excepted, always auto): `ask` is the provider's ask mode, named
+        on the launch (a CLI's own start mode can be looser: Claude Code
+        starts in auto), `auto` is the provider's auto mode (the CLI
+        decides, still asking before risky actions), `skip` its skip mode
+        (never asks). A host that has chosen none runs in `auto` (as `ask`
+        where the provider declares no auto mode).
+      type: string
+      enum: [ask, auto, skip]
+
+    PermissionModeUpdated:
+      description: |
+        The host's permission mode changed (an accepted `setPermissionMode`).
+        Broadcast to every connected office, the one that sent it included,
+        so every Settings window shows the mode the next launch will actually
+        use. `mode` is the persisted value read back after the write, not an
+        echo of the request.
+      type: object
+      additionalProperties: false
+      required: [type, mode]
+      properties:
+        type:
+          const: permissionModeUpdated
+        mode:
+          $ref: '#/components/schemas/PermissionMode'
 
     HooksStatus:
       description: |
@@ -1116,6 +1297,9 @@ components:
         defaults to true while first-run consent is still pending and nothing
         is installed yet. Sent after the connect handshake and whenever the
         install state changes (consent granted, settings toggle, uninstall).
+        Carries the provider's own consent copy (its consentDisclosure(), the
+        terms the Intro's ask shows), which the Settings switch offers behind
+        its Read more.
       type: object
       additionalProperties: false
       required: [type, providerId, installed]
@@ -1131,6 +1315,59 @@ components:
             verdict in particular reads only the provider it asked about.
         installed:
           type: boolean
+        headline:
+          type: string
+          description: The title of the terms behind the Settings switch's Read more.
+        disclosure:
+          type: string
+          description: >-
+            What installing writes, what data moves and how to undo it, for
+            the user to read before allowing it (paragraphs split on blank lines).
+
+    CliSignInStatus:
+      description: |
+        Whether the provider's CLI is signed in to its account on this machine,
+        and the sign-in under way if there is one. The answer to
+        `requestCliSignInStatus`, `startCliSignIn` and `submitCliSignInCode`, to
+        the client that asked only; a sign-in that ends (signed in, refused,
+        timed out) is told to the client that started it. A provider with no
+        sign-in of its own is reported signed in. Privileged connections only.
+      type: object
+      additionalProperties: false
+      required: [type, providerId, signedIn]
+      properties:
+        type:
+          const: cliSignInStatus
+        providerId:
+          type: string
+          description: The provider this is about (HookProvider.id).
+        signedIn:
+          type: boolean
+        planLimits:
+          type: boolean
+          description: >-
+            False when the account signed in has no plan limits to report (a
+            pay-per-use API account): the usage bars are neither offered nor
+            shown. Absent = it has, or the CLI does not say.
+        cliMissing:
+          type: boolean
+          description: >-
+            The CLI is not installed on this machine, so there is nothing to
+            sign in yet (`signedIn` is false). The Intro's install step covers
+            it; the sign-in step waits for a CLI that can be asked.
+        signInUrl:
+          type: string
+          description: >-
+            Present while a sign-in is under way: the provider's page to sign in
+            on. It ends on a code, which `submitCliSignInCode` hands back.
+        openedOnHost:
+          type: boolean
+          description: >-
+            With `signInUrl`: the CLI was left to open a browser on the host
+            itself, where signing in finishes without a code.
+        error:
+          type: string
+          description: Why the last sign-in did not finish, in words for the user.
 
     UsageBridgeStatus:
       description: |
@@ -1160,8 +1397,8 @@ components:
           type: string
           description: >-
             What installing writes, what data moves and how to undo it — the
-            provider's own copy, shown before the user confirms (paragraphs
-            split on blank lines).
+            provider's own copy, behind the Settings switch's Read more
+            (paragraphs split on blank lines).
         error:
           type: string
           description: Why the last change failed (sent to the asker only).
@@ -1696,6 +1933,68 @@ components:
       type: string
       enum: [unanswered, granted, declined]
 
+    OfficeMcpToolGroupId:
+      description: |
+        A tool group of the Pixel Office MCP: the part of the office its tools
+        act on. `shells` = the PC shells.
+      type: string
+      enum: [layout, characters, agents, directories, shells, help]
+
+    OfficeMcpToolLevel:
+      description: |
+        A tool group's level: `off` = none of its tools, `readOnly` = its
+        reading tools alone, `full` = all of them. A group never set is `full`.
+      type: string
+      enum: ['off', readOnly, full]
+
+    OfficeMcpToolGroupLevel:
+      description: |
+        A tool group's level as the status reports it: one of the three
+        levels, or `custom` while any of its tools is switched by hand
+        (status only: a client sets a level, never `custom`).
+      type: string
+      enum: ['off', readOnly, full, custom]
+
+    OfficeMcpToolGroup:
+      description: One tool group as the office's Settings shows it, with its tools.
+      type: object
+      additionalProperties: false
+      required: [id, title, description, level, tools]
+      properties:
+        id:
+          $ref: '#/components/schemas/OfficeMcpToolGroupId'
+        title:
+          type: string
+        description:
+          type: string
+          description: One line saying what its tools do.
+        level:
+          $ref: '#/components/schemas/OfficeMcpToolGroupLevel'
+        tools:
+          type: array
+          description: Its tools this office serves, in the order agents see them.
+          items:
+            $ref: '#/components/schemas/OfficeMcpToolState'
+
+    OfficeMcpToolState:
+      description: |
+        One Pixel Office MCP tool and whether agents are offered it now: its
+        hand switch if it has one, else its group's level.
+      type: object
+      additionalProperties: false
+      required: [name, title, changes, 'on']
+      properties:
+        name:
+          type: string
+          description: The tool's name (agents see it as `mcp__pixel-office__<name>`).
+        title:
+          type: string
+        changes:
+          type: boolean
+          description: Whether it changes anything (false = it only reads).
+        'on':
+          type: boolean
+
     OfficeMcpConsentRequest:
       description: |
         Ask this client the Intro's Pixel Office MCP step: may the agents this
@@ -1724,20 +2023,27 @@ components:
       description: |
         The Pixel Office MCP's settings as recorded: the consent answer
         (`unanswered` until one is given; `granted` = launches and resumes get
-        the MCP, `declined` = they don't) and whether it is read-only (agents
-        may list and read, nothing else). Sent on connect and broadcast after
-        every change, privileged connections of a server that offers the MCP
-        only. Carries the disclosure the Settings switch confirms with.
+        the MCP, `declined` = they don't) and its tool groups (docs/adr/0010).
+        Sent on connect and broadcast after every change, privileged
+        connections of a server that offers the MCP only. Carries the
+        disclosure behind the Settings switch's Read more.
       type: object
       additionalProperties: false
-      required: [type, consent, readOnly, headline, disclosure]
+      required: [type, consent, toolGroups, headline, disclosure]
       properties:
         type:
           const: officeMcpStatus
         consent:
           $ref: '#/components/schemas/OfficeMcpConsentState'
-        readOnly:
-          type: boolean
+        toolGroups:
+          type: array
+          description: >-
+            Each tool group this office offers (a group none of whose tools
+            this adapter serves is left out: VS Code has no PC shells), in
+            Settings' order. The levels are machine-wide and kept while the
+            MCP is off.
+          items:
+            $ref: '#/components/schemas/OfficeMcpToolGroup'
         headline:
           type: string
         disclosure:
@@ -1778,6 +2084,13 @@ components:
         cliInstalled:
           type: boolean
           description: Whether the provider's CLI was found on this machine; the Intro's "get Claude Code" step shows only when it wasn't.
+        returning:
+          type: boolean
+          description: >-
+            Someone has used this office before: the usage bars are on or the
+            Pixel Office MCP was answered. The Intro then greets them again
+            instead of introducing itself. Absent on a replay (Settings →
+            Replay the Intro), which is the full tour.
         disclosure:
           type: string
           description: |
@@ -1976,18 +2289,153 @@ components:
           items:
             type: integer
 
-    ExternalAssetDirectoriesUpdated:
-      description: External asset directory list changed (after add/remove).
+    ExternalAssetsLoaded:
+      description: >-
+        Every external asset the user added, in the order they load (later
+        furniture of the same id wins), with what each gave the office and the
+        problems the loader found in it. To privileged offices only: in the
+        connect snapshot and, broadcast to every privileged office, after every
+        add, remove and reload (the office's art is re-sent beside it through
+        the usual asset messages). Carries no image data: the office draws an
+        entry's thumbnails from the sprites those messages brought, by the
+        loaded ids.
       type: object
       additionalProperties: false
-      required: [type, dirs]
+      required: [type, assets]
       properties:
         type:
-          const: externalAssetDirectoriesUpdated
-        dirs:
+          const: externalAssetsLoaded
+        assets:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExternalAsset'
+
+    ExternalAsset:
+      description: One external asset as the office lists it.
+      type: object
+      additionalProperties: false
+      required: [id, kind, origin, path, counts, loaded, problems]
+      properties:
+        id:
+          type: string
+        kind:
+          $ref: '#/components/schemas/ExternalAssetKind'
+        origin:
+          $ref: '#/components/schemas/ExternalAssetOrigin'
+        path:
+          type: string
+          description: Its full path on the host.
+        counts:
+          $ref: '#/components/schemas/ExternalAssetCounts'
+        loaded:
+          $ref: '#/components/schemas/ExternalAssetLoadedIds'
+        problems:
+          type: array
+          description: >-
+            What the loader found wrong in it, one line each (a manifest that
+            does not validate, a dropped interactive block, an image of the
+            wrong size). An entry that loaded nothing says why here: not
+            found, not readable, nothing recognised.
+          items:
+            type: string
+
+    ExternalAssetKind:
+      description: >-
+        What an external asset is, detected when it is added: `pack`, a
+        folder of many (assets/furniture, assets/characters, assets/pets);
+        `furniture`, one furniture's folder (its manifest.json and images);
+        `image`, one PNG, a character sheet (`char_N.png`) or a pet sheet
+        (`pet.png`).
+      type: string
+      enum: [pack, furniture, image]
+
+    ExternalAssetRejected:
+      description: >-
+        An `addLinkedAsset` whose path is none of the three kinds (not found,
+        not readable, a folder with nothing recognised, a file that is not a
+        PNG, an image that is neither a character nor a pet sheet by its name
+        and size), or an `importExternalAsset` refused (any of those, an asset
+        that loads nothing, one too large or holding a link). To its sender
+        alone; nothing was saved or kept.
+      type: object
+      additionalProperties: false
+      required: [type, path, reason]
+      properties:
+        type:
+          const: externalAssetRejected
+        path:
+          type: string
+          description: The path as submitted (or picked), before `~` is expanded.
+        reason:
+          type: string
+          description: Why it was refused, shown in place on the External assets tab.
+        import:
+          type: boolean
+          description: True when it refuses an `importExternalAsset` (shown on the Import row, not the Link row).
+
+    ExternalAssetImportCollision:
+      description: >-
+        An `importExternalAsset` of an asset named as an earlier import: nothing
+        was kept, and the office asks before replacing it (the same message
+        again with `path` and `replace: true`). To its sender alone.
+      type: object
+      additionalProperties: false
+      required: [type, path, name]
+      properties:
+        type:
+          const: externalAssetImportCollision
+        path:
+          type: string
+          description: The path on the host that was picked, to import again on a confirmed replace.
+        name:
+          type: string
+          description: The name both imports go by (the folder the office keeps the copy in).
+
+    ExternalAssetOrigin:
+      description: >-
+        Where its files are: `linked`, read where they live on the host
+        (removing it forgets the entry, the files stay); `imported`, the
+        office's own copy in its imported-assets folder under the Pixel Agents
+        home (removing it deletes the copy).
+      type: string
+      enum: [linked, imported]
+
+    ExternalAssetCounts:
+      description: How many furniture (pieces, not their orientations and states), characters and pets it gave the office.
+      type: object
+      additionalProperties: false
+      required: [furniture, characters, pets]
+      properties:
+        furniture:
+          type: integer
+        characters:
+          type: integer
+        pets:
+          type: integer
+
+    ExternalAssetLoadedIds:
+      description: >-
+        What it loaded, by the key the office receives each under:
+        `furniture` the catalogue ids in `furnitureAssetsLoaded` (every
+        orientation and state), `characters` positions in
+        `characterSpritesLoaded.characters`, `pets` positions in
+        `petSpritesLoaded.pets`.
+      type: object
+      additionalProperties: false
+      required: [furniture, characters, pets]
+      properties:
+        furniture:
           type: array
           items:
             type: string
+        characters:
+          type: array
+          items:
+            type: integer
+        pets:
+          type: array
+          items:
+            type: integer
 
     DirectoriesLoaded:
       description: |
@@ -3310,6 +3758,60 @@ components:
         enabled:
           type: boolean
 
+    SetSound:
+      description: |
+        Settings → General: the whole sound setting (volume and moments) under
+        the master switch, which stays `setSoundEnabled`. Refused unless it is
+        a valid `SoundSetting` (core/src/soundSetting.ts), the stored one then
+        re-sent as `soundUpdated`.
+      type: object
+      additionalProperties: false
+      required: [type, sound]
+      properties:
+        type:
+          const: setSound
+        sound:
+          $ref: '#/components/schemas/SoundSetting'
+
+    DiscordInvite:
+      description: >-
+        How often the Intro's closing step has shown the Discord invite in this
+        office, and whether it was followed. It is shown to a new user, then at
+        most once more as a reminder, and never again once followed.
+      type: object
+      additionalProperties: false
+      required: [shown, joined]
+      properties:
+        shown:
+          type: integer
+          minimum: 0
+        joined:
+          type: boolean
+
+    SoundSetting:
+      description: |
+        The chime's volume and the moments it plays at, per adapter (validated
+        by core/src/soundSetting.ts parseSoundSetting). Absent from an older
+        settings file = every moment on at today's volume.
+      type: object
+      additionalProperties: false
+      required: [volume, turnDone, waitingForInput, permissionRequest]
+      properties:
+        volume:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: 0 to 100; 50 is the chime's original level.
+        turnDone:
+          type: boolean
+          description: Chime when an agent's turn is done.
+        waitingForInput:
+          type: boolean
+          description: Chime when an agent stops to wait for the user's input.
+        permissionRequest:
+          type: boolean
+          description: Chime when an agent asks for permission.
+
     SetLastSeenVersion:
       type: object
       additionalProperties: false
@@ -3320,7 +3822,25 @@ components:
         version:
           type: string
 
+    SetAgentLabel:
+      description: |
+        Settings → Agents: the whole agent label setting, replacing the stored
+        one. A malformed setting is refused and answered with
+        `agentLabelUpdated` carrying the setting that stands; an accepted one
+        is broadcast the same way to every office.
+      type: object
+      additionalProperties: false
+      required: [type, agentLabel]
+      properties:
+        type:
+          const: setAgentLabel
+        agentLabel:
+          $ref: '#/components/schemas/AgentLabelSetting'
+
     SetAlwaysShowLabels:
+      description: >-
+        Fork (MOS-1301): show every character's activity icon, not only the
+        hovered or selected one's (settingsLoaded.alwaysShowLabels).
       type: object
       additionalProperties: false
       required: [type, enabled]
@@ -3374,9 +3894,9 @@ components:
 
     SetUsageBridgeEnabled:
       description: |
-        Settings → Usage Bars: install the provider's usage bridge (the user
-        confirmed its disclosure — this is the consent) or restore the user's
-        settings. Answered with `usageBridgeStatus`.
+        Settings → Usage Bars: install the provider's usage bridge (the
+        switch, its disclosure behind Read more beside it — this is the
+        consent) or restore the user's settings. Answered with `usageBridgeStatus`.
       type: object
       additionalProperties: false
       required: [type, providerId, enabled]
@@ -3479,9 +3999,11 @@ components:
     StartTutorial:
       description: |
         The user said yes to the tutorial's permission step and the greeter
-        sat down: launch the Guide as a real Claude Code agent (wearing
-        `palette`, the greeter's character, and named after it, in `seatId`,
-        the seat it walked to, when free), given the Pixel Office MCP and the
+        sat down, or pressed Settings → Replay the Tutorial: launch the Guide
+        as a real Claude Code agent (wearing `palette`, the greeter's
+        character or, on a replay, one of the cast at random, and named after
+        it; in `seatId`, the seat the greeter walked to, when free; a replay
+        names none), given the Pixel Office MCP and the
         onboarding skill, its first message that skill's command. Answered with a `tutorialStatus`
         broadcast carrying the run, or `tutorialRejected` to the sender.
         Nothing launches without it.
@@ -3530,8 +4052,8 @@ components:
 
     SetOfficeMcpEnabled:
       description: |
-        Settings → Pixel Office MCP: on (the user confirmed its disclosure —
-        this is the grant) or off (a decline: every running agent's access is
+        Settings → Pixel Office MCP: on (the switch, its disclosure behind
+        Read more beside it — this is the grant) or off (a decline: every running agent's access is
         revoked at once). Answered with an `officeMcpStatus` broadcast.
       type: object
       additionalProperties: false
@@ -3542,19 +4064,55 @@ components:
         enabled:
           type: boolean
 
-    SetOfficeMcpReadOnly:
+    SetOfficeMcpToolGroup:
       description: |
-        Settings → Pixel Office MCP read-only: while on, agents may list and
-        read through it, and every tool that would change something refuses.
-        Takes effect at once for running agents. Answered with an
+        Settings → Pixel Office MCP: one tool group's level, clearing its
+        tools' hand switches in the same write. Machine-wide, and takes
+        effect at once for running agents (their next request is offered
+        only the tools that are on). Answered with an `officeMcpStatus`
+        broadcast.
+      type: object
+      additionalProperties: false
+      required: [type, group, level]
+      properties:
+        type:
+          const: setOfficeMcpToolGroup
+        group:
+          $ref: '#/components/schemas/OfficeMcpToolGroupId'
+        level:
+          $ref: '#/components/schemas/OfficeMcpToolLevel'
+
+    SetAllOfficeMcpToolGroups:
+      description: |
+        Settings → Pixel Office MCP → Set all: every tool group at one level
+        and every hand switch cleared, in one write. Answered with an
         `officeMcpStatus` broadcast.
       type: object
       additionalProperties: false
-      required: [type, readOnly]
+      required: [type, level]
       properties:
         type:
-          const: setOfficeMcpReadOnly
-        readOnly:
+          const: setAllOfficeMcpToolGroups
+        level:
+          $ref: '#/components/schemas/OfficeMcpToolLevel'
+
+    SetOfficeMcpTool:
+      description: |
+        Settings → Pixel Office MCP → a group's tools: switch one tool on or
+        off by hand, winning over its group's level until a level is chosen
+        for its group again (or Set all). A switch that only repeats what the
+        level gives is not kept. Refused for `tutorial` and for a tool this
+        office does not serve. Answered with an `officeMcpStatus` broadcast.
+      type: object
+      additionalProperties: false
+      required: [type, tool, 'on']
+      properties:
+        type:
+          const: setOfficeMcpTool
+        tool:
+          type: string
+          description: The tool's name, as `officeMcpStatus` lists it.
+        'on':
           type: boolean
 
     HooksConsentResponse:
@@ -3608,13 +4166,19 @@ components:
           type: boolean
 
     ExportLayout:
-      description: Trigger layout export via host-native save dialog.
+      description: |
+        Save the layout on screen, unsaved changes included, through the host-native
+        save dialog (the layout editor's Export Layout). Embedded hosts only; a browser
+        client downloads it itself.
       type: object
       additionalProperties: false
-      required: [type]
+      required: [type, layout]
       properties:
         type:
           const: exportLayout
+        layout:
+          type: object
+          description: The layout to write, as the editor holds it; format owned by the rendering layer.
 
     ExportFile:
       description: |
@@ -3650,30 +4214,78 @@ components:
         type:
           const: openSessionsFolder
 
-    AddExternalAssetDirectory:
+    AddLinkedAsset:
       description: >-
-        Add an external asset directory. In VS Code the host shows a native
-        directory picker and omits `path`; the standalone browser has no native
-        picker, so it supplies an absolute `path` typed by the user.
+        Link an external asset on the host, read where it is: a pack folder,
+        one furniture's folder, or one image (a character or pet sheet); its
+        kind is detected from the path. In VS Code the office omits `path` and
+        the host's picker (a file or a folder) asks for it; the browser has no
+        picker for the host's disk, so it sends the path the user typed. A
+        path already listed is not added twice. Answered by
+        `externalAssetsLoaded` and the office's art, to every office, or by
+        `externalAssetRejected` to the sender alone when the path is none of
+        the three.
       type: object
       additionalProperties: false
       required: [type]
       properties:
         type:
-          const: addExternalAssetDirectory
+          const: addLinkedAsset
         path:
           type: string
-          description: Absolute directory path (standalone browser only; omitted in VS Code).
+          description: Absolute path on the host (omitted in VS Code, where the picker asks).
 
-    RemoveExternalAssetDirectory:
-      description: Remove an external asset directory by path.
+    ImportExternalAsset:
+      description: >-
+        Import an external asset: the office copies it into its own
+        imported-assets folder, validates the copy with the same detection and
+        loader as a linked asset, and keeps it only if it loads. The office's
+        picker path, VS Code's (a webview cannot reach an HTTP route): without
+        `path` the host's picker (a file or a folder) asks for it. A browser
+        imports from its own device through `POST /api/external-assets/import`
+        instead. Answered by `externalAssetsLoaded` and the office's art, to
+        every office; by `externalAssetRejected` to the sender alone when it is
+        refused; or by `externalAssetImportCollision` when an earlier import
+        goes by the same name and `replace` is not set.
       type: object
       additionalProperties: false
-      required: [type, path]
+      required: [type]
       properties:
         type:
-          const: removeExternalAssetDirectory
+          const: importExternalAsset
         path:
+          type: string
+          description: Absolute path on the host to copy (omitted to ask the picker).
+        replace:
+          type: boolean
+          description: A confirmed replace of the earlier import of the same name.
+
+    RemoveExternalAsset:
+      description: >-
+        Remove an external asset by id. A linked asset is only forgotten: its
+        files stay where they are. An imported asset's copy is deleted.
+        Furniture already placed from it shows as any furniture whose art is
+        missing.
+      type: object
+      additionalProperties: false
+      required: [type, id]
+      properties:
+        type:
+          const: removeExternalAsset
+        id:
+          type: string
+
+    ReloadExternalAssets:
+      description: >-
+        Read an external asset's files again (`id`), or every one's (no
+        `id`), so an edit reaches the office without a restart.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: reloadExternalAssets
+        id:
           type: string
 
     SaveAreaMappings:
@@ -3743,18 +4355,19 @@ components:
           type: boolean
           description: The user confirmed closing it with a command running.
 
-    SetBypassPermissions:
+    SetPermissionMode:
       description: >-
-        Persist the host's skip-permissions posture. Applied host-side when
-        building the launch command; never sent per launch.
+        Persist the host's permission mode. Applied host-side when building
+        every launch command; never sent per launch. A mode the launching
+        provider does not offer is ignored.
       type: object
       additionalProperties: false
-      required: [type, enabled]
+      required: [type, mode]
       properties:
         type:
-          const: setBypassPermissions
-        enabled:
-          type: boolean
+          const: setPermissionMode
+        mode:
+          $ref: '#/components/schemas/PermissionMode'
 
     SetShowHostDirectories:
       description: >-
@@ -3787,6 +4400,22 @@ components:
         path:
           type: string
 
+    ReplayIntro:
+      description: >-
+        Settings → Replay the Intro: ask this office the Intro's questions
+        again, whatever was answered before. Privileged. Answered to the
+        sender alone with a `hooksConsentRequest` per hook provider and,
+        where the server offers the Pixel Office MCP, an
+        `officeMcpConsentRequest` after them; nothing is changed until the
+        choices step is answered (each answer the usual absolute state), and
+        closing the replayed Intro changes nothing.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          const: replayIntro
+
     SaveDirectory:
       description: |
         Add or edit a user-defined Directory. `previousPath` identifies the entry
@@ -3801,6 +4430,9 @@ components:
         checked over ssh (`test -d`) and stored in that host's config.json
         `remoteHosts[].directories`; success rebroadcasts
         `remoteLaunchHostsLoaded`.
+        A `previousPath` naming a host Directory (one no user-defined Directory
+        shadows) edits that host row: only `characters` and `characterOrder` are
+        taken, its name and path stay the host's, and it stays a host row.
       type: object
       additionalProperties: false
       required: [type, name, path]
@@ -4022,6 +4654,64 @@ components:
         directoryPath:
           type: string
 
+    RequestCliSignInStatus:
+      description: >-
+        Ask whether the provider's CLI is signed in: the host replies
+        `cliSignInStatus` to this client only (with the sign-in under way, if
+        this client started one). Privileged.
+      type: object
+      additionalProperties: false
+      required: [type, providerId]
+      properties:
+        type:
+          const: requestCliSignInStatus
+        providerId:
+          type: string
+
+    StartCliSignIn:
+      description: >-
+        Start signing the provider's CLI in (Claude: `claude auth login`),
+        replacing a sign-in already under way. Answered with `cliSignInStatus`
+        carrying the page to sign in on, and again when it ends. `onHost` says
+        the office is open on the host itself, so the CLI may open the browser
+        there and finish without a code; otherwise the host opens nothing and
+        the office opens `signInUrl`. Privileged.
+      type: object
+      additionalProperties: false
+      required: [type, providerId, onHost]
+      properties:
+        type:
+          const: startCliSignIn
+        providerId:
+          type: string
+        onHost:
+          type: boolean
+        account:
+          $ref: '#/components/schemas/CliSignInAccount'
+
+    CliSignInAccount:
+      description: >-
+        Which kind of account a sign-in is for: the provider's subscription
+        (the default when absent) or its pay-per-use API account.
+      type: string
+      enum: [subscription, api]
+
+    SubmitCliSignInCode:
+      description: >-
+        The code the provider's sign-in page ended on, handed to the sign-in
+        under way; ignored when there is none. The outcome arrives as
+        `cliSignInStatus`. Privileged.
+      type: object
+      additionalProperties: false
+      required: [type, providerId, code]
+      properties:
+        type:
+          const: submitCliSignInCode
+        providerId:
+          type: string
+        code:
+          type: string
+
     RequestWorktreeOptions:
       description: >-
         Ask what a new Worktree of a Directory's repo can be: the host replies
@@ -4084,6 +4774,17 @@ components:
           const: setShowAreas
         enabled:
           type: boolean
+
+    SetDiscordInvite:
+      description: The Discord invite's count as it stands after the Intro showed it, or it was followed (stored only).
+      type: object
+      additionalProperties: false
+      required: [type, invite]
+      properties:
+        type:
+          const: setDiscordInvite
+        invite:
+          $ref: '#/components/schemas/DiscordInvite'
 
     RequestDiagnostics:
       description: Request agent connection diagnostics (server responds with agentDiagnostics).
@@ -4587,7 +5288,8 @@ components:
     FurnitureAgentUse:
       description: |
         How agents use a furniture: `workstation` = agents work here (a seat facing it
-        pairs with it, and its agent at work is the `agentWorking` condition).
+        pairs with it; its agent at work is the `agentWorking` condition, the agent
+        seated at it, working or not, `agentSeated`).
       type: string
       enum: [workstation]
 
@@ -4599,16 +5301,18 @@ components:
     FurnitureCondition:
       description: |
         A fact the office holds about a piece: `agentWorking` = an agent is working at
-        it; `panelInUse` = its panel is in use (a PC: a live PC shell); `free` = neither.
+        it; `agentSeated` = an agent's seat is its workstation seat, working or idle;
+        `panelInUse` = its panel is in use (a PC: a live PC shell); `free` = no agent
+        seated at it and its panel not in use.
       type: string
-      enum: [agentWorking, panelInUse, free]
+      enum: [agentWorking, agentSeated, panelInUse, free]
 
     FurnitureLabelSpec:
       description: |
         A Furniture label: its name, then the first of its lines whose condition
         holds (a label says one thing: list the lines in the order a click resolves).
-        A line's text may name `{agent}` (the agent working at it; only in a line shown
-        on `agentWorking` alone) or `{panel}` (what its panel holds, a PC shell's
+        A line's text may name `{agent}` (the agent working at it, else the one seated
+        at it; only in a line shown on `agentWorking` and/or `agentSeated` alone) or `{panel}` (what its panel holds, a PC shell's
         Directory; only in a line shown on `panelInUse` alone).
       type: object
       additionalProperties: false

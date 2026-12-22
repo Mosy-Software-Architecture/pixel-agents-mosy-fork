@@ -353,7 +353,7 @@ export class HookEventHandler {
         // Both PostToolUse and PostToolUseFailure normalize to toolEnd. Distinguishing
         // them inside handlers would require extra info; the existing behavior was
         // identical for both (agentToolDone + clear currentHookToolId), so one branch suffices.
-        return this.handlePostToolUse(agent, agentId);
+        return this.handlePostToolUse(normEvent, agent, agentId);
       case 'subagentStart':
         return this.provider.team ? this.handleSubagentStart(event, agent, agentId) : undefined;
       case 'subagentEnd':
@@ -361,7 +361,7 @@ export class HookEventHandler {
       case 'permissionRequest':
         // Handles BOTH the PermissionRequest hook AND the Notification(permission_prompt)
         // hook -- normalizeHookEvent collapses them into one event kind.
-        return this.handlePermissionRequest(agent, agentId);
+        return this.handlePermissionRequest(normEvent, agent, agentId);
       case 'turnEnd':
         // Handles Stop AND Notification(idle_prompt) -- both normalize to turnEnd.
         // idle_prompt comes a minute after any unanswered turn: it only ends a
@@ -440,7 +440,7 @@ export class HookEventHandler {
     const toolName = normEvent.toolName;
     const toolInput = (normEvent.input as Record<string, unknown> | undefined) ?? {};
     const status = this.provider.formatToolStatus(toolName, toolInput);
-    const hookToolId = `hook-${Date.now()}`;
+    const hookToolId = normEvent.toolId;
 
     // Track for PostToolUse/SubagentStart correlation (always, even if suppressed below).
     // currentHookIsTeammateSpawn is the authoritative teammate-vs-subagent discriminator.
@@ -487,21 +487,26 @@ export class HookEventHandler {
    * Stop hook handles the idle transition. This is here for completeness and
    * to serve as a confirmation event for pending external sessions.
    */
-  private handlePostToolUse(agent: AgentState, agentId: number): void {
-    // The user answered the agent's question: it works again.
-    if (this.asksUser(agent) && agent.isWaiting && !hasInlineTeammates(agentId, this.agents)) {
-      agent.isWaiting = false;
-      this.agents.broadcast({ type: 'agentStatus', id: agentId, status: 'active' });
+  private handlePostToolUse(
+    normEvent: Extract<AgentEvent, { kind: 'toolEnd' }>,
+    agent: AgentState,
+    agentId: number,
+  ): void {
+    // The provider names the call that ended; 'current' (no id in the payload)
+    // means the newest one. Closing the newest by default left the first of two
+    // parallel calls open for the rest of the turn, and a permission request
+    // later in the turn marked that stale row "needs approval".
+    // An answered question: the agent is at work again.
+    if (agent.awaitingAnswer) {
+      this.agents.setAgentStatus(agentId, { active: true });
     }
-    if (agent.currentHookToolId) {
-      // Suppress tool display when lead has inline teammates (see handlePreToolUse)
-      if (!hasInlineTeammates(agentId, this.agents)) {
-        this.agents.broadcast({
-          type: 'agentToolDone',
-          id: agentId,
-          toolId: agent.currentHookToolId,
-        });
-      }
+    const toolId = normEvent.toolId === 'current' ? agent.currentHookToolId : normEvent.toolId;
+    if (!toolId) return;
+    // Suppress tool display when lead has inline teammates (see handlePreToolUse)
+    if (!hasInlineTeammates(agentId, this.agents)) {
+      this.agents.broadcast({ type: 'agentToolDone', id: agentId, toolId });
+    }
+    if (agent.currentHookToolId === toolId) {
       agent.currentHookToolId = undefined;
       agent.currentHookToolName = undefined;
     }
@@ -645,8 +650,13 @@ export class HookEventHandler {
     });
   }
 
-  /** Handle PermissionRequest: cancel heuristic timer, show permission bubble on agent + sub-agents. */
-  private handlePermissionRequest(agent: AgentState, agentId: number): void {
+  /** Handle PermissionRequest: cancel heuristic timer, show permission bubble on
+   *  agent + sub-agents. A question (`question`) is Waiting for input instead. */
+  private handlePermissionRequest(
+    normEvent: Extract<AgentEvent, { kind: 'permissionRequest' }>,
+    agent: AgentState,
+    agentId: number,
+  ): void {
     // When lead has inline teammates, route permission to the teammates instead.
     // The hook fires on the lead's session_id but the permission is for a teammate.
     const inlineTeammates = getInlineTeammates(agentId, this.agents);
@@ -660,9 +670,18 @@ export class HookEventHandler {
     }
 
     cancelPermissionTimer(agentId, this.permissionTimers);
-    // A question to the user arrives as a permission request too (its dialog
-    // is the approval card): the agent already shows it waits for input.
-    if (this.asksUser(agent)) return;
+    if (normEvent.question) {
+      // The agent asked the user something: Waiting for input until the
+      // answer lands (the question's toolEnd, or the next tool or turn end).
+      // Already said when its PreToolUse came in (the fork's inputRequestTools).
+      if (agent.turnStatus !== 'waiting for input') {
+        this.agents.setAgentStatus(agentId, { active: false, awaitingInput: true });
+      }
+      return;
+    }
+    // The same question's notification (Claude: Notification(permission_prompt),
+    // which names no tool) is not a second request.
+    if (agent.awaitingAnswer) return;
     agent.permissionSent = true;
     this.agents.broadcast({
       type: 'agentToolPermission',
@@ -676,13 +695,6 @@ export class HookEventHandler {
         parentToolId,
       });
     }
-  }
-
-  /** The agent's current hook tool asks the user something (AskUserQuestion,
-   *  ExitPlanMode): it waits for an answer, not for an approval. */
-  private asksUser(agent: AgentState): boolean {
-    const toolName = agent.currentHookToolName;
-    return !!toolName && (this.provider.inputRequestTools?.has(toolName) ?? false);
   }
 
   /**

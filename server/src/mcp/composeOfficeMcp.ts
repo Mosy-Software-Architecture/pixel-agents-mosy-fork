@@ -24,7 +24,7 @@ import {
 } from '../directories.js';
 import type { AgentTerminals } from '../terminal/agentTerminals.js';
 import { Tutorial, type TutorialSurface } from '../tutorial/tutorial.js';
-import { GUIDE_FALLBACK_NAME } from '../tutorial/tutorialCopy.js';
+import { GUIDE_FALLBACK_NAME, TUTORIAL_PREAPPROVED_TOOLS } from '../tutorial/tutorialCopy.js';
 import { describeTutorialQuest } from '../tutorial/tutorialDetails.js';
 import { layoutSignature } from '../tutorial/tutorialSightings.js';
 import { invalidateAttributionDirectories } from '../worktreeAttribution.js';
@@ -38,7 +38,7 @@ import { createLayoutEdits } from './layoutEdits.js';
 import { createLayoutOps, officeAssets } from './layoutOps.js';
 import { createLayoutPictures } from './layoutPictures.js';
 import { createClosing, createLaunching } from './lifecycle.js';
-import { createMessaging, type DeliveryGuard } from './messaging.js';
+import { createMessaging, type DeliveryGuard, sessionRoutes } from './messaging.js';
 import { type OfficeFacts, officeSnapshot } from './officeFacts.js';
 import { type AgentMcpAccess, OfficeMcp } from './officeMcp.js';
 import { handleOfficeMcpMessage } from './officeMcpMessages.js';
@@ -53,7 +53,7 @@ export interface OfficeMcpSurface {
   /** How it reads and writes its agents' terminals (Messages). */
   terminals: AgentTerminals;
   /** How a Message is checked before it is typed, and again before its Enter
-   *  (messaging.ts: `screenTokenGuard` where screens can be read, `turnGuard` where not). */
+   *  (messaging.ts: `terminalGuard` where the office runs the terminals, `turnGuard` where it only types into them). */
   deliveryGuard: DeliveryGuard;
   /** How it launches an agent for launch_agent, waiting until it joined; the
    *  launch gets the MCP like any other (`mcp`). Absent: launch_agent isn't offered. */
@@ -94,6 +94,9 @@ export interface OfficeMcpFeature extends AgentMcpAccess {
    * for it.
    */
   handshake(send: (message: ServerMessage) => void, afterHooksAsks?: Promise<unknown>): void;
+  /** Settings → Replay the Intro: the Intro's MCP ask again, whatever was
+   *  answered, where the MCP is offered (`offered()`); elsewhere nothing. */
+  replayAsk(send: (message: ServerMessage) => void): void;
   /** Answer one of an office's MCP messages (consent, its switches, the editing
    *  locks, the layout editor's and the Characters view's undo); false when it isn't one. `client` is the office
    *  sending it; replies meant for it alone go to `reply`. */
@@ -141,7 +144,8 @@ export function composeOfficeMcp(surface: OfficeMcpSurface): OfficeMcpFeature {
     profiles: getCharacterProfiles,
     renderer: () => characterRenderer(getWardrobeItems()),
     // Every Directory of the office: the user's with their default characters, the
-    // host's with none (a host Directory has no defaults of its own).
+    // host's with none (a host Directory's defaults are the user's to choose in
+    // the office, never an agent's).
     directories: () =>
       officeDirectoryList(userDirectoryDefaults(), facts.directories()).map((d) => ({
         name: d.entry.name,
@@ -212,6 +216,8 @@ export function composeOfficeMcp(surface: OfficeMcpSurface): OfficeMcpFeature {
       configFor: (agentId) => officeMcp.configFor(agentId),
       revoke: (agentId) => officeMcp.revoke(agentId),
     },
+    // Never pre-approved for a tool the user switched off.
+    preapprovedTools: () => officeMcp.toolsOn(TUTORIAL_PREAPPROVED_TOOLS),
     readFacts: () => ({
       characterIds: getCharacterProfiles().flatMap((p) => (p.id ? [p.id] : [])),
       directoryPaths: readConfig().directories.map((d) => d.path),
@@ -227,13 +233,19 @@ export function composeOfficeMcp(surface: OfficeMcpSurface): OfficeMcpFeature {
       return cast[palette ?? greeterPalette(cast)]?.name || GUIDE_FALLBACK_NAME;
     },
     skills: facts.provider.skills,
+    model: facts.provider.mostCapableModel,
   });
   const closing = surface.close ? createClosing(facts, surface.close, terminals) : undefined;
   const launch = surface.launch;
   const office: OfficeOperations = {
     agents: createAgentsView(facts, (id) => terminals.has(id)),
     layout: createLayoutOps(facts, layoutEdits, layoutPictures),
-    messaging: createMessaging(store, terminals, surface.deliveryGuard),
+    messaging: createMessaging(
+      store,
+      terminals,
+      surface.deliveryGuard,
+      sessionRoutes(store, facts.provider),
+    ),
     visits,
     characters: createCharacterOps(facts, userDirectoryDefaults, characterEdits),
     directories,
@@ -264,6 +276,10 @@ export function composeOfficeMcp(surface: OfficeMcpSurface): OfficeMcpFeature {
       decide();
     },
     offered: () => officeMcp.offered(),
+
+    replayAsk(send) {
+      if (officeMcp.offered()) send(officeMcp.replayedConsentRequest());
+    },
 
     handshake(send, afterHooksAsks) {
       const offer = () => {

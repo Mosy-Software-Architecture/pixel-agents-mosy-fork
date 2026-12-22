@@ -66,15 +66,9 @@ describe('transcript parser: local commands', () => {
     return { agent: store.get(1)!, statuses: sent.filter((m) => m.type === 'agentStatus') };
   }
 
-  it.each([false, true])('a /model or !cmd run leaves an idle agent idle (hooks: %s)', (hooks) => {
-    const { agent, statuses } = feed(
-      [localCommandCaveat, modelCommand, modelCommandOutput, bashInput, bashOutput, compactSummary],
-      hooks,
-    );
-    expect(statuses).toEqual([]);
-    expect(agent.isWaiting).toBe(true);
-    expect(agent.turnActive).toBeFalsy();
-  });
+  // Fork (MOS-1301): which user records start a turn is upstream's reading now
+  // (transcriptParser.ts userTextMeaning, its own tests); a `!cmd`'s output
+  // the model answers does start one.
 
   it('a prompt still starts a turn', () => {
     const { agent, statuses } = feed([plainPrompt], false);

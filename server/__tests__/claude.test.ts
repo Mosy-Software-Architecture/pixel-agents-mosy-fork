@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { normalizeProjectPath } from '../../core/src/normalizeProjectPath.js';
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 describe('claudeProvider', () => {
   describe('identity', () => {
@@ -111,6 +112,31 @@ describe('claudeProvider', () => {
       expect(result?.event.kind).toBe('toolEnd');
     });
 
+    it('PreToolUse and PostToolUse name the same row from tool_use_id', () => {
+      const start = claudeProvider.normalizeHookEvent({
+        hook_event_name: 'PreToolUse',
+        session_id: 'sess-1',
+        tool_name: 'Bash',
+        tool_input: {},
+        tool_use_id: 'toolu_A',
+      });
+      const end = claudeProvider.normalizeHookEvent({
+        hook_event_name: 'PostToolUse',
+        session_id: 'sess-1',
+        tool_use_id: 'toolu_A',
+      });
+      expect(start?.event).toMatchObject({ kind: 'toolStart', toolId: 'hook-toolu_A' });
+      expect(end?.event).toEqual({ kind: 'toolEnd', toolId: 'hook-toolu_A' });
+    });
+
+    it('PostToolUse without tool_use_id falls back to the sentinel', () => {
+      const result = claudeProvider.normalizeHookEvent({
+        hook_event_name: 'PostToolUse',
+        session_id: 'sess-1',
+      });
+      expect(result?.event).toEqual({ kind: 'toolEnd', toolId: 'current' });
+    });
+
     it('normalizes PostToolUseFailure to toolEnd (same as PostToolUse)', () => {
       const result = claudeProvider.normalizeHookEvent({
         hook_event_name: 'PostToolUseFailure',
@@ -206,6 +232,23 @@ describe('claudeProvider', () => {
         notification_type: 'idle_prompt',
       });
       expect(result?.event).toEqual({ kind: 'turnEnd', idle: true });
+    });
+
+    it("an AskUserQuestion's PermissionRequest is a question; a tool's is not", () => {
+      const ask = claudeProvider.normalizeHookEvent({
+        hook_event_name: 'PermissionRequest',
+        session_id: 'sess-1',
+        tool_name: 'AskUserQuestion',
+        tool_input: {},
+      });
+      const bash = claudeProvider.normalizeHookEvent({
+        hook_event_name: 'PermissionRequest',
+        session_id: 'sess-1',
+        tool_name: 'Bash',
+        tool_input: { command: 'ls' },
+      });
+      expect(ask?.event).toEqual({ kind: 'permissionRequest', question: true });
+      expect(bash?.event).toEqual({ kind: 'permissionRequest' });
     });
 
     it('lists AskUserQuestion and ExitPlanMode as input requests, never needing approval', () => {
@@ -336,7 +379,7 @@ describe('claudeProvider', () => {
         write(path.join(repo, '.claude', 'settings.local.json'), ['vendor', 7]);
         expect(convention.symlinkDirectories?.(repo)).toEqual(['node_modules', '.venv', 'vendor']);
       } finally {
-        fs.rmSync(repo, { recursive: true, force: true });
+        removeTempDir(repo);
         if (before) fs.writeFileSync(userSettings, before);
         else fs.rmSync(userSettings, { force: true });
       }

@@ -11,10 +11,12 @@
 
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getCharacterProfiles } from '../src/characterProfilesStore.js';
+import { getOfficeMcpTools } from '../src/configPersistence.js';
 
 interface FakeTerminal {
   name: string;
@@ -226,7 +228,22 @@ describe('the Pixel Office MCP in a VS Code office (composed embedded server, fa
       'tutorialStatus',
       'officeMcpConsentRequest',
     ]);
-    expect(asked[0]).toMatchObject({ consent: 'unanswered', readOnly: false });
+    expect(asked[0]).toMatchObject({ consent: 'unanswered' });
+    // Only the groups and tools this adapter offers: no PC shells, no launch or close.
+    const groups = asked[0].toolGroups as Array<{ id: string; tools: Array<{ name: string }> }>;
+    expect(groups.map((g) => g.id)).toEqual([
+      'layout',
+      'characters',
+      'agents',
+      'directories',
+      'help',
+    ]);
+    expect(groups.find((g) => g.id === 'agents')!.tools.map((t) => t.name)).toEqual([
+      'list_agents',
+      'read_agent_terminal',
+      'send_message',
+      'visit',
+    ]);
 
     // Unanswered: a launch runs the CLI with no MCP.
     const before = await launchTerminal();
@@ -237,9 +254,21 @@ describe('the Pixel Office MCP in a VS Code office (composed embedded server, fa
     const after = await launchTerminal();
     expect(after.terminal.commands[0]).toMatch(/^claude --session-id \S+ --mcp-config \S+$/);
 
-    // Settings' read-only switch, then turning it off: every office hears each.
-    expect(fromWebview({ type: 'setOfficeMcpReadOnly', readOnly: true }).handled).toBe(true);
-    expect(lastStatus()).toMatchObject({ readOnly: true });
+    // A tool group set in Settings, then Set all, then turning it off: every office hears each.
+    expect(
+      fromWebview({ type: 'setOfficeMcpToolGroup', group: 'layout', level: 'off' }).handled,
+    ).toBe(true);
+    expect(lastStatus()).toMatchObject({
+      toolGroups: expect.arrayContaining([expect.objectContaining({ id: 'layout', level: 'off' })]),
+    });
+    expect(fromWebview({ type: 'setAllOfficeMcpToolGroups', level: 'readOnly' }).handled).toBe(
+      true,
+    );
+    expect(
+      (lastStatus()!.toolGroups as Array<{ level: string }>).every((g) => g.level === 'readOnly'),
+    ).toBe(true);
+    // One config for both adapters: what VS Code set is what standalone reads.
+    expect(getOfficeMcpTools().levels).toMatchObject({ layout: 'readOnly', shells: 'readOnly' });
     expect(fromWebview({ type: 'setOfficeMcpEnabled', enabled: false }).handled).toBe(true);
     expect(lastStatus()).toMatchObject({ consent: 'declined' });
     // No tutorial without the MCP (this VS Code test office has no tutorial surface either).
@@ -299,14 +328,10 @@ describe('the Pixel Office MCP in a VS Code office (composed embedded server, fa
 
     turnEnds(b.id);
     await becomes(a.client, b.id, 'done');
-    expect(
-      await sendMessage(a.client, {
-        to: [b.id],
-        text: 'no enter',
-        submit: false,
-        screen_tokens: {},
-      }),
-    ).toEqual({ agent_id: b.id, delivered: true });
+    expect(await sendMessage(a.client, { to: [b.id], text: 'no enter', submit: false })).toEqual({
+      agent_id: b.id,
+      delivered: true,
+    });
     expect(typed.get(b.terminal)?.slice(2)).toEqual([
       `\x1b[200~[From ${characterName(a.id)}, agent ${a.id}] no enter\x1b[201~`,
     ]);
@@ -369,6 +394,59 @@ describe('the Pixel Office MCP in a VS Code office (composed embedded server, fa
     expect(typed.get(b.terminal)).toEqual([
       `\x1b[200~[From ${characterName(a.id)}, agent ${a.id}] carry on\x1b[201~`,
     ]);
+  });
+
+  it("with the CLI's session messaging: mid-turn text is still typed; text for an agent without a terminal is handed back", async () => {
+    allow();
+    const a = await launch();
+    const b = await launch();
+    const sessions = path.join(os.homedir(), '.claude', 'sessions');
+    /** The record a running Claude Code keeps of itself. */
+    const sessionRecord = (pid: number, sessionId: string, name: string) => {
+      fs.mkdirSync(sessions, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessions, `${String(pid)}.json`),
+        JSON.stringify({ pid, sessionId, name, messagingSocketPath: '/tmp/s.sock', updatedAt: 1 }),
+      );
+    };
+    try {
+      sessionRecord(process.pid, h.store.get(a.id)!.sessionId, 'window-a');
+      sessionRecord(process.ppid, h.store.get(b.id)!.sessionId, 'window-b');
+
+      // No screen to match here: text waits in a busy agent's input, as before.
+      working(b.id);
+      await becomes(a.client, b.id, 'active');
+      expect(await sendMessage(a.client, { to: [b.id], text: 'hi' })).toEqual({
+        agent_id: b.id,
+        delivered: true,
+      });
+      expect(typed.get(b.terminal)).toHaveLength(2);
+
+      // An adopted agent has no terminal of this window: its text goes by the CLI's own route.
+      h.store.set(
+        900,
+        createAgentState({
+          id: 900,
+          sessionId: 'adopted-session',
+          projectDir: h.workspace,
+          jsonlFile: path.join(h.workspace, 'adopted.jsonl'),
+          isExternal: true,
+        }),
+      );
+      sessionRecord(process.ppid, 'adopted-session', 'elsewhere-7');
+      const handed = await sendMessage(a.client, { to: [900], text: 'hi' });
+      expect(handed).toMatchObject({
+        agent_id: 900,
+        delivered: false,
+        send_with: 'SendMessage',
+        session_name: 'elsewhere-7',
+      });
+    } finally {
+      // The records only: the next test's agents are other sessions.
+      for (const pid of [process.pid, process.ppid]) {
+        fs.rmSync(path.join(sessions, `${String(pid)}.json`), { force: true });
+      }
+    }
   });
 
   // ── The rest ────────────────────────────────────────────────
@@ -502,6 +580,31 @@ describe('the Pixel Office MCP in a VS Code office (composed embedded server, fa
     }
   });
 
+  it("Replay the Intro asks the MCP's step again only where the MCP is offered", async () => {
+    const serving = anotherWindow();
+    const reusing = anotherWindow();
+    const server = new PixelAgentsServer();
+    try {
+      serving.mcp.setEndpoint(`http://127.0.0.1:${h.port}/mcp`);
+      allow();
+      const asked: Message[] = [];
+      serving.mcp.replayAsk((m) => asked.push({ ...m }));
+      expect(asked.map((m) => m.type)).toEqual(['officeMcpConsentRequest']);
+
+      await server.start({ store: reusing.store, embedded: true, officeMcp: reusing.mcp });
+      expect(reusing.mcp.offered()).toBe(false);
+      const notAsked: Message[] = [];
+      reusing.mcp.replayAsk((m) => notAsked.push({ ...m }));
+      expect(notAsked).toEqual([]);
+    } finally {
+      serving.mcp.dispose();
+      reusing.mcp.dispose();
+      server.stop();
+      serving.store.dispose();
+      reusing.store.dispose();
+    }
+  });
+
   it('a window whose server serves the MCP offers the tutorial as usual', async () => {
     const { store, mcp } = anotherWindow(guideLauncher);
     try {
@@ -562,10 +665,7 @@ describe('turnGuard: a CLI that declares no terminal input modes', () => {
         }),
       );
       store.setAgentStatus(1, { active: false, awaitingInput: false });
-      const verdict = await turnGuard(store, {}).check(
-        { id: 1, screenToken: undefined },
-        { text: 'hello', submit: true },
-      );
+      const verdict = await turnGuard(store, {}).check(1, { text: 'hello', submit: true });
       expect(verdict).toEqual({ ok: true, modes: PLAIN_INPUT_MODES });
     } finally {
       store.dispose();

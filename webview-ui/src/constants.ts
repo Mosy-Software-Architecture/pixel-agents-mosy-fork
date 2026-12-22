@@ -84,6 +84,8 @@ export const SELECTION_BUTTON_SHADOW_PX = 2;
 /** Space between the buttons, and between them and the item below. */
 export const SELECTION_BUTTON_GAP_PX = 4;
 export const BUBBLE_FADE_DURATION_SEC = 0.5;
+export const BUBBLE_SITTING_OFFSET_PX = 10;
+export const BUBBLE_VERTICAL_OFFSET_PX = 24;
 export const FALLBACK_FLOOR_COLOR = '#808080';
 
 // ── Layout pictures (officeMcp/layoutPicture.ts: picture_layout) ──
@@ -256,6 +258,10 @@ export const PERMISSION_NOTE_1_START_SEC = 0;
 export const PERMISSION_NOTE_2_START_SEC = 0.12;
 export const PERMISSION_NOTE_DURATION_SEC = 0.15;
 export const PERMISSION_VOLUME = 0.12;
+/** A volume moved with no pointer held (the keyboard) waits this long after
+ *  the last step before it plays the chime at the new volume and saves it:
+ *  one chime per setting, not per step. A drag does both when it lets go. */
+export const SOUND_VOLUME_SETTLE_MS = 250;
 
 // ── Furniture Animation ─────────────────────────────────────
 export const FURNITURE_ANIM_INTERVAL_SEC = 0.2;
@@ -274,17 +280,34 @@ export const CHARACTER_HIT_HALF_WIDTH = 8;
 export const CHARACTER_HIT_HEIGHT = 24;
 /** World px from a character's feet to its sprite's top edge (the tallest hair). */
 export const TOOL_OVERLAY_VERTICAL_OFFSET = 32;
+/** CSS px between the label's bottom and the sprite's top edge (or the bubble
+ *  over it). Negative: most hair stops a little below that edge. */
+export const TOOL_OVERLAY_GAP_PX = -2;
+/** An agent label's text sizes, per size setting: whole pixels of the pixel
+ *  font, never a scale transform. `normal` is the label as it always was. */
+export const AGENT_LABEL_FONT_PX = {
+  small: { teamRole: 16, activity: 18, subagentActivity: 16, origin: 14 },
+  normal: { teamRole: 18, activity: 22, subagentActivity: 20, origin: 16 },
+  large: { teamRole: 22, activity: 26, subagentActivity: 24, origin: 20 },
+} as const;
+/** An agent label's activity texts that say a status rather than a tool:
+ *  the office's labels and the Settings preview's samples say the same. */
+export const AGENT_ACTIVITY_TEXT = {
+  needsApproval: 'Needs approval',
+  waitingForInput: 'Waiting for input',
+  idle: 'Idle',
+} as const;
 
 // ── Greeter + Intro bubble ──────────────────────────────────
 /** Reserved character id for the Intro's greeter. Far outside both real agent
  *  ids (positive) and sub-agent ids (small negatives from -1 down). */
 export const GREETER_ID = -1_000_000_000;
 export { GREETER_CHARACTER_ID } from '../../core/src/greeterCharacter.js';
-/** Stacking order for the Intro's bubble. Deliberately BELOW the modal stack
+/** Stacking order for the Intro's dialog. Deliberately BELOW the modal stack
  *  (ui/Modal defaults to 50, ChangelogModal 51, the migration notice z-100): the
  *  Intro is diegetic furniture over the office, not a modal, so a modal opened
  *  on top of it must cover it rather than slide underneath. */
-export const INTRO_BUBBLE_Z_INDEX = 45;
+export const INTRO_DIALOG_Z_INDEX = 45;
 /** ToolOverlay stacking: the activity icons, then a hovered character's name
  *  panel, then the selected one's on top. Local to the office layer (App
  *  wraps ToolOverlay in a z-0 box), so they never rise above the UI. */
@@ -307,50 +330,38 @@ export const FURNITURE_LABEL_HOVER_GRACE_MS = 450;
 export const FURNITURE_LABEL_SELECTOR = '[data-testid="furniture-label"]';
 /** The Directory selector stands this far above its PC (a label hugs it; a menu of buttons needs air). */
 export const PC_DIRECTORY_SELECTOR_GAP_PX = 8;
-/** A PC shell's card draws its furniture in this state: a shell means the PC is on. */
-export const PC_SHELL_CARD_STATE = 'on';
 /** How a Furniture label names an agent that has no Nickname, character name or Directory. */
 export const UNNAMED_AGENT_LABEL = 'An agent';
-/** The greeter stands this many tiles in from the office's bottom-left corner
- *  (target tile (margin, rows-1-margin); nearest walkable tile if blocked). */
-export const GREETER_TILE_MARGIN = 3;
-/** World px above the greeter's anchor (feet) where the bubble's bottom sits.
- *  Kept well above the head target (INTRO_TAIL_TARGET_RISE_WORLD) so the
- *  tail squares have a visible run between bubble and head. */
-export const INTRO_BUBBLE_ANCHOR_RISE_WORLD = 44;
-/** World px right of the greeter's center where the bubble's left edge starts —
- *  just clear of the sprite so the tail points down-left at the head. */
-export const INTRO_BUBBLE_OFFSET_X_WORLD = 10;
-/** Bubble width cap (CSS px) and the margin kept from the container edges.
- *  Wide on purpose: the disclosure reads as three short paragraphs instead of
- *  a tall column (still clamped to the container on narrow panels). */
-export const INTRO_BUBBLE_MAX_WIDTH_PX = 560;
-export const INTRO_BUBBLE_EDGE_MARGIN_PX = 4;
+/** The Intro's dialog box: its width cap (CSS px), the gap kept from the
+ *  office's sides and from its foot (clear of the toolbar and the radio there), and the gap between it and the menu box above. */
+export const INTRO_DIALOG_MAX_WIDTH_PX = 560;
+export const INTRO_DIALOG_EDGE_MARGIN_PX = 12;
+export const INTRO_DIALOG_BOTTOM_PX = 72;
+export const INTRO_DIALOG_MENU_GAP_PX = 10;
+/** The dialog box's height (CSS px) as the Intro's camera counts it: fixed, so
+ *  the camera never moves with what the dialog shows. */
+export const INTRO_DIALOG_CAMERA_BOX_PX = 122;
+/** ms per letter as the greeter's line types out. */
+export const INTRO_DIALOG_TYPE_MS = 22;
+/** How long the greeter's goodbye stays up once typed out, before the tour ends by itself. */
+export const INTRO_FAREWELL_LINGER_MS = 1500;
+/** How much one message of the dialog may hold: this many rows of text, at
+ *  this many CSS px per letter (the dialog's font, averaged), over the box's
+ *  width less its padding; never fewer letters than the minimum, so a very
+ *  narrow panel gets taller messages rather than one word each. */
+export const INTRO_DIALOG_ROWS = 2;
+export const INTRO_DIALOG_LETTER_PX = 8;
+export const INTRO_DIALOG_PADDING_X_PX = 32;
+export const INTRO_DIALOG_MIN_LETTERS = 60;
 /** Where the Intro's Claude Code step sends people who don't have it yet. */
 export const CLAUDE_CODE_URL = 'https://claude.com/claude-code';
 export const CLAUDE_CODE_INSTALL_COMMAND = 'npm install -g @anthropic-ai/claude-code';
-/** Speech-tail squares: placed at fraction `t` along the segment from the
- *  bubble's nearest edge point to the greeter's head, shrinking toward the
- *  speaker. Recomputed every frame so the tail stays connected no matter where
- *  edge-clamping or panning puts the bubble relative to the character. */
-export const INTRO_TAIL_STEPS = [
-  { t: 0.25, size: 12 },
-  { t: 0.55, size: 9 },
-  { t: 0.82, size: 6 },
-] as const;
-/** World px above the greeter's anchor (feet) the tail points at — the head. */
-export const INTRO_TAIL_TARGET_RISE_WORLD = 26;
-/** Camera-offset caps while centering character + bubble. The ideal composition
- *  assumes the bubble fits beside/above the character; when it can't (narrow or
- *  short viewports clamp the bubble to the screen), uncapped offsets shove the
- *  greeter to the viewport edge. Horizontal offset is capped to this fraction
- *  of the viewport; vertical offset always keeps this many world px of the
- *  character visible above the bottom edge. */
-export const INTRO_CAMERA_MAX_X_OFFSET_VIEWPORT_FRACTION = 0.25;
+/** The Intro's camera centres the spot the greeter appears on in what the
+ *  dialog box leaves of the office: this many world px above its anchor
+ *  (feet) is the point centred, and on a very short panel this many world px
+ *  of office stay in view above and below that point's share. */
+export const INTRO_CAMERA_CHARACTER_RISE_WORLD = 16;
 export const INTRO_CAMERA_MIN_CHAR_VISIBLE_WORLD = 48;
-/** Extra downward camera shift (CSS px) so the character+bubble composition
- *  sits a bit above the vertical center instead of dead-centered. */
-export const INTRO_CAMERA_DOWN_SHIFT_PX = 50;
 
 // ── Context Fuel Gauge ──────────────────────────────────────
 /** Window assumed before the runtime reports one (it always does for agents
@@ -478,6 +489,12 @@ export const TERMINAL_HIDE_RIBBON_REST_RATIO = 0.75;
 export const MUGSHOT_CROP_TOP_ROW = 0;
 export const MUGSHOT_CROP_LEFT_COL = -1;
 export const MUGSHOT_CROP_SIDE_PX = 20;
+/** The speaker over the dialog box's top left: its mug shot's zoom (CSS px per
+ *  sprite pixel, whole) and the room it takes above the box (the mug shot's
+ *  height, MUGSHOT_CROP_SIDE_PX x the zoom, plus the 2 px border it stands on),
+ *  kept clear of the menu and counted by the camera. */
+export const INTRO_SPEAKER_MUG_ZOOM = 2;
+export const INTRO_SPEAKER_HEIGHT_PX = MUGSHOT_CROP_SIDE_PX * INTRO_SPEAKER_MUG_ZOOM + 2;
 /** The side of a Worktrees list row's square trash button: a 16 px icon in its 2 px border, with room. */
 export const WORKTREE_ROW_BUTTON_PX = 24;
 /** Integer sprite-pixel zoom. 2 = each sprite pixel is 2 px. */
@@ -522,6 +539,16 @@ export const TERMINAL_LINK_WINDOW_FEATURES = 'noopener,noreferrer';
  *  global; matchAll callers make their own global copy. */
 export const TERMINAL_URL_PATTERN =
   /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/;
+/** A run of text that may be a path printed in the terminal: everything up to
+ *  whitespace, a quote, a bracket or a separator programs put round paths
+ *  (`Read(src/a.ts)`, `--file=src/a.ts`, `a.ts, b.ts`). What a run must still
+ *  have to be asked about is terminalPaths.ts; whether it IS a path is the
+ *  server's answer (it exists), so this can afford to be loose. Global: used
+ *  with matchAll only. */
+export const TERMINAL_PATH_RUN_PATTERN = /[^\s"'`<>|()[\]{}=,;]+/g;
+/** How long the server's answer about a printed path is trusted before it is
+ *  asked again: a file an agent just wrote becomes a link on the next hover. */
+export const TERMINAL_PATH_CHECK_TTL_MS = 5_000;
 /** Largest OSC 52 clipboard write the terminal honours (clipboardKeys.ts),
  *  in base64 characters (~3 MB of text). Bigger ones are dropped rather than
  *  decoded: a runaway program shouldn't be able to stall the page. */
@@ -836,6 +863,42 @@ export const CHARACTER_PAINT_FALLBACK = '#000000';
 export const CAST_OFFICE_SYNC_MS = 150;
 export const CAST_HISTORY = { mergeMs: 500, limit: 100 } as const;
 
+// ── Settings window (settings/) ─────────────────────────────
+/** The side-panel form's size: the category list beside the chosen page. */
+export const SETTINGS_WINDOW_WIDTH_PX = 680;
+export const SETTINGS_WINDOW_HEIGHT_PX = 540;
+export const SETTINGS_NAV_WIDTH_PX = 190;
+/** Below this much width (a phone, a narrow VS Code panel) the window fills
+ *  the screen instead: the category list, then the chosen page with Back. */
+export const SETTINGS_SIDE_PANEL_MIN_WIDTH_PX = 600;
+/** The arrow after a tool group's "Tools": half an icon's usual size (CSS px per icon pixel). */
+export const SETTINGS_TOOLS_ARROW_SCALE = 1;
+/** The provider category's title before the server names the provider. */
+export const DEFAULT_PROVIDER_NAME = 'Claude Code';
+/** An External assets entry's thumbnails: how many are drawn before "+N", their
+ *  box (CSS px), the zoom a sprite is cached at for them and the margin it keeps. */
+export const EXTERNAL_ASSET_THUMBNAILS_SHOWN = 8;
+export const EXTERNAL_ASSET_THUMB_PX = 40;
+export const EXTERNAL_ASSET_THUMB_ZOOM = 2;
+export const EXTERNAL_ASSET_THUMB_MARGIN = 0.85;
+/** A character's thumbnail: its mug shot at this zoom (MUGSHOT_CROP_SIDE_PX square). */
+export const EXTERNAL_ASSET_CHARACTER_ZOOM = 2;
+
+// ── Agent label preview (settings/pages/AgentLabelPreview.tsx) ──
+/** Device pixels per sprite pixel, per unit of devicePixelRatio (rounded to a
+ *  whole number, as the office's zoom is). */
+export const LABEL_PREVIEW_ZOOM_DPR_FACTOR = 2;
+/** The resting sample's line ("No label at rest while …"), where its label
+ *  would stand: its widest, and its gap over the stage. */
+export const LABEL_PREVIEW_NOTE_MAX_WIDTH_PX = 170;
+export const LABEL_PREVIEW_NOTE_GAP_PX = 4;
+/** The samples' workstation (labelPreviewScene.ts), from the office's own
+ *  furniture: a front-facing chair over a desk with a PC on it, its back to
+ *  us — the pairing in which the sitter's face and label are clear of both. */
+export const LABEL_PREVIEW_CHAIR_TYPE = 'WOODEN_CHAIR_FRONT';
+export const LABEL_PREVIEW_DESK_TYPE = 'DESK_FRONT';
+export const LABEL_PREVIEW_PC_TYPE = 'PC_BACK';
+
 // ── Pixel icons ─────────────────────────────────────────────
 /** Screen pixels per icon pixel (whole number, so the icon stays crisp). */
 export const PIXEL_ICON_SCALE = 2;
@@ -878,8 +941,8 @@ export const CONVERSATION_SEARCH_DEBOUNCE_MS = 200;
 export const CONVERSATION_SEARCH_PREFETCH_PX = 120;
 /** localStorage key: the Directory paths this viewer expanded in the conversation list. */
 export const CONVERSATION_EXPANDED_KEY = 'pixel-agents.conversationExpandedDirectories';
-/** localStorage key: whether this viewer shut the desktop conversation sidebar. */
-export const CONVERSATION_SIDEBAR_SHUT_KEY = 'pixel-agents.conversationSidebarShut';
+/** localStorage key: whether this viewer opened the desktop conversation sidebar (shut until then). */
+export const CONVERSATION_SIDEBAR_OPEN_KEY = 'pixel-agents.conversationSidebarOpen';
 /** How long a Directory's section takes to unfold or fold in the conversation list. */
 export const CONVERSATION_UNFOLD_MS = 180;
 /** An agent card's height: its mug shot plus 1px padding and 2px border each
@@ -1083,10 +1146,17 @@ export const BUILDOUT_STEP_SEC = 0.12;
 export const BUILDOUT_WORK_TAIL_SEC = 1;
 
 // ── Message show ────────────────────────────────────────────
-/** How long a sender stands by each recipient with the gist in its bubble
- *  (also how long the gist shows in place, without the walk). */
+/** How long a sender stands by each recipient it walked to with a Message. */
 export const MESSAGE_SHOW_LINGER_MS = 4000;
-/** The gist bubble's widest (CSS px): longer gists wrap. */
-export const MESSAGE_BUBBLE_MAX_WIDTH_PX = 220;
-/** The gist's text size (CSS px). */
-export const MESSAGE_BUBBLE_FONT_SIZE_PX = 20;
+/** A Message's dialog opens as its sender reaches the recipient, or after
+ *  this long if it never does (its walk cut short). */
+export const MESSAGE_DIALOG_ARRIVE_TIMEOUT_MS = 15000;
+/** How long a Message's dialog stays (MessageDialogs), unless pressed away. */
+export const MESSAGE_DIALOG_LINGER_MS = 8000;
+/** How long a Message's dialog stays after the pointer leaves it, its time
+ *  being up: hovering holds it. */
+export const MESSAGE_DIALOG_HOVER_GRACE_MS = 1000;
+/** Message dialogs shown at once; a newer one pushes the oldest out. */
+export const MESSAGE_DIALOG_MAX_SHOWN = 3;
+/** A Message's words type out in at most this long, however many there are. */
+export const MESSAGE_DIALOG_TYPE_MAX_MS = 1200;

@@ -7,7 +7,8 @@
  * server/) and takes twelve positional dependencies, so unifying the two would
  * mean rewriting the whole VS Code lifecycle -- out of scope here and a certain
  * conflict with the sibling branches. What IS shared is the thing that matters:
- * both call provider.buildLaunchCommand(), so the launched command is identical.
+ * both call provider.buildLaunchCommand(), so the launched command is identical,
+ * and both follow a /resume typed in the terminal with adoptResumedTranscript().
  * Unifying the hosting is deferred (docs/design/standalone-terminal.md).
  */
 
@@ -23,19 +24,23 @@ import { isPersistedSpawnChild, restoredAgentInit } from '../agentPersistence.js
 import type { AgentRuntime } from '../agentRuntime.js';
 import { createAgentState } from '../agentState.js';
 import type { AgentStateStore } from '../agentStateStore.js';
-import { JSONL_POLL_INTERVAL_MS } from '../constants.js';
+import { JSONL_POLL_INTERVAL_MS, RESUME_FALLBACK_POLLS } from '../constants.js';
 import { clearContextUsage } from '../contextUsage.js';
 import { sessionsLiveElsewhere } from '../conversations.js';
 import { startFileWatching } from '../fileWatcher.js';
 import { directoryNameFor } from '../hostDirectory.js';
 import { type AgentMcpAccess, officeMcpLaunchExtras } from '../mcp/officeMcp.js';
+import { gistOf } from '../messageShow.js';
 import { assignPaletteIfNeeded } from '../paletteAssigner.js';
+import { adoptResumedTranscript } from '../resumedTranscript.js';
 import { seedProvisionalAgentSetting } from '../sessionInfo.js';
+import { transcriptFileName } from '../transcriptNames.js';
 import type { AgentState } from '../types.js';
 import { retireWorktreesLeftBy } from '../worktreeLeave.js';
 import type { CheckedLaunchAsks } from './launchAsks.js';
 import { inheritedEnv, terminalEnv } from './terminalEnv.js';
 import type { TerminalSession, TerminalSessions } from './terminalSessions.js';
+import { answerTrustPrompt, trustsDirectories } from './trustPrompt.js';
 
 export interface LaunchStandaloneAgentDeps {
   store: AgentStateStore;
@@ -56,8 +61,8 @@ export interface LaunchStandaloneAgentOptions {
    *  the server's cwd (also the Directory standalone contributes as its host
    *  entry). It need not be the Directory's path. */
   cwd?: string;
-  /** What the launch asks for, checked (launchAsks.ts): its permission
-   *  posture (the host's, or the bypass mode that posture allows), Nickname,
+  /** What the launch asks for, checked (launchAsks.ts): its permissions
+   *  (the host's Permission mode, or a mode asked that it allows), Nickname,
    *  model, first message and seat. Absent = none asked, permissions not skipped. */
   asks?: CheckedLaunchAsks;
   /** The character picked from the roster (a palette index). Out of range or
@@ -148,7 +153,9 @@ export function launchStandaloneAgent(
   }
   // A resumed session's transcript is wherever the CLI filed it (under the
   // Directory's resolved path, when it was reached through a symlink).
-  const jsonlFile = options.resume?.transcript ?? path.join(dirs[0], `${sessionId}.jsonl`);
+  const jsonlFile =
+    options.resume?.transcript ??
+    path.join(dirs[0], transcriptFileName(sessionId, provider.sessionFilePattern));
   const projectDir = path.dirname(jsonlFile);
 
   // A Headless agent running the session (its process in a terminal the
@@ -198,6 +205,16 @@ export function launchStandaloneAgent(
       seatId: options.asks?.seatId ?? options.resume?.seatId,
       worktree: options.worktree,
       nickname: options.asks?.nickname,
+      ...(options.asks?.launchedBy !== undefined
+        ? {
+            launchedBy: {
+              id: options.asks.launchedBy.id,
+              ...(options.asks.launchedBy.gist !== undefined
+                ? { gist: gistOf(options.asks.launchedBy.gist) }
+                : {}),
+            },
+          }
+        : {}),
       // Where its session runs: a hook naming this folder is no move.
       cwd,
     });
@@ -246,6 +263,14 @@ export function launchStandaloneAgent(
   // No transcript until the session's first message: its card and character
   // go by the agent it was launched as, else the registry's (MOS-1196).
   seedProvisionalAgentSetting(id, store, provider, options.agent);
+  // --trust-directories: the CLI's trust question, should this folder raise it, is answered for the user.
+  if (trustsDirectories()) {
+    void answerTrustPrompt(session, provider, () => ptyManager.get(id) === session).then(
+      (answered) => {
+        if (answered) console.log(`[Pixel Agents] Terminal: trusted ${cwd} for agent ${id}`);
+      },
+    );
+  }
   // A fresh session starts with an empty context: a full gauge from the spawn on.
   // A resumed one keeps its gauge, read from its transcript.
   if (!options.resume) clearContextUsage(id, store);
@@ -291,6 +316,7 @@ export function launchBackgroundAgent(
   };
   const starting = provider.startBackgroundSession?.(cwd, {
     bypassPermissions: options.asks?.bypassPermissions,
+    ...(options.asks?.permissionMode ? { permissionMode: options.asks.permissionMode } : {}),
     env: terminalEnv({ ...inheritedEnv(provider), ...launch?.env }),
     ...(options.agent !== undefined ? { agent: options.agent } : {}),
     ...(options.name !== undefined ? { name: options.name } : {}),
@@ -613,23 +639,40 @@ function runsElsewhere(provider: HookProvider, sessionId: string): boolean {
  * Wait for the session's JSONL to appear, then start watching it.
  *
  * Hooks (the default) already route by sessionId, so this is what backfills tool
- * content and keeps hooks-off standalone working at all. Unlike the VS Code
- * path this does NOT implement /resume reassignment: a launch either names a
- * fresh --session-id or --resume's an existing one, so the transcript is
- * known up front either way.
+ * content and keeps hooks-off working at all. A launch names its transcript up
+ * front (a fresh --session-id, or the --resume'd one), but the user can still
+ * `/resume` another conversation in the terminal before the first one writes
+ * anything: past `RESUME_FALLBACK_POLLS` with the expected file still missing,
+ * the agent is moved to the newest transcript in its project dir that appeared
+ * after the launch and no other agent reads.
  */
 function startJsonlPoll(deps: LaunchStandaloneAgentDeps, id: number, agent: AgentState): void {
   const { store, runtime } = deps;
+  const launchedAt = Date.now();
   let pollCount = 0;
 
   const timer = setInterval(() => {
     pollCount++;
     try {
       if (!fs.existsSync(agent.jsonlFile)) {
-        if (pollCount === 10) {
+        if (pollCount === RESUME_FALLBACK_POLLS) {
           console.warn(
-            `[Pixel Agents] Terminal: Agent ${id} - JSONL not found after 10s. Expected: ${agent.jsonlFile}`,
+            `[Pixel Agents] Terminal: Agent ${id} - JSONL not found after ${(RESUME_FALLBACK_POLLS * JSONL_POLL_INTERVAL_MS) / 1000}s. Expected: ${agent.jsonlFile}`,
           );
+        } else if (pollCount > RESUME_FALLBACK_POLLS && store.has(id)) {
+          adoptResumedTranscript({
+            id,
+            store,
+            projectDir: agent.projectDir,
+            since: launchedAt,
+            sessionFilePattern: deps.provider.sessionFilePattern,
+            timers: runtime,
+            persist: () => store.persist(),
+            stopPolling: () => {
+              clearInterval(timer);
+              runtime.jsonlPollTimers.delete(id);
+            },
+          });
         }
         return;
       }

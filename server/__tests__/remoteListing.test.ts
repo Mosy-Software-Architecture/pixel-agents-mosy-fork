@@ -8,6 +8,7 @@ import {
   parseRemoteListing,
   REMOTE_LISTING_SCRIPT,
 } from '../src/providers/hook/claude/remoteListing.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * What the remote listing script prints, read into the sessions a remote
@@ -258,7 +259,7 @@ describe.skipIf(!hasPython())('the listing script', () => {
         }),
       ]);
     } finally {
-      fs.rmSync(home, { recursive: true, force: true });
+      removeTempDir(home);
     }
   });
 
@@ -285,7 +286,7 @@ describe.skipIf(!hasPython())('the listing script', () => {
         expect.objectContaining({ sessionId: id, cwd: '/r/repo/.claude/worktrees/x' }),
       ]);
     } finally {
-      fs.rmSync(home, { recursive: true, force: true });
+      removeTempDir(home);
     }
   });
 
@@ -327,7 +328,7 @@ describe.skipIf(!hasPython())('the listing script', () => {
       expect(done.get(ids[0])).toBe(true);
       expect(done.get(ids[1])).toBeUndefined();
     } finally {
-      fs.rmSync(home, { recursive: true, force: true });
+      removeTempDir(home);
     }
   });
 });
@@ -422,7 +423,7 @@ describe.skipIf(!hasPython())('the listing script and the host CLI', () => {
         }),
       ]);
     } finally {
-      fs.rmSync(home, { recursive: true, force: true });
+      removeTempDir(home);
     }
   });
 });

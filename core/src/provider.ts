@@ -7,7 +7,13 @@
  * speculation.
  */
 
-import type { UsageEndpointStatus, UsagePlanWindow, UsageWindow } from './messages.js';
+import type {
+  CliSignInAccount,
+  PermissionMode,
+  UsageEndpointStatus,
+  UsagePlanWindow,
+  UsageWindow,
+} from './messages.js';
 import type { TeamProvider } from './teamProvider.js';
 
 // ── Normalized Events (all provider types produce these) ──────
@@ -61,7 +67,13 @@ export type AgentEvent =
       reason: 'idle' | 'completed';
     }
   | { kind: 'progress'; toolId: string; data: unknown }
-  | { kind: 'permissionRequest' }
+  | {
+      kind: 'permissionRequest';
+      /** The request is the agent asking the user a question (Claude's
+       *  AskUserQuestion), not a tool waiting for approval: the agent is
+       *  Waiting for input until its answer lands. */
+      question?: boolean;
+    }
   | {
       kind: 'sessionStart';
       source?: string;
@@ -273,6 +285,36 @@ export interface BackgroundSessionStart {
   backgroundId: string;
 }
 
+// ── CLI sign-in ───────────────────────────────────────────────
+
+/** A provider's sign-in, as the office drives it: read whether the CLI is signed in, and run one sign-in at a time. */
+export interface CliSignIn {
+  /** Whether the CLI is signed in on this machine, asked of the CLI itself (`signedIn` false when it cannot say).
+   *  `planLimits` false = the account signed in has no plan limits to report (a pay-per-use API account), so the
+   *  usage bars have nothing to show; absent = it has, or the CLI does not say. */
+  status(): Promise<CliSignInState>;
+  /** Start a sign-in. `openBrowser` lets the CLI open a browser on this machine, where signing in finishes with no
+   *  code; without it nothing is opened here and the office opens `url` wherever it is shown. */
+  begin(options: { openBrowser: boolean; account: CliSignInAccount }): CliSignInAttempt;
+}
+
+export interface CliSignInState {
+  signedIn: boolean;
+  planLimits?: boolean;
+}
+
+/** One sign-in under way. */
+export interface CliSignInAttempt {
+  /** The page to sign in on, once the CLI named it; rejects when the attempt ends before it did. */
+  readonly url: Promise<string>;
+  /** Hand over the code the page ended on. */
+  submitCode(code: string): void;
+  /** Settles when the attempt ends: signed in, or why not, in words for the user. Never rejects. */
+  readonly done: Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** End it now. `done` then settles as not signed in. */
+  cancel(): void;
+}
+
 // ── Hook-based Provider (CLIs with hooks APIs) ────────────────
 
 /**
@@ -374,6 +416,13 @@ export interface HookProvider {
   /** Whether the provider's CLI is installed on this machine (the Intro's "get Claude Code" step shows only when it
    *  isn't). Absent = assumed installed. */
   isCliInstalled?(): boolean;
+  /** Signing the CLI in to its account, where the provider can run that for the office (the Intro's sign-in step,
+   *  which holds the choices back until it is done). Absent = the office never asks and counts the CLI signed in. */
+  readonly cliSignIn?: CliSignIn;
+  /** The keys that say yes to the CLI's own "do you trust this folder?" question when `screen` (a terminal's visible
+   *  text) shows it, else null. Only read where the operator started the office saying its folders are trusted
+   *  (standalone's --trust-directories): the office then answers for the agents it launches. Absent = never answered. */
+  trustPromptKeys?(screen: string): readonly ('up' | 'down' | 'enter')[] | null;
 
   /** Format tool status for display (e.g., "Read" -> "Reading foo.ts") */
   formatToolStatus(toolName: string, input?: unknown): string;
@@ -430,15 +479,29 @@ export interface HookProvider {
    *  (Claude: `relocated`, `worktree-state`), else null. What the runtime
    *  follows an agent by without hooks. Undefined = no such records. */
   sessionMoveFromRecord?(record: unknown): SessionWhereabouts | null;
+  /** Whether a transcript record says the CLI's response stream broke midway
+   *  and the CLI did not retry it, leaving the agent idle mid-task (Claude: the
+   *  synthetic "API Error: Connection lost mid-response" message). The office
+   *  then types `continue` into the agent's terminal after a quiet while
+   *  (server/src/autoResume.ts). Only that one error: never a refusal, an
+   *  authentication or usage-limit error. Undefined = never auto-resumed. */
+  isStreamCut?(record: unknown): boolean;
   /** How this CLI loads a set of instructions for one session (Claude: a
    *  plugin folder holding a skill). Undefined = it has no such thing: the
    *  session is sent to the instructions another way (the tutorial's brief
    *  comes from its MCP tool). */
   readonly skills?: SkillPackaging;
+  /** The permission mode that asks before every edit and command (Claude:
+   *  `default`), one of `permissionModes`: the office's Permission mode ask,
+   *  named on every such launch because a CLI's own start mode can be looser
+   *  (Claude Code starts a session with no mode named in auto since
+   *  v2.1.283). Undefined = an ask launch names no mode. */
+  readonly askPermissionMode?: string;
   /** The permission mode that lets safe actions through without a prompt and
-   *  still asks before risky ones (Claude: `auto`), one of `permissionModes`.
-   *  Undefined = the CLI's default mode is used where this one is wanted (the
-   *  tutorial's Guide, which never launches with prompts skipped). */
+   *  still asks before risky ones (Claude: `auto`), one of `permissionModes`:
+   *  the office's Permission mode auto, and the tutorial's Guide's whatever
+   *  that mode. Undefined = auto is not offered, and the Guide launches in the
+   *  office's mode, never with prompts skipped. */
   readonly autoPermissionMode?: string;
   /** This CLI's name for its most capable model, as its launch takes it
    *  (Claude: the alias `opus`). Undefined = the user's default model. */
@@ -465,6 +528,7 @@ export interface HookProvider {
     sessionId: string,
     cwd: string,
     opts?: {
+      /** Skip every permission prompt (the office's Permission mode skip). */
       bypassPermissions?: boolean;
       resume?: boolean;
       attach?: string;
@@ -513,10 +577,18 @@ export interface HookProvider {
   /** The permission modes a launch may ask for (the CLI's own names), the
    *  default included. Undefined = this CLI takes no permission mode. */
   readonly permissionModes?: readonly string[];
-  /** The one of `permissionModes` that skips every permission prompt: allowed
-   *  only while the office's skip-permissions setting is on, and launched as
-   *  `bypassPermissions` rather than as a mode. */
+  /** The one of `permissionModes` that skips every permission prompt: the
+   *  office's Permission mode skip, allowed only while that is the mode, and
+   *  launched as `bypassPermissions` rather than as a mode. Undefined = skip
+   *  is not offered. */
   readonly bypassPermissionMode?: string;
+  /** For each of `permissionModes`, the least of the office's Permission modes
+   *  (ask < auto < skip) under which a launch may ask for it by name (the
+   *  Pixel Office MCP's launch_agent): a mode belongs under an office mode when
+   *  it never lets the agent do, without asking the user, something that
+   *  office mode would have asked about. A mode listed but not ranked needs
+   *  skip; undefined = every mode needs skip. */
+  readonly permissionModeNeeds?: Readonly<Record<string, PermissionMode>>;
   /** A session transcript's title as the CLI shows it (a user rename wins over
    *  the generated one), or undefined when it has none. Read by the sidebar's
    *  recent conversations; undefined = this provider names no conversations
@@ -577,6 +649,9 @@ export interface HookProvider {
       /** The Pixel Office MCP's config file for the new session (Claude:
        *  `--mcp-config <file>`); ignored on a resume, which takes no flag. */
       mcpConfig?: string;
+      /** A permission mode other than the bypass one (Claude:
+       *  `--permission-mode <mode>`); ignored on a resume. */
+      permissionMode?: string;
     },
   ): Promise<BackgroundSessionStart | null> | null;
   /** Stop a session running in the CLI's background service, by the id the
@@ -602,6 +677,34 @@ export interface HookProvider {
    *  shared with other tools that mark sessions). Undefined = this CLI keeps
    *  no such marks. */
   readonly sessionMarks?: SessionMarks;
+  /** This CLI's own messaging between its running sessions (Claude: the
+   *  SendMessage tool, which leaves a message in another session's inbox for it
+   *  to read at its next turn). The office cannot send through it (only a
+   *  session can), so it tells a sender the tool and the address instead of
+   *  typing into a terminal whose agent is mid-turn. Undefined = this CLI's
+   *  sessions cannot message each other. */
+  readonly sessionMessaging?: {
+    /** The tool an agent of this CLI sends with. */
+    readonly toolName: string;
+    /** What a sender should know of a message sent with it, as sentences in
+     *  the CLI's own terms: when it is read, what can hold it back, where the
+     *  sender can check the address. */
+    readonly deliveryNote: string;
+    /** The address of every running session that can be messaged, as the tool
+     *  takes it, by session id. Read afresh on each call; a session not in it
+     *  is not running, or is run by a version without this messaging. */
+    addresses(): ReadonlyMap<string, string>;
+    /** The session an address the tool was given reaches (any form the tool
+     *  takes: a session's name, its inbox), or null. Read afresh on each call. */
+    sessionOf(address: string): string | null;
+    /** A message a session sent with this CLI's own messaging, read off one of
+     *  its tool calls: the address it went to (`to`, as the tool took it),
+     *  its words and the sender's own summary of them. Null for any other call. */
+    sentMessage(
+      toolName: string,
+      input: Record<string, unknown>,
+    ): { to: string; text: string; summary?: string } | null;
+  };
   /** How this CLI keeps a repo's git worktrees and files their sessions:
    *  the folder, the session dirs' naming, its lock and its symlink setting.
    *  Undefined = this CLI has no worktrees of its own. */

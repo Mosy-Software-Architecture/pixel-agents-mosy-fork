@@ -4,19 +4,23 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import type { StateAdapter } from '../../core/src/adapter.js';
+import { isRecord } from '../../core/src/isRecord.js';
 import type { Directory } from '../../core/src/messages.js';
 import { rosterPick } from '../../core/src/paletteUtils.js';
+import { launchPermissions } from '../../core/src/permissionMode.js';
 import type { HookProvider } from '../../core/src/provider.js';
+import {
+  type AdapterSettingEffects,
+  handleAdapterSettingMessage,
+  KEY_WATCH_ALL_SESSIONS,
+  permissionModeOf,
+  settingsSnapshot,
+} from '../../server/src/adapterSettings.js';
 import { handleAgentCharacterClientMessage } from '../../server/src/agentCharacter.js';
 import { buildAgentDiagnostics } from '../../server/src/agentDiagnostics.js';
 import { agentCreatedMessage } from '../../server/src/agentMessages.js';
 import { AgentRuntime } from '../../server/src/agentRuntime.js';
 import { AgentStateStore } from '../../server/src/agentStateStore.js';
-import type {
-  LoadedAssets,
-  LoadedCharacterSprites,
-  LoadedPetSprites,
-} from '../../server/src/assetLoader.js';
 import {
   loadCarpetTiles,
   loadDefaultLayout,
@@ -29,33 +33,31 @@ import {
   sendPetSpritesToWebview,
   sendWallTilesToWebview,
 } from '../../server/src/assetLoader.js';
-import {
-  loadAllFurniture,
-  loadAllPets,
-  loadExternalCharacters,
-} from '../../server/src/assetReload.js';
 import { cardOrderMessage, saveCardOrder } from '../../server/src/cardOrder.js';
 import {
   characterProfilesLoadedMessage,
   handleCharacterProfilesClientMessage,
   watchCharacterProfiles,
 } from '../../server/src/characterProfilesPersistence.js';
+import { cliSignIns, isCliSignInMessage } from '../../server/src/cliSignIn.js';
 import {
   getHooksConsent,
   getHooksEnabled,
   grantHooksConsent,
-  readConfig,
+  readAreaMappings,
   setHooksEnabled as persistHooksEnabled,
-  writeConfig,
+  writeAreaMappings,
 } from '../../server/src/configPersistence.js';
 import {
   directoryAt,
   handleDirectoryClientMessage,
   type HostDirectoryEntry,
+  KEY_SHOW_HOST_DIRECTORIES,
   listDirectories,
   listDirectoryLocations,
 } from '../../server/src/directories.js';
 import { collectDirectorySuggestions } from '../../server/src/directorySuggestions.js';
+import { ExternalAssets, type OfficeAssets } from '../../server/src/externalAssets.js';
 import { setDirectoryNameResolver, setTerminalAdapter } from '../../server/src/fileWatcher.js';
 import { goalsLoadedMessage, watchGoals } from '../../server/src/goals.js';
 import type { JsonFileWatcher } from '../../server/src/jsonFileWatcher.js';
@@ -71,7 +73,12 @@ import { PathSet } from '../../server/src/pathKey.js';
 import { handlePcShellMessage } from '../../server/src/pcShells.js';
 import type { ConsentEffects } from '../../server/src/providers/hook/consentExecutor.js';
 import { applyConsentChoice } from '../../server/src/providers/hook/consentExecutor.js';
-import { hooksConsentRequest } from '../../server/src/providers/hook/consentGate.js';
+import {
+  hooksConsentRequest,
+  hooksStatusMessage,
+  replayIntroAsks,
+  returningToOffice,
+} from '../../server/src/providers/hook/consentGate.js';
 import {
   claudeProvider,
   copyHookScript,
@@ -106,15 +113,6 @@ import {
 import {
   CONFIG_KEY_AUTO_SHOW_PANEL,
   CONFIG_KEY_AUTO_SPAWN_AGENT,
-  GLOBAL_KEY_ALWAYS_SHOW_LABELS,
-  GLOBAL_KEY_BYPASS_PERMISSIONS,
-  GLOBAL_KEY_GHOST_HEADLESS_AGENTS,
-  GLOBAL_KEY_LAST_SEEN_VERSION,
-  GLOBAL_KEY_SHOW_AREAS,
-  GLOBAL_KEY_SHOW_DIRECTORY_NAMES,
-  GLOBAL_KEY_SHOW_HOST_DIRECTORIES,
-  GLOBAL_KEY_SOUND_ENABLED,
-  GLOBAL_KEY_WATCH_ALL_SESSIONS,
   LAYOUT_REVISION_KEY,
 } from './constants.js';
 import { workspaceDirectories } from './hostDirectories.js';
@@ -135,6 +133,40 @@ function launchDirectoryFor(directoryPath: unknown): Directory | undefined {
   return directoryAt(directoryPath, workspaceDirectories());
 }
 
+/**
+ * The host's picker for an external asset: a file (one image) or a folder (a
+ * pack, one furniture). macOS's dialog takes either; on Windows and Linux a
+ * dialog is a file picker or a folder picker, never both, so the user says
+ * which first. The path chosen, or undefined. The server detects its kind.
+ */
+async function pickExternalAsset(): Promise<string | undefined> {
+  let files = true;
+  let folders = true;
+  if (process.platform !== 'darwin') {
+    const which = await vscode.window.showQuickPick(
+      [
+        {
+          label: 'A folder',
+          detail: 'A pack, or one furniture (a folder holding its manifest.json)',
+        },
+        { label: 'An image', detail: 'A character sheet (char_N.png) or a pet sheet (pet.png)' },
+      ],
+      { title: 'Link Asset' },
+    );
+    if (!which) return undefined;
+    files = which.label === 'An image';
+    folders = !files;
+  }
+  const uris = await vscode.window.showOpenDialog({
+    canSelectFiles: files,
+    canSelectFolders: folders,
+    canSelectMany: false,
+    openLabel: 'Link Asset',
+    ...(files && !folders ? { filters: { Images: ['png'] } } : {}),
+  });
+  return uris?.[0]?.fsPath;
+}
+
 /** Cap on the pending-broadcast queue. If we exceed this, something has gone
  *  wrong (webviewReady never arriving) — log and drop the oldest. */
 const MAX_PENDING_BROADCASTS = 1_000;
@@ -151,6 +183,11 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   // start writing within ~3 s of agent spawn) silently never reach the UI.
   private isWebviewReady = false;
   private pendingBroadcasts: Array<Record<string, unknown>> = [];
+
+  // The window's terminal listeners (focus selects an agent, a close removes
+  // it): registered on the first resolveWebviewView, once for the provider's
+  // lifetime — the view is resolved again each time it is shown.
+  private terminalListeners: vscode.Disposable[] | null = null;
 
   // Shared agent lifecycle core (timer Maps, scanners, hook handler, dismissal tracker)
   private runtime: AgentRuntime;
@@ -195,6 +232,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
   private editingClient: object = {};
   // PC shells: a PC's integrated terminal, tracked until it closes (vscodePcShells.ts).
   private readonly pcShells: VscodePcShells;
+  // External assets: loaded with the office, added through the host's picker (externalAssets.ts).
+  private readonly externalAssets: ExternalAssets;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -235,6 +274,15 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     // A role's oldest agent alive wears its character as designed; the rest are its copies.
     this.stopRoleCopies = watchRoleCopies(this.store);
 
+    // The shared add / remove / reload; this window brings only its picker.
+    this.externalAssets = new ExternalAssets({
+      assetsRoot: () => this.assetsRoot,
+      pick: () => pickExternalAsset(),
+      // Through the store: the panel and the embedded server's /ws clients alike.
+      broadcast: (m) => this.store.broadcast({ ...m }),
+      changed: (assets) => this.syncOfficeAssets(assets),
+    });
+
     const terminalAdapter = new VscodeTerminalAdapter();
     setTerminalAdapter(terminalAdapter);
     // The window's layout and places, read alike by the MCP and the PC shells.
@@ -242,7 +290,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       layout: () => readLayoutFromFile() ?? this.defaultLayout,
       catalog: () => this.officeAssets?.catalog ?? [],
       directories: () => listDirectoryLocations(this.hostDirectories()),
-      readAreaMappings: () => readConfig().vscode.areaMappings ?? {},
+      readAreaMappings: () => readAreaMappings('vscode'),
     };
     this.pcShells = new VscodePcShells({
       terminals: terminalAdapter,
@@ -272,11 +320,9 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           const id = await this.launchTerminal({
             directory: first ? launchDirectoryFor(first.path) : undefined,
             palette: rosterPick(request.palette, getPaletteCount()),
-            // Claude Code's own prompts, whatever the skip-permissions setting:
-            // the tutorial's ask promises them.
-            bypassPermissions: false,
-            permissionMode: claudeProvider.autoPermissionMode,
-            model: claudeProvider.mostCapableModel,
+            // The Guide's mode and model are the tutorial's, whatever the office's.
+            ...launchPermissions(claudeProvider, request.permissionMode),
+            model: request.model,
             firstMessage: request.firstMessage,
             nickname: request.nickname,
             preapprovedMcpTools: request.preapprovedTools,
@@ -331,6 +377,14 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     this.runtime = new AgentRuntime(this.store, claudeProvider);
 
     this.initServer();
+  }
+
+  /** What the Pixel Office MCP's tools describe of the loaded art (its
+   *  catalogue and pets), once the office has opened. */
+  private syncOfficeAssets(assets: OfficeAssets): void {
+    if (!this.officeAssets) return;
+    this.officeAssets.catalog = assets.furniture?.catalog ?? [];
+    this.officeAssets.pets = assets.pets?.manifests ?? [];
   }
 
   /** End an agent as its card's × does: its terminal disposed, or, with no
@@ -407,7 +461,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
    *  -- launches still name agents from every workspace folder, so their labels
    *  and Area mappings don't depend on the setting. */
   private shownHostDirectories(): HostDirectoryEntry[] {
-    return this.adapter.getSetting<boolean>(GLOBAL_KEY_SHOW_HOST_DIRECTORIES, false)
+    return this.adapter.getSetting<boolean>(KEY_SHOW_HOST_DIRECTORIES, false)
       ? this.hostDirectories()
       : [];
   }
@@ -544,7 +598,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     }
     // Report the truth either way: on failure the entries are still on disk and
     // still firing, and a checkbox stuck "off" over live hooks offers no retry.
-    this.sendOrBuffer({ type: 'hooksStatus', providerId: provider.id, installed });
+    this.sendOrBuffer({ ...hooksStatusMessage(provider, installed) });
   }
 
   /** Broadcast the ACTUAL install state, re-derived from the provider's settings file. Every failure path calls it so
@@ -552,11 +606,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
    *  free (it re-derives after every toggle); VS Code has no equivalent seam, so failure paths report explicitly. */
   private async reportHooksStatus(provider: HookProvider): Promise<void> {
     try {
-      this.sendOrBuffer({
-        type: 'hooksStatus',
-        providerId: provider.id,
-        installed: await provider.areHooksInstalled(),
-      });
+      this.sendOrBuffer({ ...hooksStatusMessage(provider, await provider.areHooksInstalled()) });
     } catch {
       // Never let a status broadcast mask the error already surfaced.
     }
@@ -640,7 +690,15 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     this.mcp.clientGone(this.editingClient);
     this.editingClient = {};
     const editingClient = this.editingClient;
-    webviewView.onDidDispose(() => this.mcp.clientGone(editingClient));
+    webviewView.onDidDispose(() => {
+      // Nothing is posted to a dead view (sendOrBuffer drops what comes while
+      // there is none); the next view's handshake resends the office.
+      if (this.webviewView === webviewView) {
+        this.webviewView = undefined;
+        this.isWebviewReady = false;
+      }
+      this.mcp.clientGone(editingClient);
+    });
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.html = getWebviewContent(webviewView.webview, this.extensionUri);
     const releaseUsagePolling = holdUsagePolling();
@@ -658,6 +716,17 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       }
       // PC shells: open, close, and a shell's card pressed (focusAgent with its id).
       if (handlePcShellMessage(this.pcShells, message, (m) => this.sendOrBuffer({ ...m }))) return;
+      // The chime, the agent label, the Permission mode and the store-only
+      // settings, shared with the standalone host (adapterSettings.ts). Through the store, so offices on
+      // the embedded server's /ws (the same adapter) show and launch with what
+      // this panel's Settings shows; a refusal's answer is for the panel alone.
+      const settingEffects: AdapterSettingEffects = {
+        broadcast: (m) => this.store.broadcast({ ...m }),
+        reply: (m) => this.sendOrBuffer({ ...m }),
+      };
+      if (handleAdapterSettingMessage(message, this.adapter, settingEffects)) return;
+      // External assets: add (the host's picker), remove, reload.
+      if (this.externalAssets.handle(message, (m) => this.sendOrBuffer({ ...m }))) return;
       if (message.type === 'launchAgent') {
         const picked = rosterPick(message.palette, getPaletteCount());
         // Every launch comes from a drawer row and carries its Directory's
@@ -666,39 +735,33 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         // launchNewTerminal's own fallback — the first workspace folder —
         // exactly as it was.
         const directory = launchDirectoryFor(message.directoryPath);
-        // Permission posture is a persisted per-host setting, never a
+        // The Permission mode is a persisted per-host setting, never a
         // per-launch field: the webview sends only where to launch (and,
         // picked from the roster, which character).
-        const bypassPermissions = this.adapter.getSetting<boolean>(
-          GLOBAL_KEY_BYPASS_PERMISSIONS,
-          false,
-        );
+        const permissions = launchPermissions(claudeProvider, permissionModeOf(this.adapter));
         const directoryPath =
           typeof message.directoryPath === 'string' ? message.directoryPath : undefined;
         // Into the Directory, or into a new Worktree of its repo: the terminal
         // runs in the Worktree, the agent is still the Directory's. Any
         // workspace folder (multi-root included) or user Directory that is a repo.
-        let intoWorktree: WorktreeTerminalLaunch | undefined;
-        if (message.worktree === true) {
-          const where = await this.worktrees.prepareLaunch(directoryPath, directory, message);
-          if (!where) return;
-          intoWorktree = where;
-        }
-        let launched: number | null;
-        try {
-          launched = await this.launchTerminal({
-            cwd: directoryPath,
-            ...intoWorktree,
-            directory,
-            bypassPermissions,
-            palette: picked,
-          });
-        } catch (err) {
-          console.error('[Pixel Agents] The terminal failed to start:', err);
-          launched = null;
-        }
-        if (launched === null && intoWorktree)
-          this.worktrees.unlaunched(directoryPath, intoWorktree);
+        const launch = async (where?: WorktreeTerminalLaunch): Promise<number | null> => {
+          try {
+            return await this.launchTerminal({
+              cwd: directoryPath,
+              ...where,
+              directory,
+              ...permissions,
+              palette: picked,
+            });
+          } catch (err) {
+            console.error('[Pixel Agents] The terminal failed to start:', err);
+            return null;
+          }
+        };
+        const launched =
+          message.worktree === true
+            ? await this.worktrees.launch(directoryPath, directory, message, launch)
+            : await launch();
         // A roster pick moves to the front of the roster, once an agent wears it.
         if (launched !== null) {
           const recent = recordCharacterUse(picked);
@@ -764,16 +827,6 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         writeLayoutToFile(message.layout as Record<string, unknown>);
         // An editor save over an agent's edit takes away what its undo would restore.
         this.mcp.layoutSaved();
-      } else if (message.type === 'setSoundEnabled') {
-        this.adapter.setSetting(GLOBAL_KEY_SOUND_ENABLED, message.enabled);
-      } else if (message.type === 'setLastSeenVersion') {
-        this.adapter.setSetting(GLOBAL_KEY_LAST_SEEN_VERSION, message.version as string);
-      } else if (message.type === 'setAlwaysShowLabels') {
-        this.adapter.setSetting(GLOBAL_KEY_ALWAYS_SHOW_LABELS, message.enabled);
-      } else if (message.type === 'setGhostHeadlessAgents') {
-        this.adapter.setSetting(GLOBAL_KEY_GHOST_HEADLESS_AGENTS, message.enabled);
-      } else if (message.type === 'setShowDirectoryNames') {
-        this.adapter.setSetting(GLOBAL_KEY_SHOW_DIRECTORY_NAMES, message.enabled);
       } else if (message.type === 'setHooksEnabled') {
         // The provider id is echoed by the webview, never originated; an
         // unknown id names nothing to install into, so it is dropped like a
@@ -792,14 +845,20 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             },
           );
         }
+      } else if (isCliSignInMessage(message.type)) {
+        // The Intro's sign-in step, shared with the standalone host. This
+        // surface has one office: it is the client.
+        cliSignIns.handle(message as Record<string, unknown>, this, (m) =>
+          this.sendOrBuffer({ ...m }),
+        );
       } else if (message.type === 'hooksConsentResponse') {
         const provider = hookProviderById(message.providerId);
         if (provider) {
           void applyConsentChoice(provider.id, message.choice, this.consentEffects(provider));
         }
-      } else if (message.type === 'setShowAreas') {
-        const enabled = message.enabled as boolean;
-        this.adapter.setSetting(GLOBAL_KEY_SHOW_AREAS, enabled);
+      } else if (message.type === 'replayIntro') {
+        // Settings → Replay the Intro: every ask again, whatever was answered.
+        replayIntroAsks(hookProviders, this.mcp, (m) => this.sendOrBuffer(m));
       } else if (
         message.type === 'saveDirectory' ||
         message.type === 'removeDirectory' ||
@@ -819,30 +878,17 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         });
       } else if (message.type === 'setShowHostDirectories') {
         if (typeof message.enabled === 'boolean') {
-          this.adapter.setSetting(GLOBAL_KEY_SHOW_HOST_DIRECTORIES, message.enabled);
+          this.adapter.setSetting(KEY_SHOW_HOST_DIRECTORIES, message.enabled);
           this.sendDirectories();
-        }
-      } else if (message.type === 'setBypassPermissions') {
-        if (typeof message.enabled === 'boolean') {
-          this.adapter.setSetting(GLOBAL_KEY_BYPASS_PERMISSIONS, message.enabled);
-          // Through the store, not straight to the webview: the store's
-          // broadcast also reaches offices on the embedded server's /ws, which
-          // launch under this same posture.
-          this.store.broadcast({
-            type: 'bypassPermissionsUpdated',
-            enabled: this.adapter.getSetting<boolean>(GLOBAL_KEY_BYPASS_PERMISSIONS, false),
-          });
         }
       } else if (message.type === 'saveAreaMappings') {
         const mappings = message.mappings as Record<string, string[]>;
-        const cfg = readConfig();
-        cfg.vscode.areaMappings = mappings;
-        writeConfig(cfg);
+        writeAreaMappings('vscode', mappings);
         // Mappings an agent's edit wrote, changed by hand: its undo no longer applies.
         this.mcp.layoutSaved();
       } else if (message.type === 'setWatchAllSessions') {
         const enabled = message.enabled as boolean;
-        this.adapter.setSetting(GLOBAL_KEY_WATCH_ALL_SESSIONS, enabled);
+        this.adapter.setSetting(KEY_WATCH_ALL_SESSIONS, enabled);
         this.runtime.watchAllSessions.current = enabled;
         if (enabled) {
           // Clear only toggle-specific dismissals so global agents can be re-adopted
@@ -900,56 +946,15 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         // OfficeState.findFreeSeat(directoryName), which depends on `areaMappings`.
         // If we restore agents first, Stage-1 (in-Area) is silently skipped for
         // restored / auto-spawned agents and their preferred Area placement is lost.
-        const soundEnabled = this.adapter.getSetting<boolean>(GLOBAL_KEY_SOUND_ENABLED, true);
-        const lastSeenVersion = this.adapter.getSetting<string>(GLOBAL_KEY_LAST_SEEN_VERSION, '');
-        const extensionVersion =
-          (this.context.extension.packageJSON as { version?: string }).version ?? '';
-        const watchAllSessions = this.adapter.getSetting<boolean>(
-          GLOBAL_KEY_WATCH_ALL_SESSIONS,
-          false,
-        );
-        const alwaysShowLabels = this.adapter.getSetting<boolean>(
-          GLOBAL_KEY_ALWAYS_SHOW_LABELS,
-          false,
-        );
-        const ghostHeadlessAgents = this.adapter.getSetting<boolean>(
-          GLOBAL_KEY_GHOST_HEADLESS_AGENTS,
-          false,
-        );
-        this.runtime.watchAllSessions.current = watchAllSessions;
-        // settingsLoaded.hooksEnabled stays a single boolean carrying the
-        // CLAUDE provider's preference until the Settings UI grows a
-        // per-provider list.
-        const hooksEnabled = getHooksEnabled(claudeProvider.id);
-        const showAreas = this.adapter.getSetting<boolean>(GLOBAL_KEY_SHOW_AREAS, false);
-        const bypassPermissions = this.adapter.getSetting<boolean>(
-          GLOBAL_KEY_BYPASS_PERMISSIONS,
-          false,
-        );
-        const showHostDirectories = this.adapter.getSetting<boolean>(
-          GLOBAL_KEY_SHOW_HOST_DIRECTORIES,
-          false,
-        );
-        const showDirectoryNames = this.adapter.getSetting<boolean>(
-          GLOBAL_KEY_SHOW_DIRECTORY_NAMES,
-          true,
-        );
-        const config = readConfig();
-        this.webview?.postMessage({
-          type: 'settingsLoaded',
-          soundEnabled,
-          lastSeenVersion,
-          extensionVersion,
-          watchAllSessions,
-          alwaysShowLabels,
-          ghostHeadlessAgents,
-          hooksEnabled,
-          externalAssetDirectories: config.externalAssetDirectories,
-          showAreas,
-          bypassPermissions,
-          showHostDirectories,
-          showDirectoryNames,
+        // The snapshot shared with the standalone host (adapterSettings.ts),
+        // with this extension's own version and no upload directory (files
+        // are sent to a terminal only in standalone).
+        const settings = settingsSnapshot(this.adapter, {
+          extensionVersion:
+            (this.context.extension.packageJSON as { version?: string }).version ?? '',
         });
+        this.runtime.watchAllSessions.current = settings.watchAllSessions;
+        this.webview?.postMessage(settings);
 
         // One status + at most one consent ask PER PROVIDER. Install state is distinct from the hooksEnabled
         // preference, which defaults true while consent is pending. Opening the office is the moment the user can be
@@ -967,17 +972,14 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             );
             return false;
           });
-          this.webview?.postMessage({
-            type: 'hooksStatus',
-            providerId: provider.id,
-            installed,
-          });
+          this.webview?.postMessage(hooksStatusMessage(provider, installed));
           const consentRequest = hooksConsentRequest(
             {
               installed,
               hooksEnabled: getHooksEnabled(provider.id),
               consentAnswered: getHooksConsent(provider.id) !== 'unanswered',
               privileged: true,
+              returning: returningToOffice(provider),
             },
             provider,
           );
@@ -999,7 +1001,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
         // so OfficeState.findFreeSeat has the dict when characters are placed).
         this.webview?.postMessage({
           type: 'areaMappingsLoaded',
-          mappings: config.vscode.areaMappings ?? {},
+          mappings: readAreaMappings('vscode'),
         });
         // Before the agents, so their cards appear in order rather than reshuffle.
         this.webview?.postMessage(cardOrderMessage(this.adapter));
@@ -1042,9 +1044,11 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             .getConfiguration()
             .get<boolean>(CONFIG_KEY_AUTO_SHOW_PANEL, false);
           // No directoryPath: the workspace fallback. Auto-spawn is a launch
-          // like any other, so it runs under the same persisted permission
-          // posture.
-          await this.launchTerminal({ bypassPermissions, suppressShow: autoShowPanel });
+          // like any other, so it runs in the same persisted Permission mode.
+          await this.launchTerminal({
+            ...launchPermissions(claudeProvider, permissionModeOf(this.adapter)),
+            suppressShow: autoShowPanel,
+          });
         } else {
           // Mark as attempted even when skipping, so subsequent panel focuses
           // (which retrigger webviewReady) never auto-spawn unexpectedly.
@@ -1125,12 +1129,12 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
             // Load bundled default layout
             this.defaultLayout = loadDefaultLayout(assetsRoot);
 
-            // Character sprites from external directories (the built-in cast is the profiles)
-            const charSprites = await this.loadExternalCharacterSprites();
-            if (this.webview) sendCharacterSpritesToWebview(this.webview, charSprites);
+            // Furniture and pets (bundled + external assets) and the external
+            // characters (the built-in cast is the profiles): the one load.
+            const loaded = await this.externalAssets.load();
+            if (this.webview) sendCharacterSpritesToWebview(this.webview, loaded.characters);
 
-            // Load pet sprites (bundled + external)
-            const petSprites = await this.loadAllPetSprites();
+            const petSprites = loaded.pets;
             if (petSprites && this.webview) {
               console.log(
                 `[Extension] ${petSprites.pets.length} pet sprites loaded, sending to webview`,
@@ -1159,19 +1163,22 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
               sendCarpetTilesToWebview(this.webview, carpetTiles);
             }
 
-            const assets = await this.loadAllFurnitureAssets();
+            const assets = loaded.furniture;
             if (assets && this.webview) {
               console.log('[Extension] ✅ Assets loaded, sending to webview');
               sendAssetsToWebview(this.webview, assets);
             }
+            // What those came from: the list on the External assets tab.
+            this.webview?.postMessage(this.externalAssets.message());
             // What the Pixel Office MCP's tools describe (list_catalog, get_layout, edit_layout).
             this.officeAssets = {
-              catalog: assets?.catalog ?? [],
+              catalog: [],
               floorPatterns: floorTiles?.sprites.length ?? 0,
               wallSets: wallTiles?.sets.length ?? 0,
               carpets: carpetTiles?.sets.length ?? 0,
-              pets: petSprites?.manifests ?? [],
+              pets: [],
             };
+            this.syncOfficeAssets(loaded);
           } catch (err) {
             console.error('[Extension] ❌ Error loading assets:', err);
           }
@@ -1199,9 +1206,10 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           vscode.env.openExternal(vscode.Uri.file(projectDir));
         }
       } else if (message.type === 'exportLayout') {
-        const layout = readLayoutFromFile();
-        if (!layout) {
-          vscode.window.showWarningMessage('Pixel Agents: No saved layout to export.');
+        // The layout on screen, unsaved changes included, not the saved file.
+        const layout = message.layout as unknown;
+        if (!isRecord(layout)) {
+          vscode.window.showWarningMessage('Pixel Agents: No layout to export.');
           return;
         }
         const uri = await vscode.window.showSaveDialog({
@@ -1212,40 +1220,6 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
           fs.writeFileSync(uri.fsPath, JSON.stringify(layout, null, 2), 'utf-8');
           vscode.window.showInformationMessage('Pixel Agents: Layout exported successfully.');
         }
-      } else if (message.type === 'addExternalAssetDirectory') {
-        const uris = await vscode.window.showOpenDialog({
-          canSelectFolders: true,
-          canSelectFiles: false,
-          canSelectMany: false,
-          openLabel: 'Select Asset Directory',
-        });
-        if (!uris || uris.length === 0) return;
-        const newPath = uris[0].fsPath;
-        const cfg = readConfig();
-        if (!cfg.externalAssetDirectories.includes(newPath)) {
-          cfg.externalAssetDirectories.push(newPath);
-          writeConfig(cfg);
-        }
-        await this.reloadAndSendCharacters();
-        await this.reloadAndSendPets();
-        await this.reloadAndSendFurniture();
-        this.webview?.postMessage({
-          type: 'externalAssetDirectoriesUpdated',
-          dirs: cfg.externalAssetDirectories,
-        });
-      } else if (message.type === 'removeExternalAssetDirectory') {
-        const cfg = readConfig();
-        cfg.externalAssetDirectories = cfg.externalAssetDirectories.filter(
-          (d) => d !== (message.path as string),
-        );
-        writeConfig(cfg);
-        await this.reloadAndSendCharacters();
-        await this.reloadAndSendPets();
-        await this.reloadAndSendFurniture();
-        this.webview?.postMessage({
-          type: 'externalAssetDirectoriesUpdated',
-          dirs: cfg.externalAssetDirectories,
-        });
       } else if (message.type === 'importLayout') {
         const uris = await vscode.window.showOpenDialog({
           filters: { 'JSON Files': ['json'] },
@@ -1268,40 +1242,47 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
       }
     });
 
-    vscode.window.onDidChangeActiveTerminal((terminal) => {
-      if (!terminal) return;
-      this.runtime.activeAgentId.current = null;
-      for (const [id, agent] of this.store) {
-        if (agent.terminalRef && agent.terminalRef === terminal) {
-          this.runtime.activeAgentId.current = id;
-          webviewView.webview.postMessage({ type: 'agentSelected', id });
-          break;
-        }
-      }
-    });
+    this.watchTerminals();
+  }
 
-    vscode.window.onDidCloseTerminal((closed) => {
-      for (const [id, agent] of this.store) {
-        if (agent.terminalRef && agent.terminalRef === closed) {
-          if (this.runtime.activeAgentId.current === id) {
-            this.runtime.activeAgentId.current = null;
+  /** The window's terminal listeners, registered once (see `terminalListeners`). */
+  private watchTerminals(): void {
+    if (this.terminalListeners) return;
+    this.terminalListeners = [
+      vscode.window.onDidChangeActiveTerminal((terminal) => {
+        if (!terminal) return;
+        this.runtime.activeAgentId.current = null;
+        for (const [id, agent] of this.store) {
+          if (agent.terminalRef && agent.terminalRef === terminal) {
+            this.runtime.activeAgentId.current = id;
+            this.webview?.postMessage({ type: 'agentSelected', id });
+            break;
           }
-          // If this is a team lead, remove its teammates
-          if (agent.isTeamLead) {
-            this.runtime.removeTeammates(id);
-          }
-          // Dismiss JSONL so external scanner doesn't re-adopt it
-          this.runtime.dismissalTracker.dismiss(agent.jsonlFile);
-          this.runtime.unregisterAgent(agent.sessionId);
-          this.runtime.removeAgent(id);
-          // Its process is gone (however it left: the card's x, /exit, the
-          // user closing the terminal in VS Code): the leave rules apply once
-          // no other agent runs in its Worktree. In the background — closing
-          // never waits on git.
-          void retireWorktreesLeftBy(this.store, agent);
         }
-      }
-    });
+      }),
+      vscode.window.onDidCloseTerminal((closed) => {
+        for (const [id, agent] of this.store) {
+          if (agent.terminalRef && agent.terminalRef === closed) {
+            if (this.runtime.activeAgentId.current === id) {
+              this.runtime.activeAgentId.current = null;
+            }
+            // If this is a team lead, remove its teammates
+            if (agent.isTeamLead) {
+              this.runtime.removeTeammates(id);
+            }
+            // Dismiss JSONL so external scanner doesn't re-adopt it
+            this.runtime.dismissalTracker.dismiss(agent.jsonlFile);
+            this.runtime.unregisterAgent(agent.sessionId);
+            this.runtime.removeAgent(id);
+            // Its process is gone (however it left: the card's x, /exit, the
+            // user closing the terminal in VS Code): the leave rules apply once
+            // no other agent runs in its Worktree. In the background — closing
+            // never waits on git.
+            void retireWorktreesLeftBy(this.store, agent);
+          }
+        }
+      }),
+    ];
   }
 
   /** Export current saved layout as a versioned default-layout-{N}.json (dev utility) */
@@ -1339,15 +1320,6 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     );
   }
 
-  private async loadAllFurnitureAssets(): Promise<LoadedAssets | null> {
-    if (!this.assetsRoot) return null;
-    return loadAllFurniture(this.assetsRoot, readConfig().externalAssetDirectories);
-  }
-
-  private loadExternalCharacterSprites(): Promise<LoadedCharacterSprites> {
-    return loadExternalCharacters(readConfig().externalAssetDirectories);
-  }
-
   /** Save a file the webview generated (character sheet, roster zip, profile JSON) via the save dialog. */
   private async exportFile(filename: unknown, dataBase64: unknown): Promise<void> {
     if (typeof filename !== 'string' || typeof dataBase64 !== 'string') return;
@@ -1368,46 +1340,6 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     vscode.window.showInformationMessage(`Pixel Agents: Saved ${path.basename(uri.fsPath)}.`);
   }
 
-  private async loadAllPetSprites(): Promise<LoadedPetSprites | null> {
-    if (!this.assetsRoot) return null;
-    return loadAllPets(this.assetsRoot, readConfig().externalAssetDirectories);
-  }
-
-  private async reloadAndSendFurniture(): Promise<void> {
-    if (!this.assetsRoot || !this.webview) return;
-    try {
-      const assets = await this.loadAllFurnitureAssets();
-      if (assets) {
-        sendAssetsToWebview(this.webview, assets);
-        if (this.officeAssets) this.officeAssets.catalog = assets.catalog;
-      }
-    } catch (err) {
-      console.error('[Extension] Error reloading furniture assets:', err);
-    }
-  }
-
-  private async reloadAndSendCharacters(): Promise<void> {
-    if (!this.assetsRoot || !this.webview) return;
-    try {
-      sendCharacterSpritesToWebview(this.webview, await this.loadExternalCharacterSprites());
-    } catch (err) {
-      console.error('[Extension] Error reloading character sprites:', err);
-    }
-  }
-
-  private async reloadAndSendPets(): Promise<void> {
-    if (!this.assetsRoot || !this.webview) return;
-    try {
-      const pets = await this.loadAllPetSprites();
-      if (pets) {
-        sendPetSpritesToWebview(this.webview, pets);
-        if (this.officeAssets) this.officeAssets.pets = pets.manifests;
-      }
-    } catch (err) {
-      console.error('[Extension] Error reloading pet sprites:', err);
-    }
-  }
-
   private startLayoutWatcher(): void {
     if (this.layoutWatcher) return;
     this.layoutWatcher = watchLayoutFile((layout) => {
@@ -1421,6 +1353,7 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
    *  really ended), then let git work already under way finish. */
   async shutdown(): Promise<void> {
     const stopping = this.worktrees.stop();
+    cliSignIns.dispose();
     this.dispose();
     await stopping;
   }
@@ -1430,6 +1363,8 @@ export class PixelAgentsViewProvider implements vscode.WebviewViewProvider {
     this.stopRoleCopies();
     this.releaseUsagePolling?.();
     this.releaseUsagePolling = null;
+    for (const listener of this.terminalListeners ?? []) listener.dispose();
+    this.terminalListeners = null;
     this.worktrees.dispose();
     this.pcShells.dispose();
     this.pixelAgentsServer?.stop();

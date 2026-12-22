@@ -35,6 +35,7 @@ import {
   plainPrompt,
 } from './fixtures/localCommandRecords.js';
 import { finishedNotice } from './fixtures/taskNotifications.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * Done marks: $CLAUDE_CONFIG_DIR/session-marks.json, shared with feature-flow
@@ -143,7 +144,7 @@ describe('the marks store', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(configDir, { recursive: true, force: true });
+    removeTempDir(configDir);
   });
 
   it('writes the shared format, atomically, with no temp file left', () => {
@@ -282,7 +283,7 @@ describe('done conversations in the sidebar', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   it('leaves done ones out of the list, counted apart and not in the cap or `more`', () => {
@@ -357,7 +358,7 @@ describe('agent marks and setSessionDone', () => {
 
   afterEach(() => {
     delete process.env.CLAUDE_CONFIG_DIR;
-    fs.rmSync(configDir, { recursive: true, force: true });
+    removeTempDir(configDir);
   });
 
   it('marks from the office, broadcasts, and the card map follows; sub-agents get none', () => {

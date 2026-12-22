@@ -26,6 +26,7 @@ import {
   sessionInfo,
   sessionInfoFromRecord,
 } from '../src/providers/hook/claude/conversationTitle.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * The sidebar's recent conversations: Claude's own titles read off the
@@ -61,7 +62,7 @@ describe('conversations', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   describe('conversationTitle', () => {

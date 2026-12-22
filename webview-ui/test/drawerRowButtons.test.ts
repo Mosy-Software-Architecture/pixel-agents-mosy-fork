@@ -22,16 +22,15 @@ const hover = (row: string, hasButtons = true): RowStackAction => ({
 });
 
 describe('rowButtonsFor', () => {
-  it('a user row has the pencil; a host row has none', () => {
-    expect(rowButtonsFor({ source: 'user', isRepo: false })).toEqual(['edit']);
-    expect(rowButtonsFor({ source: 'host', isRepo: false })).toEqual([]);
+  it('every row has the pencil', () => {
+    expect(rowButtonsFor({ isRepo: false })).toEqual(['edit']);
+    expect(rowButtonsFor({})).toEqual(['edit']);
   });
 
-  it('a git repo row adds the worktree button, host rows included', () => {
-    expect(rowButtonsFor({ source: 'user', isRepo: true }, true)).toEqual(['edit', 'worktree']);
-    expect(rowButtonsFor({ source: 'host', isRepo: true }, true)).toEqual(['worktree']);
+  it('a git repo row adds the worktree button where Worktrees are on', () => {
+    expect(rowButtonsFor({ isRepo: true }, true)).toEqual(['edit', 'worktree']);
     // Off in the fork (WORKTREES_ENABLED, MOS-1301): no worktree button.
-    expect(rowButtonsFor({ source: 'user', isRepo: true })).toEqual(['edit']);
+    expect(rowButtonsFor({ isRepo: true })).toEqual(['edit']);
   });
 });
 

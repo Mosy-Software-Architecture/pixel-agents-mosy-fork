@@ -5,6 +5,7 @@ import {
   CAMERA_FOLLOW_LERP,
   CAMERA_FOLLOW_SNAP_THRESHOLD,
   FURNITURE_LABEL_SELECTOR,
+  GREETER_ID,
   OFFICE_CANVAS_TEST_ID,
   PAN_MARGIN_FRACTION,
   ZOOM_MAX,
@@ -116,6 +117,12 @@ export function OfficeCanvas({
   const isEraseDraggingRef = useRef(false);
   // Zoom scroll accumulator for trackpad pinch sensitivity
   const zoomAccumulatorRef = useRef(0);
+  // While the Intro's greeter stands, the furniture opens nothing (its labels
+  // still show): the Intro is not to be left for a terminal half-way.
+  const piecesReadOnly = useCallback(
+    () => readOnly || officeState.greeter !== null,
+    [readOnly, officeState],
+  );
   // Clamp pan so the map edge can't go past a margin inside the viewport
   const clampPan = useCallback(
     (px: number, py: number): { x: number; y: number } => {
@@ -170,19 +177,21 @@ export function OfficeCanvas({
           : undefined;
 
         // Camera: smoothly center on the followed agent, or — while the greeter
-        // is speaking the Intro — on the character+bubble center the IntroBubble
+        // is speaking the Intro — on the point the IntroDialog
         // overlay feeds via greeterCameraTarget. An explicit follow (clicking an
         // agent) outranks the greeter target; a manual pan cancels both. A
         // clicked piece of interactive furniture is centred on the same way.
-        const followCh =
-          officeState.cameraFollowId !== null
-            ? officeState.characters.get(officeState.cameraFollowId)
-            : undefined;
-        const followPiece =
-          officeState.cameraPieceUid !== null
-            ? officeState.pieces.center(officeState.cameraPieceUid)
-            : null;
-        const cameraFocus = followCh ?? followPiece ?? officeState.greeterCameraTarget;
+        const target = officeState.cameraTarget;
+        let followed: { x: number; y: number } | null | undefined;
+        switch (target?.kind) {
+          case 'agent':
+            followed = officeState.characters.get(target.id);
+            break;
+          case 'piece':
+            followed = officeState.pieces.center(target.uid);
+            break;
+        }
+        const cameraFocus = followed ?? officeState.greeterCameraTarget;
         if (cameraFocus) {
           const layout = officeState.getLayout();
           const mapW = layout.cols * TILE_SIZE * zoom;
@@ -191,9 +200,13 @@ export function OfficeCanvas({
           const targetY = mapH / 2 - cameraFocus.y * zoom;
           const dx = targetX - panRef.current.x;
           const dy = targetY - panRef.current.y;
+          // The Intro's camera starts on its target (no drift across the office).
+          const jump =
+            cameraFocus === officeState.greeterCameraTarget && officeState.takeGreeterCameraSnap();
           if (
-            Math.abs(dx) < CAMERA_FOLLOW_SNAP_THRESHOLD &&
-            Math.abs(dy) < CAMERA_FOLLOW_SNAP_THRESHOLD
+            jump ||
+            (Math.abs(dx) < CAMERA_FOLLOW_SNAP_THRESHOLD &&
+              Math.abs(dy) < CAMERA_FOLLOW_SNAP_THRESHOLD)
           ) {
             panRef.current = { x: targetX, y: targetY };
           } else {
@@ -440,14 +453,21 @@ export function OfficeCanvas({
       const pos = screenToWorld(e.clientX, e.clientY);
       if (!pos) return;
       const hitId = officeState.getCharacterAt(pos.worldX, pos.worldY, zoom);
+      // The Intro's greeter takes the hover outline too, and nothing else: no
+      // click, no pointer (it is no agent).
+      const greeterHit = hitId === null && officeState.greeterAt(pos.worldX, pos.worldY);
       // Only run pet hit-test if no character was hit (avoids redundant work).
-      const petId = hitId === null ? officeState.getPetAt(pos.worldX, pos.worldY) : null;
+      const petId =
+        hitId === null && !greeterHit ? officeState.getPetAt(pos.worldX, pos.worldY) : null;
       const tile = screenToTile(e.clientX, e.clientY);
       officeState.hoveredTile = tile;
       // The piece of furniture under the mouse (none under a character or a pet).
-      const piece = mouseHovers()
-        ? officeState.pieces.hoverAt(pos.worldX, pos.worldY, { readOnly })
-        : null;
+      const piece =
+        mouseHovers() && !greeterHit
+          ? officeState.pieces.hoverAt(pos.worldX, pos.worldY, {
+              readOnly: piecesReadOnly(),
+            })
+          : null;
       const canvas = canvasRef.current;
       if (canvas) {
         canvas.style.cursor = computeNormalModeCursor({
@@ -461,13 +481,13 @@ export function OfficeCanvas({
           getCharacter: (id) => officeState.characters.get(id),
         });
       }
-      officeState.hoveredAgentId = hitId;
+      officeState.hoveredAgentId = greeterHit ? GREETER_ID : hitId;
     },
     [
       officeState,
       screenToWorld,
       screenToTile,
-      readOnly,
+      piecesReadOnly,
       isEditMode,
       editorState,
       onEditorTileAction,
@@ -681,19 +701,59 @@ export function OfficeCanvas({
       const pos = screenToWorld(clientX, clientY);
       if (!pos) return;
       // Whatever this tap lands on, the camera lets go of the piece it was on.
-      officeState.cameraPieceUid = null;
+      if (officeState.cameraPieceUid !== null) officeState.clearCameraTarget();
+
+      // The Intro's greeter answers no click (and hides what stands behind it).
+      if (officeState.greeterAt(pos.worldX, pos.worldY)) return;
+
+      /** The selected agent (never a sub-agent) sent to a seat: its own (back to it)
+       *  or a free one (it moves there). False when the seat is someone else's. */
+      const seatSelected = (seatId: string): boolean => {
+        const id = officeState.selectedAgentId;
+        const ch = id !== null ? officeState.characters.get(id) : undefined;
+        const seat = officeState.seats.get(seatId);
+        if (id === null || !ch || ch.isSubagent || !seat) return false;
+        if (ch.seatId === seatId) {
+          officeState.sendToSeat(id);
+        } else if (!seat.assigned) {
+          officeState.reassignSeat(id, seatId);
+          transport.send({ type: 'saveAgentSeats', seats: officeState.getPersistableSeats() });
+        } else {
+          return false;
+        }
+        officeState.selectedAgentId = null;
+        officeState.clearCameraTarget();
+        return true;
+      };
+
+      // An agent selected, then a workstation (a PC): the agent goes to the seat in
+      // front of it, as a click on that chair would (the PC often hides it).
+      if (officeState.selectedAgentId !== null && officeState.greeter === null) {
+        const pieceUid = officeState.pieces.at(pos.worldX, pos.worldY, {
+          readOnly: piecesReadOnly(),
+        });
+        const seatId = pieceUid !== null ? officeState.seatOfPiece(pieceUid) : null;
+        if (seatId !== null && seatSelected(seatId)) {
+          officeState.pieces.clearHover();
+          return;
+        }
+      }
 
       // A piece of interactive furniture (never under a character or a pet: they
       // win). On touch the first tap only shows its outline and label; a tap
       // anywhere else clears them.
       const piece = officeState.pieces.tapAt(pos.worldX, pos.worldY, {
-        readOnly,
+        readOnly: piecesReadOnly(),
         twoStep: touch,
       });
       if (piece) {
-        if (piece.click) onPieceClick?.(piece.click, piece.uid);
-        // The camera centres on it, as it does on a clicked character.
-        officeState.followPiece(piece.uid);
+        // During the Intro a piece shows its label and answers nothing, the camera
+        // included (it stays on the greeter).
+        if (officeState.greeter === null) {
+          if (piece.click) onPieceClick?.(piece.click, piece.uid);
+          // The camera centres on it, as it does on a clicked character.
+          officeState.followPiece(piece.uid);
+        }
         return;
       }
 
@@ -709,17 +769,17 @@ export function OfficeCanvas({
             onClick(hitId);
           } else {
             officeState.selectedAgentId = hitId;
-            officeState.cameraFollowId = hitId;
+            officeState.followAgent(hitId);
           }
           return;
         }
         // Toggle selection: click same agent deselects, different agent selects
         if (officeState.selectedAgentId === hitId) {
           officeState.selectedAgentId = null;
-          officeState.cameraFollowId = null;
+          officeState.clearCameraTarget();
         } else {
           officeState.selectedAgentId = hitId;
-          officeState.cameraFollowId = hitId;
+          officeState.followAgent(hitId);
         }
         onClick(hitId); // still focus terminal
         return;
@@ -739,46 +799,19 @@ export function OfficeCanvas({
 
       // No agent hit — check seat click while agent is selected
       if (officeState.selectedAgentId !== null) {
-        const selectedCh = officeState.characters.get(officeState.selectedAgentId);
-        // Skip seat reassignment for sub-agents
-        if (selectedCh && !selectedCh.isSubagent) {
-          const tile = screenToTile(clientX, clientY);
-          if (tile) {
-            const seatId = officeState.getSeatAtTile(tile.col, tile.row);
-            if (seatId) {
-              const seat = officeState.seats.get(seatId);
-              if (seat && selectedCh) {
-                if (selectedCh.seatId === seatId) {
-                  // Clicked own seat — send agent back to it
-                  officeState.sendToSeat(officeState.selectedAgentId);
-                  officeState.selectedAgentId = null;
-                  officeState.cameraFollowId = null;
-                  return;
-                } else if (!seat.assigned) {
-                  // Clicked available seat — reassign
-                  officeState.reassignSeat(officeState.selectedAgentId, seatId);
-                  officeState.selectedAgentId = null;
-                  officeState.cameraFollowId = null;
-                  transport.send({
-                    type: 'saveAgentSeats',
-                    seats: officeState.getPersistableSeats(),
-                  });
-                  return;
-                }
-              }
-            }
-          }
-        }
+        const tile = screenToTile(clientX, clientY);
+        const seatId = tile ? officeState.getSeatAtTile(tile.col, tile.row) : null;
+        if (seatId !== null && seatSelected(seatId)) return;
         // Clicked empty space — deselect
         officeState.selectedAgentId = null;
-        officeState.cameraFollowId = null;
+        officeState.clearCameraTarget();
       }
     },
     [
       officeState,
       onClick,
       onPieceClick,
-      readOnly,
+      piecesReadOnly,
       screenToWorld,
       screenToTile,
       tapSelectsFirst,

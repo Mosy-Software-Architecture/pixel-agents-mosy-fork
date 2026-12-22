@@ -57,8 +57,15 @@ export interface AgentState {
    *  An agent nothing has reported on yet (just launched, restored, adopted)
    *  reads 'waiting for input'. The permission bubble is `permissionSent`. */
   turnStatus: AgentTurnStatus;
+  /** A reported question is open (the last `agentStatus` was Waiting for input):
+   *  mid-turn, unlike the 'waiting for input' an unreported agent starts with.
+   *  Kept by AgentStateStore.setAgentStatus beside `turnStatus`. */
+  awaitingAnswer?: boolean;
   permissionSent: boolean;
   hadToolsInTurn: boolean;
+  /** A prompt was read from the transcript and no assistant record since: the
+   *  turn it started has written nothing yet (transcriptParser). */
+  promptUnanswered?: boolean;
   /** Directory name — the agent's origin label (only set for multi-root workspaces) */
   directoryName?: string;
   /** The remote host its session runs on (remoteHosts.ts): its transcript is
@@ -85,6 +92,10 @@ export interface AgentState {
   /** The Nickname it was launched with (Pixel Office MCP): a label shown after
    *  its Directory, never a Teammate's name (`agentName`). */
   nickname?: string;
+  /** The agent that launched this one through the Pixel Office MCP, and its
+   *  first message's gist: told to the offices with its `agentCreated` only.
+   *  Transient, never persisted. */
+  launchedBy?: { id: number; gist?: string };
   /** The folder the session was last seen running in (a hook's cwd, a
    *  transcript's relocation record); how a move is noticed. Unknown until
    *  a signal says. Transient, never persisted. */

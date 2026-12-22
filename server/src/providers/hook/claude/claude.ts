@@ -2,7 +2,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { isRecord } from '../../../../../core/src/isRecord.js';
 import { normalizeProjectPath } from '../../../../../core/src/normalizeProjectPath.js';
+import type { PermissionMode } from '../../../../../core/src/permissionMode.js';
 import type {
   AgentEvent,
   HookProvider,
@@ -30,6 +32,7 @@ import {
   installHooks as installerInstallHooks,
   uninstallHooks as installerUninstallHooks,
 } from './claudeHookInstaller.js';
+import { claudeSignIn } from './claudeSignIn.js';
 import { claudeTeamProvider } from './claudeTeamProvider.js';
 import { claudeUsageBridge } from './claudeUsageBridge.js';
 import { CONSENT_DISCLOSURE, CONSENT_INSTALL_HEADLINE, CONSENT_SUMMARY } from './consentCopy.js';
@@ -48,8 +51,10 @@ import { nestedSessionDirs, transcriptCwd } from './nestedSessions.js';
 import { recencyFromRecord, transcriptRecency } from './recency.js';
 import { isInheritedClaudeSessionEnv } from './sessionEnv.js';
 import { claudeSessionMarks } from './sessionMarks.js';
+import { claudeSessionMessaging } from './sessionMessaging.js';
 import { claudeSkillPackaging } from './skillPackaging.js';
 import { transcriptSpan } from './transcriptSpan.js';
+import { claudeTrustPromptKeys } from './trustPrompt.js';
 import { claudeWorktreeConvention } from './worktreeConvention.js';
 
 // ── formatToolStatus: moved from src/transcriptParser.ts ──
@@ -178,23 +183,43 @@ const CLAUDE_PERMISSION_MODES = [
   'bypassPermissions',
 ] as const;
 
+/**
+ * The least office Permission mode (ask < auto < skip) under which a launch
+ * may ask for each of Claude Code's modes by name (Claude Code's permission
+ * modes docs). The rule: a mode sits under an office mode when it never lets
+ * the agent do, without asking the user, something that office mode would
+ * have asked about. plan is the one decided exception.
+ * - default: asks before edits and commands, as the office's ask does.
+ * - dontAsk: denies whatever would prompt instead of asking, so it does less
+ *   unasked than default, never more.
+ * - acceptEdits: file edits and common filesystem commands (mkdir, touch, mv,
+ *   cp) without asking, which ask would ask about; auto lets edits in the
+ *   working directory through unasked too and asks about none of these.
+ * - plan: edits nothing, so it sits with ask, by the user's decision
+ *   (2026-11-26), made knowing it runs without asking the commands the CLI's
+ *   own classifier approves (useAutoModeDuringPlan, on by default), which ask
+ *   would have asked about.
+ * - auto: the office's auto itself.
+ * - bypassPermissions: skips every prompt: skip only.
+ */
+const CLAUDE_PERMISSION_MODE_NEEDS = {
+  default: 'ask',
+  dontAsk: 'ask',
+  acceptEdits: 'auto',
+  plan: 'ask',
+  auto: 'auto',
+  bypassPermissions: 'skip',
+} as const satisfies Record<(typeof CLAUDE_PERMISSION_MODES)[number], PermissionMode>;
+
+/** The provider contract's launch options and command (core/src/provider.ts). */
+type BuildLaunchCommand = NonNullable<HookProvider['buildLaunchCommand']>;
+type LaunchOpts = NonNullable<Parameters<BuildLaunchCommand>[2]>;
+
 function buildLaunchCommand(
   sessionId: string,
   cwd: string,
-  opts?: {
-    bypassPermissions?: boolean;
-    resume?: boolean;
-    attach?: string;
-    agent?: string;
-    name?: string;
-    mcpConfig?: string;
-    model?: string;
-    permissionMode?: string;
-    prompt?: string;
-    preapprovedMcpTools?: { server: string; tools: readonly string[] };
-    pluginDirs?: readonly string[];
-  },
-): { command: string; args: string[]; env?: Record<string, string>; wheelReports: true } {
+  opts?: LaunchOpts,
+): ReturnType<BuildLaunchCommand> {
   // Every way of running Claude Code reads SGR wheel reports on its fullscreen
   // (alternate) screen, even with mouse tracking off (CLAUDE_CODE_DISABLE_MOUSE=1,
   // set to keep the terminal's own text selection): checked on 2.1.325, both
@@ -279,10 +304,12 @@ function getAllSessionRoots(): string[] {
 // read HERE and HERE ONLY. Downstream (hookEventHandler.ts) sees only the normalized
 // AgentEvent union.
 //
-// Sentinel 'current' toolIds are returned for PostToolUse/SubagentStop because the
-// raw hook payload doesn't carry the id; the handler correlates using its own
-// currentHookToolId state. Synthetic hook-* ids are returned for PreToolUse because
-// the real tool id arrives later via JSONL polling.
+// PreToolUse and PostToolUse carry the call's `tool_use_id`, so both name the
+// same `hook-<tool_use_id>` row: parallel calls (two PreToolUse before either
+// PostToolUse) each close their own row. A payload without the id (an older CLI)
+// falls back to a minted `hook-<time>` id on PreToolUse and the sentinel
+// 'current' on PostToolUse, which the handler resolves to its newest hook tool.
+// (hook-* ids, not the real ones: the JSONL path broadcasts under the real id.)
 
 /** Claude names the sub-agent a hook fires in (`agent_id`); the agent's own
  *  hooks carry none. */
@@ -306,6 +333,13 @@ function normalizeHookEvent(
   return where.cwd || where.transcriptPath ? { ...normalized, where } : normalized;
 }
 
+/** The row id a PreToolUse / PostToolUse pair shares, from the call's own id. */
+function hookToolIdOf(raw: Record<string, unknown>): string | undefined {
+  return typeof raw.tool_use_id === 'string' && raw.tool_use_id
+    ? `hook-${raw.tool_use_id}`
+    : undefined;
+}
+
 function normalizeEvent(
   raw: Record<string, unknown>,
 ): { sessionId: string; event: AgentEvent } | null {
@@ -324,7 +358,7 @@ function normalizeEvent(
         sessionId,
         event: {
           kind: 'toolStart',
-          toolId: `hook-${Date.now()}`,
+          toolId: hookToolIdOf(raw) ?? `hook-${Date.now()}`,
           toolName,
           input: toolInput,
           runInBackground: toolInput.run_in_background === true,
@@ -337,7 +371,11 @@ function normalizeEvent(
     case 'PostToolUseFailure':
       return {
         sessionId,
-        event: { kind: 'toolEnd', toolId: 'current', fromSubagent: fromSubagent(raw) },
+        event: {
+          kind: 'toolEnd',
+          toolId: hookToolIdOf(raw) ?? 'current',
+          fromSubagent: fromSubagent(raw),
+        },
       };
 
     case 'Stop':
@@ -379,7 +417,11 @@ function normalizeEvent(
       };
 
     case 'PermissionRequest':
-      return { sessionId, event: { kind: 'permissionRequest' } };
+      // AskUserQuestion asks through the permission dialog, but it is a question
+      // for the user, not a tool to approve: Waiting for input.
+      return raw.tool_name === 'AskUserQuestion'
+        ? { sessionId, event: { kind: 'permissionRequest', question: true } }
+        : { sessionId, event: { kind: 'permissionRequest' } };
 
     case 'Notification': {
       const notificationType =
@@ -449,6 +491,29 @@ function normalizeEvent(
  * {worktreePath, worktreeBranch, …} | null}` beside it (each repeated on later
  * turns; null on leaving, where `relocated` names the folder it returned to).
  */
+/** The text of Claude's synthetic message for a response stream that broke
+ *  midway (the CLI does not retry it: the turn just ends there). */
+const STREAM_CUT_TEXT = 'API Error: Connection lost mid-response';
+
+/** Claude's "Connection lost mid-response" API error record: an assistant
+ *  record the CLI wrote itself (`isApiErrorMessage`), whose text is exactly
+ *  that error. Every other API error (a refusal, a login, a usage limit) is not. */
+function isStreamCut(record: unknown): boolean {
+  if (!isRecord(record) || record.type !== 'assistant' || record.isApiErrorMessage !== true) {
+    return false;
+  }
+  const message = record.message;
+  const content = isRecord(message) ? message.content : undefined;
+  if (!Array.isArray(content)) return false;
+  return content.some(
+    (block) =>
+      isRecord(block) &&
+      block.type === 'text' &&
+      typeof block.text === 'string' &&
+      block.text.startsWith(STREAM_CUT_TEXT),
+  );
+}
+
 function sessionMoveFromRecord(record: unknown): SessionWhereabouts | null {
   if (typeof record !== 'object' || record === null) return null;
   const r = record as Record<string, unknown>;
@@ -548,6 +613,8 @@ export const claudeProvider: HookProvider = {
   areHooksInstalled,
   consentDisclosure,
   isCliInstalled,
+  cliSignIn: claudeSignIn,
+  trustPromptKeys: claudeTrustPromptKeys,
 
   formatToolStatus,
   permissionExemptTools: new Set(['Task', 'Agent', 'AskUserQuestion', 'ExitPlanMode']),
@@ -563,6 +630,7 @@ export const claudeProvider: HookProvider = {
   getAllSessionRoots,
   sessionFilePattern: '*.jsonl',
   sessionMoveFromRecord,
+  isStreamCut,
   buildLaunchCommand,
   mcpConfigFile,
   // Claude Code's TUI turns bracketed paste on and leaves the cursor keys normal.
@@ -570,6 +638,11 @@ export const claudeProvider: HookProvider = {
   isInheritedSessionEnv: isInheritedClaudeSessionEnv,
   permissionModes: CLAUDE_PERMISSION_MODES,
   bypassPermissionMode: 'bypassPermissions',
+  permissionModeNeeds: CLAUDE_PERMISSION_MODE_NEEDS,
+  // Asks before edits and commands. Named on every ask launch: a session
+  // started with no mode is in auto since Claude Code v2.1.283 (`manual` is
+  // the same mode's newer name, v2.1.200+; `default` is taken by every version).
+  askPermissionMode: 'default',
   // Auto mode: safe actions go through, risky ones still ask.
   autoPermissionMode: 'auto',
   // The CLI's alias for its newest Opus.
@@ -600,6 +673,7 @@ export const claudeProvider: HookProvider = {
   transcriptRecency: (transcriptPath) => transcriptRecency(transcriptPath),
   recencyFromRecord,
   sessionMarks: claudeSessionMarks,
+  sessionMessaging: claudeSessionMessaging,
   worktrees: claudeWorktreeConvention,
 
   team: claudeTeamProvider,

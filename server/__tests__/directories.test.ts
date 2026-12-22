@@ -14,6 +14,7 @@ import {
   saveUserDirectory,
   validateDirectoryPath,
 } from '../src/directories.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * The shared Directory module both hosts drive. Everything here goes through the
@@ -43,7 +44,7 @@ describe('directories', () => {
     } else {
       process.env.HOME = originalHome;
     }
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   /** Make the next config write fail: the atomic write goes through a `.tmp`
@@ -268,6 +269,66 @@ describe('directories', () => {
             { name: 'Mine', path: alpha, source: 'user', isRepo: false },
           ],
         },
+      ]);
+    });
+
+    it('saveDirectory on a host row stores its default characters and nothing else', () => {
+      handleDirectoryClientMessage(
+        {
+          type: 'saveDirectory',
+          name: 'Renamed',
+          path: alpha,
+          previousPath: beta,
+          characters: [2, 0],
+          characterOrder: 'random',
+          worktreeBranchPrefix: 'feature/',
+        },
+        deps(),
+      );
+
+      // Still the host's row, under the host's name and path.
+      const hostRow = {
+        name: 'beta',
+        path: beta,
+        source: 'host',
+        isRepo: false,
+        characters: [2, 0],
+        characterOrder: 'random',
+      };
+      expect(replies).toEqual([{ type: 'directorySaved', directory: hostRow }]);
+      expect(broadcasts).toEqual([{ type: 'directoriesLoaded', directories: [hostRow] }]);
+      expect(readConfig().directories).toEqual([]);
+      expect(readConfig().hostDirectoryDefaults).toEqual([
+        { path: beta, characters: [2, 0], characterOrder: 'random' },
+      ]);
+      // A launch into it finds them.
+      expect(directoryAt(beta, [{ name: 'beta', path: beta }])?.characters).toEqual([2, 0]);
+    });
+
+    it('a host row saved with no characters forgets the ones it had', () => {
+      const save = (characters: number[]) =>
+        handleDirectoryClientMessage(
+          { type: 'saveDirectory', name: 'beta', path: beta, previousPath: beta, characters },
+          deps(),
+        );
+      save([1]);
+      save([]);
+
+      expect(readConfig().hostDirectoryDefaults).toBeUndefined();
+      expect(listDirectories([{ name: 'beta', path: beta }])).toEqual([
+        { name: 'beta', path: beta, source: 'host', isRepo: false },
+      ]);
+    });
+
+    it("a Directory added at a host row's path is the user's, and shadows it", () => {
+      handleDirectoryClientMessage(
+        { type: 'saveDirectory', name: 'Mine', path: beta, characters: [3] },
+        deps(),
+      );
+
+      expect(readConfig().hostDirectoryDefaults).toBeUndefined();
+      expect(listDirectories([{ name: 'beta', path: beta }])).toEqual([
+        { name: 'Mine', path: beta, source: 'user', isRepo: false, characters: [3] },
       ]);
     });
 

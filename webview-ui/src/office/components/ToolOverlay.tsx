@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { useEffect, useLayoutEffect, useRef } from 'react';
 
 import { roleAgents, roleLabel } from '../../characters/roleAgents.js';
 import { Button } from '../../components/ui/Button.js';
@@ -11,9 +10,6 @@ import {
   CONTEXT_GAUGE_GAP_PX,
   CONTEXT_GAUGE_HEIGHT_PX,
   CONTEXT_GAUGE_WIDTH_PX,
-  MESSAGE_BUBBLE_FONT_SIZE_PX,
-  MESSAGE_BUBBLE_MAX_WIDTH_PX,
-  OVERLAY_BUBBLE_Z_INDEX,
   OVERLAY_LABEL_HOVERED_Z_INDEX,
   OVERLAY_LABEL_SELECTED_Z_INDEX,
   OVERLAY_LABEL_Z_INDEX,
@@ -88,34 +84,6 @@ function ActivityBadge({
   );
 }
 
-/** A Message's gist as a speech bubble: text in a pixel panel, wrapping at
- *  MESSAGE_BUBBLE_MAX_WIDTH_PX. Its height goes in `heights` whenever the
- *  text changes (the label above it needs it), and leaves with it. */
-function GistBubble({
-  text,
-  id,
-  heights,
-}: {
-  text: string;
-  id: number;
-  heights: Map<number, number>;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (ref.current) heights.set(id, ref.current.offsetHeight);
-  }, [text, id, heights]);
-  useEffect(() => () => void heights.delete(id), [id, heights]);
-  return (
-    <div
-      ref={ref}
-      className="pixel-panel px-6 pt-2 pb-4 leading-none w-max"
-      style={{ maxWidth: MESSAGE_BUBBLE_MAX_WIDTH_PX, fontSize: MESSAGE_BUBBLE_FONT_SIZE_PX }}
-    >
-      {text}
-    </div>
-  );
-}
-
 /**
  * Over each character: an 8×8 icon saying what its agent is doing
  * (office/activityIcon.ts), and, while it is hovered or selected, a small
@@ -137,8 +105,6 @@ export function ToolOverlay({
   // Settings → Show Directory Names: a line of the name panel.
   const showDirectory = useShowDirectoryNames();
   useFrameTick();
-  // Each shown gist bubble's height (CSS px), measured when its text changes.
-  const gistHeights = useRef(new Map<number, number>());
 
   const el = containerRef.current;
   if (!el) return null;
@@ -194,10 +160,7 @@ export function ToolOverlay({
         // The label element e2e reads: where the old text label used to be
         // (Always Show on, or hovered/selected).
         const labelShown = alwaysShowOverlay || isSelected || isHovered;
-        // A Message's gist (one agent messaging another), while the character
-        // says it: a speech bubble at the top of the stack over its head.
-        const gist = officeState.visits.gistOf(id);
-        if (!labelShown && !showIcon && !gist) return null;
+        if (!labelShown && !showIcon) return null;
 
         // A finished turn's check (and the question) fades with the bubble
         // it stands for, unless the agent is still pending.
@@ -265,16 +228,6 @@ export function ToolOverlay({
             data-testid={labelShown ? 'agent-overlay' : undefined}
             data-agent-id={labelShown ? id : undefined}
           >
-            {gist && (
-              <div
-                className="pointer-events-none"
-                style={{ zIndex: OVERLAY_BUBBLE_Z_INDEX, marginBottom: unit }}
-                data-testid="agent-gist"
-                data-agent-id={id}
-              >
-                <GistBubble text={gist} id={id} heights={gistHeights.current} />
-              </div>
-            )}
             {showName &&
               (isSub ? (
                 <NamePanel>

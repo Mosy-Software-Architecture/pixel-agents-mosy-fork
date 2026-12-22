@@ -140,8 +140,10 @@ describe('launch_agent (composed server, mock-claude in a PTY)', () => {
     const reply = await launched(client, {
       directory: 'proj',
       first_message: message,
+      gist: 'Read the help, quoted',
       model: 'opus',
-      permission_mode: 'plan',
+      // At the office's ask: a mode that never does unasked what ask would ask about.
+      permission_mode: 'dontAsk',
       character: label,
       nickname: '  reviewer ',
     });
@@ -150,13 +152,21 @@ describe('launch_agent (composed server, mock-claude in a PTY)', () => {
     // The prompt is the last argv entry, after `--`, byte for byte.
     expect(args.slice(-2)).toEqual(['--', message]);
     expect(args[args.indexOf('--model') + 1]).toBe('opus');
-    expect(args[args.indexOf('--permission-mode') + 1]).toBe('plan');
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk');
     expect(args).not.toContain('--dangerously-skip-permissions');
     expect(reply.character).toMatchObject({ label, palette: 2 });
 
     // The nickname: on agentCreated, in list_agents, saved, and the Message sender label.
     expect(h.received).toContainEqual(
       expect.objectContaining({ type: 'agentCreated', id: reply.agent_id, nickname: 'reviewer' }),
+    );
+    // The office walks the caller over and shows its gist, never the message.
+    expect(h.received).toContainEqual(
+      expect.objectContaining({
+        type: 'agentCreated',
+        id: reply.agent_id,
+        launchedBy: { id: expect.any(Number), gist: 'Read the help, quoted' },
+      }),
     );
     const listed = await client.callTool({ name: 'list_agents', arguments: {} });
     const agents = JSON.parse((listed.content as Array<{ text: string }>)[0].text) as {
@@ -192,6 +202,12 @@ describe('launch_agent (composed server, mock-claude in a PTY)', () => {
 
   it('refuses what it cannot do, saying why, and launches nothing', async () => {
     const { client } = await caller();
+    // At ask, so a mode that needs auto is refused too (the default is auto).
+    send({ type: 'setPermissionMode', mode: 'ask' });
+    await waitFor(
+      () => h.received.some((m) => m.type === 'permissionModeUpdated' && m.mode === 'ask'),
+      'the setting',
+    );
     const before = h.store.size;
     const cases: Array<[Json, RegExp]> = [
       [{ directory: 'nowhere' }, /neither a Directory nor an existing folder.*proj/],
@@ -199,13 +215,22 @@ describe('launch_agent (composed server, mock-claude in a PTY)', () => {
       [{ directory: 'proj', character: 99 }, /no character 99/],
       [{ directory: 'proj', seat: 'no-such-seat' }, /no seat no-such-seat/],
       [{ directory: 'proj', permission_mode: 'yolo' }, /not a permission mode.*acceptEdits/],
-      [{ directory: 'proj', permission_mode: 'bypassPermissions' }, /doesn't allow that/],
+      [
+        { directory: 'proj', permission_mode: 'bypassPermissions' },
+        /needs the office's Permission mode at skip/,
+      ],
+      [
+        { directory: 'proj', permission_mode: 'acceptEdits' },
+        /needs the office's Permission mode at auto/,
+      ],
       [{ directory: 'proj', model: '--dangerously-skip-permissions' }, /not a model name/],
       [{ directory: 'proj', nickname: '   ' }, /at least one visible character/],
       [{ directory: 'proj', nickname: 'x'.repeat(40) }, /at most 32/],
       [{ directory: 'proj', resume_session_id: 'not-a-uuid' }, /not a session id/],
       [{ directory: 'proj', resume_session_id: RESUMED }, /No conversation/],
       [{ directory: 'proj', worktree: { from: 'nope' } }, /no branch nope.*main/],
+      [{ directory: 'proj', first_message: 'go' }, /Give `gist` with `first_message`/],
+      [{ directory: 'proj', gist: 'Go' }, /`gist` goes with `first_message` only/],
     ];
     for (const [args, reason] of cases) {
       const reply = await launch(client, args);
@@ -215,11 +240,11 @@ describe('launch_agent (composed server, mock-claude in a PTY)', () => {
     expect(h.store.size).toBe(before);
   });
 
-  it('bypassPermissions launches only while the office allows skipping permissions', async () => {
+  it("bypassPermissions launches only while the office's Permission mode is skip", async () => {
     const { client } = await caller();
-    send({ type: 'setBypassPermissions', enabled: true });
+    send({ type: 'setPermissionMode', mode: 'skip' });
     await waitFor(
-      () => h.received.some((m) => m.type === 'bypassPermissionsUpdated' && m.enabled === true),
+      () => h.received.some((m) => m.type === 'permissionModeUpdated' && m.mode === 'skip'),
       'the setting',
     );
     const reply = await launched(client, {
@@ -281,6 +306,7 @@ describe('launch_agent (composed server, mock-claude in a PTY)', () => {
       directory: 'proj',
       resume_session_id: RESUMED,
       first_message: 'carry on',
+      gist: 'Carry on',
     });
     expect(reply.session_id).toBe(RESUMED);
     const { args } = startOf(RESUMED);
@@ -328,13 +354,9 @@ describe('launch_agent (composed server, mock-claude in a PTY)', () => {
     );
   });
 
-  it('is refused while the Pixel Office MCP is read-only', async () => {
+  it('is refused while the Agents group is read-only', async () => {
     const { client } = await caller();
-    send({ type: 'setOfficeMcpReadOnly', readOnly: true });
-    await waitFor(
-      () => h.received.some((m) => m.type === 'officeMcpStatus' && m.readOnly === true),
-      'read-only',
-    );
+    await h.setToolGroup('agents', 'readOnly');
     const before = h.store.size;
     const reply = await launch(client, { directory: 'proj' });
     expect(reply.isError).toBe(true);

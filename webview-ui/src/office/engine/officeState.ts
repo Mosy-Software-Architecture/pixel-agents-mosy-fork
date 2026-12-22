@@ -1,4 +1,6 @@
+import { findPath, getWalkableTiles, isWalkable } from '../../../../core/src/layout/tileMap.js';
 import { spotBeside } from '../../../../core/src/layout/visitSpot.js';
+import { pairWorkstations } from '../../../../core/src/layout/workstations.js';
 import type { AgentWorktree, LayoutBuildout } from '../../../../core/src/messages.js';
 import { chooseLook } from '../../../../core/src/paletteUtils.js';
 import {
@@ -8,7 +10,6 @@ import {
   DISMISS_BUBBLE_FAST_FADE_SEC,
   FURNITURE_ANIM_INTERVAL_SEC,
   GREETER_ID,
-  GREETER_TILE_MARGIN,
   INACTIVE_SEAT_TIMER_MIN_SEC,
   INACTIVE_SEAT_TIMER_RANGE_SEC,
   MAX_PET_ID_LENGTH,
@@ -17,11 +18,7 @@ import {
   WAITING_BUBBLE_DURATION_SEC,
 } from '../../constants.js';
 import { contextUsedShare } from '../contextGauge.js';
-import {
-  getAnimationFrames,
-  getCatalogEntry,
-  getStateVariant,
-} from '../layout/furnitureCatalog.js';
+import { activeCatalog, getAnimationFrames, getStateVariant } from '../layout/furnitureCatalog.js';
 import {
   createDefaultLayout,
   getBlockedTiles,
@@ -29,8 +26,6 @@ import {
   layoutToSeats,
   layoutToTileMap,
 } from '../layout/layoutSerializer.js';
-import { findPath, getWalkableTiles, isWalkable } from '../layout/tileMap.js';
-import { pairWorkstations } from '../layout/workstations.js';
 import { clearPendingAck } from '../pendingAck.js';
 import { getPetCount, getPetName } from '../sprites/petSpriteData.js';
 import { getLoadedCharacterCount } from '../sprites/spriteData.js';
@@ -139,11 +134,18 @@ export class OfficeState {
     this._looksVersion++;
     for (const listener of this.lookListeners) listener();
   }
-  cameraFollowId: number | null = null;
-  /** The piece of interactive furniture the camera centres on (the last one
-   *  clicked), as it follows a clicked character. A followed character
-   *  outranks it; a manual pan or a click anywhere else lets go of it. */
-  cameraPieceUid: string | null = null;
+  /** What the camera centres on: a followed agent's character, or the piece of
+   *  interactive furniture clicked last (centred on as a clicked character is
+   *  followed). One at a time; a manual pan or a click anywhere else lets go. */
+  cameraTarget: { kind: 'agent'; id: number } | { kind: 'piece'; uid: string } | null = null;
+  /** The agent the camera follows, or null. */
+  get cameraFollowId(): number | null {
+    return this.cameraTarget?.kind === 'agent' ? this.cameraTarget.id : null;
+  }
+  /** The piece the camera centres on, or null. */
+  get cameraPieceUid(): string | null {
+    return this.cameraTarget?.kind === 'piece' ? this.cameraTarget.uid : null;
+  }
   hoveredAgentId: number | null = null;
   hoveredTile: { col: number; row: number } | null = null;
   /** Maps "parentId:toolId" → sub-agent character ID (negative) */
@@ -181,12 +183,18 @@ export class OfficeState {
   greeter: Character | null = null;
 
   /** World-space point the camera drifts to while the greeter is up
-   *  (the bubble overlay recomputes it every frame: the combined center of the
-   *  character and its speech bubble). An explicit cameraFollowId outranks it. */
+   *  (the Intro's dialog recomputes it every frame: the greeter, centred in what the
+   *  dialog leaves of the office). An explicit cameraTarget outranks it. */
   greeterCameraTarget: { x: number; y: number } | null = null;
   /** Latched by a manual pan during the ask: the user took the camera, so the
    *  overlay's per-frame updates stop re-centering. Reset on spawn/despawn. */
   private greeterCameraCancelled = false;
+  /** The Intro's camera goes to its first target at once (no drift): the
+   *  office opens already centred on the greeter's spot. */
+  private greeterCameraSnap = false;
+  /** Where the greeter appeared (world px, its feet): what the Intro's camera
+   *  stays on, wherever the greeter walks to afterwards. */
+  greeterHome: { x: number; y: number } | null = null;
 
   /** Counts turns as they start: `Character.activeSince`. */
   private activeSeq = 0;
@@ -252,7 +260,7 @@ export class OfficeState {
     },
   });
   /** The agent that took the greeter's place (handoff), until the Intro closes:
-   *  the bubble stays anchored over it. */
+   *  the camera stays on it. */
   private greeterStandInId: number | null = null;
 
   setAreaMappings(mappings: Record<string, string[]>): void {
@@ -263,7 +271,7 @@ export class OfficeState {
     this.layout = layout || createDefaultLayout();
     this.tileMap = layoutToTileMap(this.layout);
     this.seats = layoutToSeats(this.layout.furniture);
-    this.seatWorkstations = pairWorkstations(this.seats, this.layout.furniture, getCatalogEntry);
+    this.seatWorkstations = pairWorkstations(activeCatalog(), this.seats, this.layout.furniture);
     this.blockedTiles = getBlockedTiles(this.layout.furniture);
     this.furniture = layoutToFurnitureInstances(this.layout.furniture);
     this.walkableTiles = getWalkableTiles(this.tileMap, this.blockedTiles);
@@ -279,7 +287,7 @@ export class OfficeState {
     this.layout = layout;
     this.tileMap = layoutToTileMap(layout);
     this.seats = layoutToSeats(layout.furniture);
-    this.seatWorkstations = pairWorkstations(this.seats, layout.furniture, getCatalogEntry);
+    this.seatWorkstations = pairWorkstations(activeCatalog(), this.seats, layout.furniture);
     this.blockedTiles = getBlockedTiles(layout.furniture);
     this.rebuildFurnitureInstances();
     this.walkableTiles = getWalkableTiles(this.tileMap, this.blockedTiles);
@@ -403,6 +411,49 @@ export class OfficeState {
 
     // Reconcile pets against the layout roster (handles editor add/remove)
     this.rebuildPetsFromLayout(layout);
+
+    this.keepGreeterStanding(shift);
+  }
+
+  /**
+   * The Intro's greeter through a layout change while it is up (another tab's
+   * save, an agent's edit over the MCP, an import): it moves with a grid grown
+   * left or up, and where its tile is no longer floor it can stand on (a wall,
+   * furniture, void, gone from the grid) or a character now stands there, it
+   * steps to the free walkable tile closest to it, and the Intro's camera
+   * follows. A greeter walking to a seat for the tutorial re-paths on its own.
+   */
+  private keepGreeterStanding(shift?: { col: number; row: number }): void {
+    const ch = this.greeter;
+    if (!ch) return;
+    if (shift && (shift.col !== 0 || shift.row !== 0)) {
+      ch.tileCol += shift.col;
+      ch.tileRow += shift.row;
+      ch.x += shift.col * TILE_SIZE;
+      ch.y += shift.row * TILE_SIZE;
+      ch.path = [];
+      ch.moveProgress = 0;
+      if (this.greeterHome) {
+        this.greeterHome = {
+          x: this.greeterHome.x + shift.col * TILE_SIZE,
+          y: this.greeterHome.y + shift.row * TILE_SIZE,
+        };
+      }
+    }
+    if (ch.path.length > 0) return;
+    const here = `${ch.tileCol},${ch.tileRow}`;
+    const standable =
+      this.walkableTiles.some((t) => t.col === ch.tileCol && t.row === ch.tileRow) &&
+      !this.takenTiles({}).has(here);
+    if (standable) return;
+    const spot = this.closestFreeWalkableTile(ch.tileCol, ch.tileRow);
+    if (!spot) return;
+    ch.tileCol = spot.col;
+    ch.tileRow = spot.row;
+    ch.x = spot.col * TILE_SIZE + TILE_SIZE / 2;
+    ch.y = spot.row * TILE_SIZE + TILE_SIZE / 2;
+    ch.moveProgress = 0;
+    this.greeterHome = { x: ch.x, y: ch.y };
   }
 
   /** Move a character to a random walkable tile */
@@ -687,28 +738,38 @@ export class OfficeState {
   }
 
   // ── Greeter ───────────────────────────────────────────────────
-  // The Intro is diegetic: a character (Byte, by id: see greeterPalette) stands near the office's
-  // bottom-left corner and "speaks" the tour through a DOM bubble
-  // (IntroBubble). It is not an agent — see the `greeter` field.
+  // The Intro is diegetic: a character (Byte, by id: see greeterPalette) stands in the middle of
+  // the office and "speaks" the tour through a DOM dialog box
+  // (IntroDialog). It is not an agent — see the `greeter` field.
 
-  /** Spawn the greeter near the office's bottom-left corner: target tile
-   *  GREETER_TILE_MARGIN in from the left and bottom edges, falling
-   *  back to the closest walkable tile when the target is a seat, furniture,
+  /** Spawn the greeter in the middle of the office: the centre of the box
+   *  round its walkable tiles, falling
+   *  back to the closest walkable tile when that is a seat, furniture,
    *  a wall, or VOID (seat tiles are in blockedTiles, so closestFreeWalkableTile
    *  covers every one of those). Idempotent; a remount mid-despawn (StrictMode)
    *  revives it. */
   spawnGreeter(): void {
     this.greeterCameraCancelled = false;
+    this.greeterCameraSnap = true;
     this.greeterStandInId = null;
     if (this.greeter) {
       if (this.greeter.matrixEffect === 'despawn') startMatrixEffect(this.greeter, 'spawn');
       return;
     }
+    // The middle of the floor, not of the grid: a layout may keep rows of
+    // void around its rooms.
+    let [minCol, maxCol, minRow, maxRow] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const tile of this.walkableTiles) {
+      minCol = Math.min(minCol, tile.col);
+      maxCol = Math.max(maxCol, tile.col);
+      minRow = Math.min(minRow, tile.row);
+      maxRow = Math.max(maxRow, tile.row);
+    }
     const spawn = this.closestFreeWalkableTile(
-      GREETER_TILE_MARGIN,
-      this.layout.rows - 1 - GREETER_TILE_MARGIN,
+      Math.floor((minCol + maxCol + 1) / 2),
+      Math.floor((minRow + maxRow + 1) / 2),
     );
-    if (!spawn) return; // no walkable tile — IntroBubble falls back to a fixed panel
+    if (!spawn) return; // no walkable tile — the dialog speaks with no character
     const ch = createCharacter(GREETER_ID, 0, null, null, 0);
     ch.isGreeter = true;
     ch.state = CharacterState.IDLE;
@@ -720,9 +781,10 @@ export class OfficeState {
     ch.tileRow = spawn.row;
     startMatrixEffect(ch, 'spawn');
     this.greeter = ch;
+    this.greeterHome = { x: ch.x, y: ch.y };
   }
 
-  /** Dress the greeter as a cast character (IntroBubble picks which). */
+  /** Dress the greeter as a cast character (IntroDialog picks which). */
   setGreeterPalette(palette: number): void {
     if (this.greeter) this.greeter.palette = palette;
   }
@@ -788,7 +850,7 @@ export class OfficeState {
     this.greeterStandInId = id;
   }
 
-  /** What the Intro's bubble stands over: the greeter, or the agent that took its place. */
+  /** The Intro's speaker: the greeter, or the agent that took its place. */
   greeterAnchor(): Character | null {
     if (this.greeter) return this.greeter;
     return this.greeterStandInId === null
@@ -796,9 +858,17 @@ export class OfficeState {
       : (this.characters.get(this.greeterStandInId) ?? null);
   }
 
-  /** Per-frame update from the bubble overlay; ignored once the user panned. */
+  /** Per-frame update from the Intro's dialog; ignored once the user panned. */
   setGreeterCameraTarget(p: { x: number; y: number }): void {
     if (!this.greeterCameraCancelled) this.greeterCameraTarget = p;
+  }
+
+  /** Whether the camera should jump to the greeter target (true once per
+   *  spawn: the first frame it is applied), rather than drift there. */
+  takeGreeterCameraSnap(): boolean {
+    const snap = this.greeterCameraSnap;
+    this.greeterCameraSnap = false;
+    return snap;
   }
 
   /** Manual pan during the ask: stop re-centering until the next spawn. */
@@ -810,9 +880,18 @@ export class OfficeState {
   /** Every manual pan (mouse, wheel, touch) takes the camera back from both
    *  automatic drivers: character follow and the greeter's ask. */
   breakCameraFollow(): void {
-    this.cameraFollowId = null;
-    this.cameraPieceUid = null;
+    this.clearCameraTarget();
     this.cancelGreeterCamera();
+  }
+
+  /** Have the camera follow an agent's character (letting go of any piece). */
+  followAgent(id: number): void {
+    this.cameraTarget = { kind: 'agent', id };
+  }
+
+  /** The camera follows nothing (the greeter's point, if any, takes over). */
+  clearCameraTarget(): void {
+    this.cameraTarget = null;
   }
 
   /** Select an agent's character and have the camera follow it — what a card
@@ -822,8 +901,7 @@ export class OfficeState {
     this.dismissBubble(id);
     if (!this.characters.has(id)) return;
     this.selectedAgentId = id;
-    this.cameraFollowId = id;
-    this.cameraPieceUid = null;
+    this.followAgent(id);
   }
 
   /** Have the camera centre on a piece of furniture — what a click on one does to
@@ -831,8 +909,20 @@ export class OfficeState {
    *  selectAndFollow, so no character stays selected or followed. */
   followPiece(uid: string): void {
     this.selectedAgentId = null;
-    this.cameraFollowId = null;
-    this.cameraPieceUid = uid;
+    this.cameraTarget = { kind: 'piece', uid };
+  }
+
+  /** Keep agent `id` out of sight, its spawn effect waiting (an agent another
+   *  launched: it appears as its launcher reaches its seat). */
+  holdSpawn(id: number): void {
+    const ch = this.characters.get(id);
+    if (ch && ch.matrixEffect === 'spawn') ch.spawnHeld = true;
+  }
+
+  /** Let a held agent appear: its spawn effect plays from the start. */
+  releaseSpawn(id: number): void {
+    const ch = this.characters.get(id);
+    if (ch) ch.spawnHeld = false;
   }
 
   /** The agent that owns `id`'s terminal: a sub-agent's parent, else itself. */
@@ -853,6 +943,11 @@ export class OfficeState {
       ch.seatId = null;
     }
     this.forgetSelection(id);
+    // Never shown (its launcher was still on its way): it just goes.
+    if (ch.spawnHeld) {
+      this.characters.delete(id);
+      return;
+    }
     // Start despawn animation instead of immediate delete
     startMatrixEffect(ch, 'despawn');
     ch.bubbleType = null;
@@ -861,7 +956,15 @@ export class OfficeState {
   /** Stop selecting and following a character that is leaving. */
   private forgetSelection(id: number): void {
     if (this.selectedAgentId === id) this.selectedAgentId = null;
-    if (this.cameraFollowId === id) this.cameraFollowId = null;
+    if (this.cameraFollowId === id) this.cameraTarget = null;
+  }
+
+  /** The seat paired with a workstation piece (the chair in front of a PC), or null. */
+  seatOfPiece(pieceUid: string): string | null {
+    for (const [seatId, piece] of this.seatWorkstations) {
+      if (piece === pieceUid) return seatId;
+    }
+    return null;
   }
 
   /** Find seat uid at a given tile position, or null */
@@ -1716,21 +1819,29 @@ export class OfficeState {
   getCharacterAt(worldX: number, worldY: number, zoom = 1): number | null {
     const chars = Array.from(this.characters.values()).sort((a, b) => b.y - a.y);
     for (const ch of chars) {
-      // Skip characters that are despawning
-      if (ch.matrixEffect === 'despawn') continue;
-      // Character sprite is 16x24, anchored bottom-center
-      // Apply sitting offset to match visual position
-      const scale = characterScale(ch.isSubagent, zoom);
-      const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
-      const anchorY = ch.y + sittingOffset * scale;
-      const left = ch.x - CHARACTER_HIT_HALF_WIDTH * scale;
-      const right = ch.x + CHARACTER_HIT_HALF_WIDTH * scale;
-      const top = anchorY - CHARACTER_HIT_HEIGHT * scale;
-      const bottom = anchorY;
-      if (worldX >= left && worldX <= right && worldY >= top && worldY <= bottom) {
-        return ch.id;
-      }
+      if (characterHit(ch, worldX, worldY, characterScale(ch.isSubagent, zoom))) return ch.id;
     }
     return null;
   }
+
+  /** Is the Intro's greeter under this point? (It is no agent: hovered, never clicked.) */
+  greeterAt(worldX: number, worldY: number): boolean {
+    return this.greeter !== null && characterHit(this.greeter, worldX, worldY);
+  }
+}
+
+/** A character's hit box: its 16×24 sprite, anchored bottom-centre, lower while it
+ *  sits; none while it dematerializes. */
+function characterHit(ch: Character, worldX: number, worldY: number, scale = 1): boolean {
+  if (ch.matrixEffect === 'despawn' || ch.spawnHeld) return false;
+  // Character sprite is 16x24, anchored bottom-center; a sub-agent is drawn
+  // smaller (the fork's subagentScale.ts), and so is its hit box.
+  const sittingOffset = ch.state === CharacterState.TYPE ? CHARACTER_SITTING_OFFSET_PX : 0;
+  const anchorY = ch.y + sittingOffset * scale;
+  return (
+    worldX >= ch.x - CHARACTER_HIT_HALF_WIDTH * scale &&
+    worldX <= ch.x + CHARACTER_HIT_HALF_WIDTH * scale &&
+    worldY >= anchorY - CHARACTER_HIT_HEIGHT * scale &&
+    worldY <= anchorY
+  );
 }

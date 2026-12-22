@@ -55,6 +55,9 @@ Claude Code is supported today; Codex, Gemini, Cursor, and others are on the roa
 - **Office radio** — procedural 8-bit background music with moods and shareable song codes
 - **Agents that work the office** — with the [Pixel Office MCP](#pixel-office-mcp), agents you launch can see the office, rearrange it, launch helpers and message each other, and you watch them walk over to do it
 - **A hands-on tutorial** — at the end of the first-run Intro, [the greeter, Byte, can become a real agent](#the-tutorial) and show you around the office
+- **Worktrees** — launch an agent into a git Worktree of its own; when it leaves, the office removes, parks or asks about it depending on what it holds
+- **PCs that open a shell** — click a free PC for a terminal on the host in its Area's Directory
+- **Files to the terminal** — drop, attach or paste files into an agent's terminal: they are saved on the host and their paths typed in
 
 <p align="center">
   <img src="webview-ui/public/characters.png" alt="Pixel Agents characters" width="600" style="image-rendering: pixelated;">
@@ -77,7 +80,7 @@ The VS Code extension and the standalone CLI can run side by side: both share th
 2. Open the **Pixel Agents** panel beside the terminal.
 3. Click **+** (bottom left) to open its drawer of **Directories**, then click one to launch Claude Code in it. The drawer is empty at first: turn on **Settings → Show Workspace Folders**, or add a folder with **+ Directory** (see [Directories](#directories) below).
 
-To use Claude with `--dangerously-skip-permissions`, turn on **Settings → Skip Permissions**. It stays on for every agent launched from that host until you turn it off. Only use this when you accept the security implications.
+Choose how much agents ask before they act in **Settings → Agents → Permission Mode**: **Ask** (Claude Code's own default), **Auto** (safe actions go through, risky ones still ask; the office's default) or **Skip** (`--dangerously-skip-permissions`: never asks). It applies to every agent launched or resumed from that host until you change it. Only use Skip when you accept the security implications.
 
 Pixel Agents also detects Claude sessions started outside the extension. Turn on **Settings → Watch All Sessions** to include sessions from other workspaces.
 
@@ -154,11 +157,11 @@ Click **Layout** to edit the office: paint floors, walls and carpets, place and 
 
 ### Office assets
 
-Use **Settings → Add Asset Directory** to load external characters, pets, and furniture. See [docs/external-assets.md](docs/external-assets.md) for furniture directory structure and manifest details. The visual asset manager at `scripts/asset-manager.html` helps create furniture manifests.
+Use **Settings → External assets** to link a pack of furniture, characters and pets, or a single furniture folder or image, or to import one from the device you are on (the office keeps its own copy). See [docs/external-assets.md](docs/external-assets.md) for furniture directory structure and manifest details. The visual asset manager at `scripts/asset-manager.html` helps create furniture manifests.
 
 ### Directories
 
-A Directory is a folder you launch agents into. Click **+** to open the drawer, then **+ Directory** to add one: a name, a path (suggested from your past Claude Code sessions), and optionally the Areas its agents should sit in and the characters they wear by default. The pencil on a row you added edits or deletes it; on a phone, long-press the row.
+A Directory is a folder you launch agents into. Click **+** to open the drawer, then **+ Directory** to add one: a name, a path (suggested from your past Claude Code sessions), and optionally the Areas its agents should sit in and the characters they wear by default. The pencil on a row you added edits or deletes it; on the start directory's row (marked **host**) it sets the default characters. On a phone, long-press the row.
 
 **The last folder, already chosen.** The roster (the arrow beside **+**) shows a row of buttons with the chosen machine's Directories under the characters, the last one you launched into marked. With one marked, pressing a character or a role launches it there straight away, without the drawer. Press another folder to move the mark; press the marked one to take it off, and a pick asks again. The mark is remembered per machine and per browser, like the machine. If the marked Directory is removed, a pick asks as before.
 
@@ -215,13 +218,13 @@ Picking a character in the roster and then a Directory launches an agent as that
 
 ## Pixel Office MCP
 
-The **Pixel Agents Office MCP** (Pixel Office MCP for short) lets the agents you launch from the office see and act on it. An agent can list who else is working and what they are doing, read and rearrange the office, launch a helper into another Directory with a first instruction, read another agent's terminal and message it, and close agents when the work is done. You see it happen in the office: a character walks over to the agent it messages and says the gist in a speech bubble, an agent sent on a visit walks to the spot, and a layout edit builds outward from where the editing agent's character stands.
+The **Pixel Agents Office MCP** (Pixel Office MCP for short) lets the agents you launch from the office see and act on it. An agent can list who else is working and what they are doing, read and rearrange the office, launch a helper into another Directory with a first instruction, read another agent's terminal and message it, and close agents when the work is done. You see it happen in the office: a character walks over to the agent it messages and the gist opens in a dialog at the office's foot, an agent sent on a visit walks to the spot, and a layout edit builds outward from where the editing agent's character stands.
 
 ### Turning it on
 
 - **The Intro asks.** The first-run tour's choices step has a box for it (off to start) beside the live updates and usage bars ones; if you finished the tour before it existed, the greeter asks this one alone. Unanswered means no: agents launched meanwhile get nothing.
 - **Settings → Pixel Office MCP** turns it on or off at any time. Off takes effect at once, also for agents already running.
-- **Settings → Pixel Office MCP Read-only** lets agents look (list agents, read the layout, the catalogue and terminals) but not change anything, launch, close or message. Also at once.
+- **Tool groups** — on the same page, each group of tools (layout, characters, agents, Directories, shells, help) is off, read-only (agents may look but not change anything) or full, and the group's **Tools** button switches single tools by hand. Also at once.
 
 Ask an agent in plain words — "start an agent in the api repo to review the README", "tell agent 3 the tests pass", "make a room for the docs repo" — and it picks the tools.
 
@@ -241,12 +244,16 @@ Ask an agent in plain words — "start an agent in the api repo to review the RE
 | `get_layout`          | Read the office: a summary of Areas, seats and furniture by default, or the furniture list, or a tile map                                                                                                   |
 | `list_catalog`        | See what can be placed: furniture, floor patterns, wall sets, carpets, pets                                                                                                                                 |
 | `edit_layout`         | Change the office in one all-or-nothing batch: furniture, floors, walls, erase, carpets, pets, Areas and their Directories, grid size                                                                       |
+| `picture_layout`      | Take a picture of the office as you see it, to check a layout edit                                                                                                                                          |
 | `undo_layout_edit`    | Undo the last agent layout edit (also a button in the layout editor: "Undo <agent>'s edit")                                                                                                                 |
 | `visit`               | Walk a character to a tile or next to a piece of furniture, briefly or to stay until its agent has work                                                                                                     |
 | `launch_agent`        | Launch an agent into a Directory with a first message, character, seat, nickname, new Worktree, model or permission mode, or resume a past conversation (skipping permissions only when Settings allows it) |
 | `close_agent`         | Close an agent, answering the Worktree question if its Worktree has uncommitted files                                                                                                                       |
 | `read_agent_terminal` | Read another agent's terminal screen                                                                                                                                                                        |
-| `send_message`        | Type text (tagged with who sent it) or press keys (to answer a prompt or a menu) in other agents' terminals, refused if their screen changed since it was read                                              |
+| `send_message`        | Type text (tagged with who sent it) or press keys (to answer a prompt or a menu) in other agents' terminals                                                                                                 |
+| `list_characters`     | See the cast (with pictures on request) and `list_wardrobe` what characters are made of; `edit_characters` creates, changes and deletes them, `undo_character_edit` undoes the last agent edit              |
+| `list_directories`    | See the Directories, with their Areas, default characters and Worktree settings; `edit_directories` adds, changes and removes yours                                                                         |
+| `list_pc_shells`      | See the PCs' shells; `open_pc_shell`, `read_pc_shell`, `type_in_pc_shell` and `close_pc_shell` drive them as you would (standalone only)                                                                    |
 | `get_feature_guide`   | Read what Pixel Agents does, feature by feature, to answer your questions about the office accurately                                                                                                       |
 | `tutorial`            | The tutorial's quests and progress; its Guide also gets its skill's name (the brief on request) and skips a quest when you ask it to. Quests tick when the office sees them                                 |
 
@@ -254,12 +261,12 @@ In VS Code there is no screen to read: `read_agent_terminal` gives an agent's st
 
 ### The tutorial
 
-The Intro's last step offers a guided tour, saying up front what yes does, because the tour is run by a **real Claude Code session**: the greeter (Byte, unless you renamed that character) walks to a free desk, sits down, and becomes an agent with its own terminal and card. It tells you what Pixel Agents is, then asks whether you'd like to try something in particular or be shown around. It uses your plan like any session you start. It needs the Pixel Office MCP on, and you can start it later from **Settings → Play the Tutorial**.
+The Intro's last step offers a guided tour, saying up front what yes does, because the tour is run by a **real Claude Code session**: the greeter (Byte, unless you renamed that character) walks to a free desk, sits down, and becomes an agent with its own terminal and card: the Guide. It tells you what Pixel Agents is, then asks whether you'd like to try something in particular or be shown around. It uses your plan like any session you start. It needs the Pixel Office MCP on, and you can start it later from **Settings → Help → Replay the Tutorial**, where one of your characters joins already seated as the Guide.
 
-- **Four first steps, in any order**: create your first character, add a project (a Directory), put an agent to work, and make the office yours. Each ticks itself off when the office sees it happen. Along the way Byte offers more (an Area for your Directory, default characters, resuming conversations, what agents can do through the Pixel Office MCP), and it stays around once you're done.
-- **A checklist** sits collapsed at the top right; open it to see progress, **Skip** a step, or **Quit** at any time: quitting closes Byte's session. Once every step is done it says so and goes away.
-- **How Byte knows what to do**: an onboarding skill, loaded for that one session with `--plugin-dir` from a folder under `~/.pixel-agents` (nothing is installed into `~/.claude`).
-- **What Byte may do**: read the office without asking (its read-only tools are pre-approved for this one session). It runs in Claude Code's auto mode, even when Settings skips permissions: safe actions go ahead, and anything risky waits for Claude Code's own permission prompt in its terminal. It launches into the folder `pixel-agents` was started in (VS Code: the first workspace folder).
+- **Four first steps, in any order**: create your first character, add a project (a Directory), put an agent to work, and make the office yours. Each ticks itself off when the office sees it happen. Along the way the Guide offers more (an Area for your Directory, default characters, resuming conversations, what agents can do through the Pixel Office MCP), and it stays around once you're done.
+- **A checklist** sits collapsed at the top right; open it to see progress, **Skip** a step, or **Quit** at any time: quitting closes the Guide's session. Once every step is done it says so and goes away.
+- **How the Guide knows what to do**: an onboarding skill, loaded for that one session with `--plugin-dir` from a folder under `~/.pixel-agents` (nothing is installed into `~/.claude`).
+- **What the Guide may do**: read the office without asking (its read-only tools are pre-approved for this one session). It runs in Claude Code's auto mode, even when Settings skips permissions: safe actions go ahead, and anything risky waits for Claude Code's own permission prompt in its terminal. It launches into the folder `pixel-agents` was started in (VS Code: the first workspace folder).
 
 ## Where This Is Going
 

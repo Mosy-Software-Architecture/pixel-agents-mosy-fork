@@ -20,6 +20,7 @@ import {
 } from '../src/tickets.js';
 import type { AgentState } from '../src/types.js';
 import { PRIVILEGED_BROADCAST_TYPES } from '../src/usageLimits.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 const PLATFORM = '19551adb-9a11-4ad3-9c20-e4b845213622';
 const PLANNER = '3963b4ea-879a-4529-9412-23427a9296d2';
@@ -288,7 +289,7 @@ describe('tickets.json on disk', () => {
     store.dispose();
     vi.restoreAllMocks();
     process.env.HOME = originalHome;
-    fs.rmSync(home, { recursive: true, force: true });
+    removeTempDir(home);
   });
 
   it('no file: no tickets, the session map all the same', () => {
@@ -563,7 +564,7 @@ describe('code-state.json on disk', () => {
     store.dispose();
     vi.restoreAllMocks();
     process.env.HOME = originalHome;
-    fs.rmSync(home, { recursive: true, force: true });
+    removeTempDir(home);
   });
 
   it('goes in the same message; absent or invalid = no code, the tickets stay', () => {

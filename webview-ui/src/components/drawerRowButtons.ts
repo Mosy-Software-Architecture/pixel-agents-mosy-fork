@@ -17,20 +17,17 @@ import { WORKTREES_ENABLED } from '../../../core/src/constants.js';
  *  worktree button (launch an agent into a new Worktree of its repo). */
 export type RowButtonId = 'edit' | 'worktree';
 
-/** The buttons a Directory row offers, in stack order. Only user rows are
- *  editable: a host row is the host's to define. Any row that is a git repo,
- *  host rows included (VS Code's workspace folders, standalone's start
- *  directory), offers a Worktree launch, on both surfaces, where Worktrees
- *  are on (`worktrees`: the fork's WORKTREES_ENABLED by default, MOS-1301). */
+/** The buttons a Directory row offers, in stack order. Every row has the
+ *  pencil: a user row's opens all of it, a host row's (VS Code's workspace
+ *  folders, standalone's start directory) only its default characters, since
+ *  its name and path are the host's to define. Any row that is a git repo,
+ *  host rows included, offers a Worktree launch, on both surfaces, where
+ *  Worktrees are on (`worktrees`: the fork's WORKTREES_ENABLED, MOS-1301). */
 export function rowButtonsFor(
-  directory: {
-    source: 'user' | 'host';
-    isRepo?: boolean;
-  },
+  directory: { isRepo?: boolean },
   worktrees: boolean = WORKTREES_ENABLED,
 ): RowButtonId[] {
-  const buttons: RowButtonId[] = [];
-  if (directory.source === 'user') buttons.push('edit');
+  const buttons: RowButtonId[] = ['edit'];
   if (worktrees && directory.isRepo === true) buttons.push('worktree');
   return buttons;
 }

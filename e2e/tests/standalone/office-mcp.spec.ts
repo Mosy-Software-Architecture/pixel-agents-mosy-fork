@@ -11,13 +11,13 @@ import {
   claudeScenario,
   waitForClaudeHookSetup,
 } from '../../helpers/mock-claude';
-import { clickAddAgent } from '../../helpers/webview';
+import { clickAddAgent, closeSettings, openSettings, settingsRow } from '../../helpers/webview';
 
 /**
  * The Pixel Office MCP's whole loop in a browser: the user allows it in the
  * Intro, an agent launched from the office launches another with a first
- * message and messages it, and the office shows the sender walking over with
- * the gist in its speech bubble.
+ * message and messages it, and the office shows the sender walking over and
+ * the words it sent in a Message dialog.
  *
  * The process boundary holds (e2e/README.md "Mocking model & rules"): the
  * agent's side of the wire is the mock claude's. Its scenario calls the MCP
@@ -82,12 +82,12 @@ test.describe('Standalone / Pixel Office MCP', () => {
     // Consent in the Intro: without it no launch gets the MCP.
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible({ timeout: 30_000 });
-    await expect(dialog).toContainText('Agents that use the office');
+    await expect(dialog).toContainText('Pixel Office MCP');
     await finishIntro(dialog, { mcp: true });
     await waitForClaudeHookSetup(standalone.tmpHome);
 
     // The first agent: once running, it launches a helper with a first
-    // message, reads the helper's screen, and messages it with that token.
+    // message, reads the helper's screen, and messages it.
     await arrangeNextClaudeInvocation(
       standalone.tmpHome,
       claudeScenario('office mcp sender')
@@ -97,6 +97,7 @@ test.describe('Standalone / Pixel Office MCP', () => {
           {
             directory: standalone.workspaceDir,
             first_message: firstMessage,
+            gist: 'Review what I send you',
             nickname: 'reviewer',
           },
           { saveAs: 'launched' },
@@ -115,7 +116,6 @@ test.describe('Standalone / Pixel Office MCP', () => {
             to: ['{{mcp.launched.agent_id}}'],
             text,
             gist,
-            screen_tokens: { '{{mcp.launched.agent_id}}': '{{mcp.screen.screen_token}}' },
           },
           { saveAs: 'sent', waitMs: 3_000 },
         )
@@ -140,24 +140,29 @@ test.describe('Standalone / Pixel Office MCP', () => {
     const helperTerminal = page.locator('.xterm:visible');
     await expect(helperTerminal).toContainText(`> ${firstMessage}`, { timeout: 15_000 });
 
-    // The Message show: the sender's character walks over to the helper's
-    // and says the gist beside it.
-    const gistBubble = page.locator('[data-testid="agent-gist"][data-agent-id="1"]');
-    await expect(gistBubble).toBeVisible({ timeout: 30_000 });
-    await expect(gistBubble).toContainText(gist);
-    // Beside it while it speaks (polled: the helper is idle, so it may still
-    // be taking a step when the sender arrives; the stop re-aims after it).
+    // The Message show: a dialog at the office's foot says who sent what to
+    // whom, in the sender's gist (never the whole text), and the sender's character
+    // walks over to the helper's.
+    // (The launch's first message showed in one before it.)
+    const messageDialog = page
+      .locator('[data-testid="message-dialog"][data-from="1"]')
+      .filter({ hasText: gist });
+    await expect(messageDialog).toBeVisible({ timeout: 30_000 });
+    await expect(messageDialog).toHaveAttribute('data-to', '2');
+    await expect(messageDialog).toContainText(gist);
+    await expect(messageDialog).not.toContainText(text);
+    // Beside it (polled: the helper is idle, so it may still be taking a step
+    // when the sender arrives; the stop re-aims after it).
     await expect
       .poll(
         async () => {
-          if (!(await gistBubble.isVisible())) return 'gist gone';
           const tiles = await characterTiles(page);
           const sender = tiles.find((ch) => ch.id === 1);
           const helper = tiles.find((ch) => ch.id === 2);
           if (!sender || !helper) return 'a character is missing';
           return Math.abs(sender.col - helper.col) + Math.abs(sender.row - helper.row);
         },
-        { message: 'the sender stands beside the helper while it says the gist', timeout: 4_000 },
+        { message: 'the sender stands beside the helper', timeout: 15_000 },
       )
       .toBe(1);
 
@@ -209,5 +214,128 @@ test.describe('Standalone / Pixel Office MCP', () => {
     const colours = new Set<number>();
     for (let i = 0; i < whole.data.length; i += 4) colours.add(whole.data.readUInt32BE(i));
     expect(colours.size).toBeGreaterThan(20);
+  });
+});
+
+test.describe('Standalone / Pixel Office MCP tool groups', () => {
+  test.skip(process.platform === 'win32', 'PTY spawn of the .cmd mock shim is untested on Windows');
+  // The MCP allowed long ago: no Intro step, Settings shows its groups.
+  test.use({
+    standaloneOptions: { mockClaude: true, seedConfig: { officeMcpConsent: 'granted' } },
+  });
+
+  test("a tool group set to Off in Settings is refused to an agent's call, while the other groups still answer @area:standalone", async ({
+    page,
+    standalone,
+  }) => {
+    test.setTimeout(90_000);
+    const mcpPage = await openSettings(page, 'pixel-office-mcp');
+    const layout = settingsRow(mcpPage, 'Layout');
+    await expect(layout).toContainText('edit the layout');
+    const off = layout.getByRole('radio', { name: 'Off', exact: true });
+    await expect(layout.getByRole('radio', { name: 'Full', exact: true })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await off.click();
+    // The control follows the server's status, not the click.
+    await expect(off).toHaveAttribute('aria-checked', 'true');
+    // Set all reads no one level now.
+    await expect(settingsRow(mcpPage, 'Set all').getByRole('radio', { checked: true })).toHaveCount(
+      0,
+    );
+    await closeSettings(page);
+
+    await arrangeNextClaudeInvocation(
+      standalone.tmpHome,
+      claudeScenario('office mcp tool groups')
+        .at(1_000)
+        .callOfficeMcp('get_layout', {})
+        .at(2_000)
+        .callOfficeMcp('list_agents', {})
+        .holdOpenFor(60_000)
+        .build(),
+    );
+    await clickAddAgent(page);
+    const card = page.getByTitle('Agent 1', { exact: true });
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await card.click();
+    const terminal = page.locator('.xterm:visible');
+    await expect(terminal).toContainText('get_layout → error: get_layout is turned off', {
+      timeout: 15_000,
+    });
+    await expect(terminal).toContainText('list_agents → ok', { timeout: 15_000 });
+  });
+  test("a tool switched off by hand inside its group makes the group read Custom and is refused to an agent's call, while its neighbours answer @area:standalone", async ({
+    page,
+    standalone,
+  }) => {
+    test.setTimeout(90_000);
+    const mcpPage = await openSettings(page, 'pixel-office-mcp');
+    const agents = settingsRow(mcpPage, 'Agents');
+    const tools = agents.getByRole('group', { name: 'Agents tools' });
+    await expect(tools).toHaveCount(0);
+    // Tools sits on the levels' own line, at its right end.
+    const toolsButton = agents.getByRole('button', { name: 'Tools' });
+    const [levels, toolsBox, rowBox] = await Promise.all([
+      agents.getByRole('radiogroup', { name: 'Agents' }).boundingBox(),
+      toolsButton.boundingBox(),
+      agents.boundingBox(),
+    ]);
+    expect(
+      Math.abs(levels!.y + levels!.height / 2 - (toolsBox!.y + toolsBox!.height / 2)),
+    ).toBeLessThan(4);
+    expect(toolsBox!.x).toBeGreaterThan(levels!.x + levels!.width);
+    expect(rowBox!.x + rowBox!.width - (toolsBox!.x + toolsBox!.width)).toBeLessThan(24);
+    await toolsButton.click();
+    // Each tool with whether it reads or changes, and its own switch.
+    const listAgents = tools.getByRole('switch', { name: 'List agents' });
+    await expect(listAgents).toHaveAttribute('aria-checked', 'true');
+    await expect(
+      tools.locator('[data-testid="settings-tool"][data-name="list_agents"]'),
+    ).toContainText('Reads');
+    await expect(
+      tools.locator('[data-testid="settings-tool"][data-name="launch_agent"]'),
+    ).toContainText('Changes');
+
+    await listAgents.click();
+    await expect(listAgents).toHaveAttribute('aria-checked', 'false');
+    const custom = agents.getByRole('radio', { name: 'Custom', exact: true });
+    await expect(custom).toHaveAttribute('aria-checked', 'true');
+    await expect(agents.getByRole('radio', { name: 'Full', exact: true })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    await closeSettings(page);
+
+    await arrangeNextClaudeInvocation(
+      standalone.tmpHome,
+      claudeScenario('office mcp tool by hand')
+        .at(1_000)
+        .callOfficeMcp('list_agents', {})
+        .at(2_000)
+        .callOfficeMcp('read_agent_terminal', {})
+        .holdOpenFor(60_000)
+        .build(),
+    );
+    await clickAddAgent(page);
+    const card = page.getByTitle('Agent 1', { exact: true });
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await card.click();
+    const terminal = page.locator('.xterm:visible');
+    await expect(terminal).toContainText('list_agents → error: list_agents is turned off', {
+      timeout: 15_000,
+    });
+    await expect(terminal).toContainText('read_agent_terminal → ok', { timeout: 15_000 });
+
+    // Choosing a level on the Custom group clears the hand switch.
+    const again = await openSettings(page, 'pixel-office-mcp');
+    const agentsAgain = settingsRow(again, 'Agents');
+    await agentsAgain.getByRole('radio', { name: 'Full', exact: true }).click();
+    await expect(agentsAgain.getByRole('radio', { name: 'Full', exact: true })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await expect(agentsAgain.getByRole('radio', { name: 'Custom', exact: true })).toHaveCount(0);
   });
 });

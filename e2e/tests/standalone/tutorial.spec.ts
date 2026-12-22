@@ -1,8 +1,9 @@
 import type { Locator } from '@playwright/test';
 
 import { expect, test } from '../../fixtures/standalone';
-import { chooseInIntro } from '../../helpers/intro';
+import { chooseInIntro, readIntroClosing } from '../../helpers/intro';
 import { arrangeNextClaudeInvocation, claudeScenario } from '../../helpers/mock-claude';
+import { openSettings, settingsRow, settingsWindow } from '../../helpers/webview';
 
 /**
  * The tutorial, from the Intro's offer to the Guide's run and its end: the
@@ -53,17 +54,21 @@ test.describe('Standalone / Tutorial', () => {
 
     const dialog = page.getByRole('dialog');
     await introToClosing(dialog);
-    // The closing step's ask says plainly what yes does, and nothing has launched yet.
+    // The closing step asks, and nothing has launched yet.
+    const said = await readIntroClosing(dialog);
+    // An office whose hooks were answered earlier: a returning user, reminded once.
+    expect(said).toContain(
+      'As a little reminder, if you have questions, ideas, or pixel art to show off, you can come hang out in our Discord!',
+    );
+    expect(said).toContain('Want me to show you around?');
     await expect(dialog.getByTestId('tutorial-offer')).toBeVisible();
-    await expect(dialog).toContainText('Want Byte to show you around?');
-    await expect(dialog).toContainText('real Claude Code session');
-    await expect(dialog).toContainText('Claude plan');
     await expect(page.getByTitle(/Tutorial/)).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Show Me Around' }).click();
+    await dialog.getByRole('button', { name: 'Yes, please!' }).click();
 
     // The greeter walks to a desk first; then the Guide is an agent with a card
     // and a terminal, and the Intro closes.
-    await expect(dialog.getByRole('button', { name: 'Taking a Seat...' })).toBeVisible();
+    // The dialog goes at once; the greeter walks to its seat on its own.
+    await expect(dialog).toBeHidden();
     const card = page.getByTitle(/· Guide$/);
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('.xterm:visible')).toBeVisible({ timeout: 15_000 });
@@ -113,16 +118,88 @@ test.describe('Standalone / Tutorial', () => {
     await expect(card).toBeVisible();
   });
 
-  test("Let's Go ends the Intro as before, launching nothing @area:standalone", async ({
+  test('No, thanks ends the Intro as before, launching nothing @area:standalone', async ({
     page,
     standalone: _standalone, // boots the office the page opens
   }) => {
     const dialog = page.getByRole('dialog');
     await introToClosing(dialog);
+    await readIntroClosing(dialog);
     await expect(dialog.getByTestId('tutorial-offer')).toBeVisible();
-    await dialog.getByRole('button', { name: "Let's Go" }).click();
+    await dialog.getByRole('button', { name: 'No, thanks' }).click();
     await expect(dialog).toBeHidden({ timeout: 15_000 });
     await expect(page.getByTestId('tutorial-panel')).toHaveCount(0);
     await expect(page.getByTitle(/Tutorial/)).toHaveCount(0);
+  });
+});
+
+test.describe('Standalone / Tutorial replay', () => {
+  test.skip(process.platform === 'win32', 'PTY spawn of the .cmd mock shim is untested on Windows');
+  test.use({
+    standaloneOptions: {
+      mockClaude: true,
+      // An office past its Intro, the Pixel Office MCP allowed.
+      seedConfig: { officeMcpConsent: 'granted' },
+    },
+  });
+
+  test('Settings → Replay the Tutorial starts it at once: no ask, no greeter, the Guide seated with its card, terminal and checklist @area:standalone', async ({
+    page,
+    standalone,
+  }) => {
+    test.setTimeout(120_000);
+    await arrangeNextClaudeInvocation(
+      standalone.tmpHome,
+      claudeScenario('tutorial guide, replayed')
+        .at(1_000)
+        .callOfficeMcp('tutorial', { action: 'status' }, { saveAs: 'status' })
+        .holdOpenFor(60_000)
+        .build(),
+    );
+
+    const help = await openSettings(page, 'help');
+    const row = settingsRow(help, 'Replay the Tutorial');
+    await expect(row).toContainText('as a real Claude Code agent');
+    await row.getByRole('button', { name: 'Replay the Tutorial' }).click();
+
+    // No dialog asks first and no greeter stands in the office: the Guide is
+    // an agent with a card and a terminal, and Settings closes once it is there.
+    const card = page.getByTitle(/· Guide$/);
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(settingsWindow(page)).toBeHidden({ timeout: 15_000 });
+    await expect(page.locator('.xterm:visible')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('tutorial-panel')).toBeVisible();
+
+    // Seated from the start: no greeter stands in the office, and the
+    // Guide's character is where it joined, not on its way to a desk.
+    const characters = () =>
+      page.evaluate(() => {
+        type Hooks = {
+          getCharacters?: () => Array<{
+            id: number;
+            isGreeter?: boolean;
+            col: number;
+            row: number;
+          }>;
+        };
+        const hooks = (window as unknown as { __pixelAgentsTestHooks?: Hooks })
+          .__pixelAgentsTestHooks;
+        return (hooks?.getCharacters?.() ?? []).map(({ id, isGreeter, col, row }) => ({
+          id,
+          isGreeter: isGreeter === true,
+          col,
+          row,
+        }));
+      });
+    const joined = await characters();
+    expect(joined.filter((c) => c.isGreeter)).toEqual([]);
+    expect(joined.filter((c) => c.id > 0)).toHaveLength(1);
+    await page.waitForTimeout(1_000);
+    expect(await characters()).toEqual(joined);
+
+    // While it runs, Help offers no second one.
+    const helpAgain = await openSettings(page, 'help');
+    await expect(settingsRow(helpAgain, 'Replay the Tutorial')).toHaveCount(0);
   });
 });

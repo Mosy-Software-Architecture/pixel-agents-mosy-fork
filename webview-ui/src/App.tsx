@@ -4,6 +4,7 @@ import type { StandingSession } from '../../core/src/messages.js';
 import { toMajorMinor } from './changelogData.js';
 import { castStore } from './characters/castStore.js';
 import { dressTargetOf } from './characters/dress.js';
+import { replayPalette } from './characters/profiles.js';
 import { CharactersView } from './characters/ui/CharactersView.js';
 import { AgentCardBar } from './components/AgentCardBar.js';
 import { AgentEditUndoBar } from './components/AgentEditUndoBar.js';
@@ -15,12 +16,11 @@ import { ConnectionIndicator } from './components/ConnectionIndicator.js';
 import { DebugView } from './components/DebugView.js';
 import { DirectoryModal } from './components/DirectoryModal.js';
 import { EditActionBar } from './components/EditActionBar.js';
-import { IntroBubble } from './components/IntroBubble.js';
+import { IntroDialog } from './components/IntroDialog.js';
 import { LoadingScene } from './components/LoadingScene.js';
 import { MigrationNotice } from './components/MigrationNotice.js';
 import { NewWorktreeModal } from './components/NewWorktreeModal.js';
 import { NoticeToast } from './components/NoticeToast.js';
-import { SettingsModal } from './components/SettingsModal.js';
 import { TerminalDrawer } from './components/TerminalDrawer.js';
 import { TerminalHideRibbon } from './components/TerminalHideRibbon.js';
 import { VersionIndicator } from './components/VersionIndicator.js';
@@ -51,21 +51,20 @@ import { useIsMobile } from './hooks/useIsMobile.js';
 import { useKeyboardViewport } from './hooks/useKeyboardViewport.js';
 import { useLaunchActions } from './hooks/useLaunchActions.js';
 import { popClass, usePresence } from './hooks/usePresence.js';
-import { useShowDirectoryNames } from './hooks/useShowDirectoryNames.js';
 import { useTerminalDrawer } from './hooks/useTerminalDrawer.js';
+import { MessageDialogs } from './messages/MessageDialogs.js';
 import { MobileMenu, MobileMenuButton } from './mobile/MobileMenu.js';
 import { MobileShell } from './mobile/MobileShell.js';
 import { useMobileMenu } from './mobile/useMobileMenu.js';
 import { useMobileShell } from './mobile/useMobileShell.js';
 import { MusicPlayer } from './music/MusicPlayer.js';
+import { agentLabelsRest } from './office/agentLabelView.js';
 import { FurnitureLabel } from './office/components/FurnitureLabel.js';
 import { OfficeCanvas } from './office/components/OfficeCanvas.js';
 import { ToolOverlay } from './office/components/ToolOverlay.js';
-import { setShowDirectoryNames } from './office/directoryNames.js';
 import { EditorState } from './office/editor/editorState.js';
 import { EditorToolbar } from './office/editor/EditorToolbar.js';
 import { OfficeState } from './office/engine/officeState.js';
-import { exportLayoutToFile } from './office/layout/exportLayout.js';
 import { isRotatable } from './office/layout/furnitureCatalog.js';
 import { migrateLayoutColors } from './office/layout/layoutSerializer.js';
 import { overlayProjection } from './office/projection.js';
@@ -83,15 +82,24 @@ import { PcShellCloseDialog } from './pcShells/PcShellCloseDialog.js';
 import { PcShellRejectedModal } from './pcShells/PcShellRejectedModal.js';
 import { closePcShell } from './pcShells/pcShellStore.js';
 import { usePcShellPanels } from './pcShells/usePcShellPanels.js';
-import { isBrowserRuntime, isE2E } from './runtime.js';
+import { isBrowserRuntime, isE2E, officeRunsTerminals } from './runtime.js';
+import { useHooksStatus } from './settings/hooksStatusStore.js';
+import { SettingsWindow } from './settings/SettingsWindow.js';
+import { useSettings } from './settings/useSettings.js';
 import { installTestHooks } from './testHooks.js';
 import { TicketStrip } from './tickets/TicketStrip.js';
 import { transport } from './transport/index.js';
 import { TutorialPanel } from './tutorial/TutorialPanel.js';
 import { useTutorial } from './tutorial/useTutorial.js';
 import { UsageBars } from './usage/UsageBars.js';
+import { useUsageBarsShown } from './usage/useUsageBarsShown.js';
 import { useCliUsage, useUsageBridge } from './usage/useUsageBridge.js';
 import { useNewWorktree } from './worktrees/useNewWorktree.js';
+import {
+  clearAgentCloseQuestion,
+  dismissWorktreeRejection,
+  useWorktrees,
+} from './worktrees/worktreesStore.js';
 
 // Game state lives outside React — updated imperatively by message handlers
 const officeStateRef = { current: null as OfficeState | null };
@@ -102,13 +110,15 @@ const editorState = new EditorState();
 // unbounded logs in a real user's session.
 if (isE2E) installTestHooks(officeStateRef);
 
+/** The name of the character a palette wears, in the cast as it stands. */
+const characterNameOf = (palette: number): string | undefined =>
+  castStore.getState().profiles[palette]?.name || undefined;
+
 function getOfficeState(): OfficeState {
   if (!officeStateRef.current) {
     const os = new OfficeState();
     // A Furniture label names the agent at a piece by its character's name too.
-    os.pieces.setCharacterName(
-      (palette) => castStore.getState().profiles[palette]?.name || undefined,
-    );
+    os.pieces.setCharacterName(characterNameOf);
     officeStateRef.current = os;
   }
   return officeStateRef.current;
@@ -150,35 +160,15 @@ function App() {
     directoryRejection,
     directorySaved,
     directorySuggestions,
-    worktreeRejection,
-    dismissWorktreeRejection,
-    worktreesByDirectory,
-    worktreesCliName,
-    worktreeDecisionError,
-    agentCloseQuestion,
-    clearAgentCloseQuestion,
     agentDirectoryNames,
-    externalAssetDirectories,
     lastSeenVersion,
+    discordInvite,
+    setDiscordInvite,
     extensionVersion,
-    watchAllSessions,
-    setWatchAllSessions,
-    alwaysShowLabels,
-    ghostHeadlessAgents,
-    setGhostHeadlessAgents,
-    hooksInstalled,
-    hooksStatusSeq,
     consentRequest,
     dismissConsentRequest,
     areaMappings,
     setAreaMappings,
-    showAreas,
-    setShowAreas,
-    bypassPermissions,
-    setBypassPermissions,
-    showHostDirectories,
-    setShowHostDirectories,
-    uploadDirectory,
     officeReadOnly,
     terminalAvailable,
     terminalUnavailableReason,
@@ -188,8 +178,12 @@ function App() {
     cards,
     saveCardOrder,
   } = useExtensionMessages(getOfficeState, editor.setLastSavedLayout, isEditDirty);
+  // How agent labels are shown (Settings → Agents), for the labels over the
+  // office, and Show Areas (Settings → General), for the overlay.
+  const { agentLabel, showAreas, alwaysShowLabels } = useSettings();
   const usage = useUsageBridge();
   const cliUsage = useCliUsage();
+  const showUsageBars = useUsageBarsShown(usage);
 
   // Show migration notice once layout reset is detected
   const [migrationNoticeDismissed, setMigrationNoticeDismissed] = useState(false);
@@ -200,13 +194,14 @@ function App() {
   // The Layout editor's panel, kept on screen while it rolls shut.
   const editorPanel = usePresence(editor.isEditMode);
   const sidebar = useConversationSidebar(terminalAvailable, officeReadOnly);
+  const worktrees = useWorktrees();
   const worktreesListing = useMemo<WorktreesListing>(
     () => ({
-      byDirectory: worktreesByDirectory,
-      cliName: worktreesCliName,
-      error: worktreeDecisionError,
+      byDirectory: worktrees.byDirectory,
+      cliName: worktrees.cliName,
+      error: worktrees.decisionError,
     }),
-    [worktreesByDirectory, worktreesCliName, worktreeDecisionError],
+    [worktrees.byDirectory, worktrees.cliName, worktrees.decisionError],
   );
   const { hasSidebar } = sidebar;
   // The phone menu (recent conversations + Settings).
@@ -218,7 +213,6 @@ function App() {
   }, []);
   const closeCharacters = useCallback(() => setIsCharactersOpen(false), []);
   const [isDebugMode, setIsDebugMode] = useState(false);
-  const [alwaysShowOverlay, setAlwaysShowOverlay] = useState(false);
 
   // Mobile shell (phones, touch tablets): office and terminal as sliding
   // full-screen pages with the cards in a bottom bar. Desktop keeps the
@@ -243,7 +237,6 @@ function App() {
     () => getOfficeState().looksVersion,
   );
   useSyncExternalStore(subscribeAgentSessionInfo, agentSessionInfoVersion);
-  const directoryNamesShown = useShowDirectoryNames();
   // The selected agent, which the roster's Wear buttons dress (none: the roster
   // only launches and edits, as without a selection).
   const dressTarget = officeReadOnly
@@ -348,11 +341,6 @@ function App() {
     transport.send({ type: 'setLastSeenVersion', version: currentMajorMinor });
   }, [currentMajorMinor]);
 
-  // Sync alwaysShowOverlay from persisted settings
-  useEffect(() => {
-    setAlwaysShowOverlay(alwaysShowLabels);
-  }, [alwaysShowLabels]);
-
   const directoryEditor = useDirectoryEditor({
     directories,
     directoryRejection,
@@ -363,21 +351,6 @@ function App() {
   });
 
   const handleToggleDebugMode = useCallback(() => setIsDebugMode((prev) => !prev), []);
-  const handleToggleAlwaysShowOverlay = useCallback(() => {
-    setAlwaysShowOverlay((prev) => {
-      const newVal = !prev;
-      transport.send({ type: 'setAlwaysShowLabels', enabled: newVal });
-      return newVal;
-    });
-  }, []);
-
-  // Toggle "Display headless as ghosts". setGhostHeadlessAgents also updates the
-  // renderer's module copy, so the office redraws on the next frame.
-  const handleToggleGhostHeadlessAgents = useCallback(() => {
-    const next = !ghostHeadlessAgents;
-    setGhostHeadlessAgents(next);
-    transport.send({ type: 'setGhostHeadlessAgents', enabled: next });
-  }, [ghostHeadlessAgents, setGhostHeadlessAgents]);
 
   const handleSelectAgent = useCallback((id: number) => {
     transport.send({ type: 'focusAgent', id });
@@ -385,14 +358,14 @@ function App() {
 
   // The Intro's wire-facing state machine — which asks survive being mooted,
   // when a hooksStatus is this tour's install verdict — lives in useIntroTour
-  // (pure reducer in introTourState.ts); the App only wires it to the bubble.
+  // (pure reducer in introTourState.ts); the App only wires it to the dialog.
   const {
     intro,
     installFailed,
     installPending,
     onChoice: handleConsentChoice,
     onClose: handleIntroClose,
-  } = useIntroTour({ consentRequest, hooksInstalled, hooksStatusSeq, dismissConsentRequest });
+  } = useIntroTour({ consentRequest, dismissConsentRequest });
   // An office still on its Intro is new here whatever version it last opened
   // on: nothing is announced to it as an update, and the version it meets the
   // Intro on is recorded as seen, so the notice doesn't follow the Intro either.
@@ -411,10 +384,20 @@ function App() {
   // office that finished the Intro before it existed) and its Settings rows.
   const officeMcp = useOfficeMcp();
   const dismissOfficeMcpAsk = officeMcp.dismiss;
-  // The tutorial: offered at the Intro's end (or alone, from Settings), its
-  // checklist while a run is under way.
+  // The tutorial: offered at the Intro's end, started again from Settings,
+  // its checklist while a run is under way.
   const tutorial = useTutorial();
-  const [tutorialRequested, setTutorialRequested] = useState(false);
+  // The Intro that is up was asked for (Settings → Replay the Intro): it can
+  // be closed at any time and its greeter is one of the cast at random. The
+  // first run's cannot, and is always the greeter's own character.
+  const [introReplayed, setIntroReplayed] = useState(false);
+  // What was on as the Intro's asks arrived (first run, Settings → Replay the
+  // Intro): the choices' boxes start there.
+  const [introStartChoices, setIntroStartChoices] = useState<{
+    usage: boolean;
+    hooks: boolean;
+    mcp: boolean;
+  } | null>(null);
   const { start: startTutorial } = tutorial;
   const tutorialSteps = useMemo(
     () => ({
@@ -435,12 +418,34 @@ function App() {
   const handleTourClose = useCallback(() => {
     handleIntroClose();
     dismissOfficeMcpAsk();
-    setTutorialRequested(false);
+    setIntroReplayed(false);
+    setIntroStartChoices(null);
   }, [handleIntroClose, dismissOfficeMcpAsk]);
 
-  // The Settings surface renders one provider today; its checkbox binds to
-  // the Claude row of the per-provider install-state map.
-  const claudeHooksInstalled = hooksInstalled['claude'] === true;
+  // One provider today: the Intro's hooks box starts from the Claude row of
+  // the per-provider install state (settings/hooksStatusStore.ts).
+  const claudeHooksInstalled = useHooksStatus().installed['claude'] === true;
+  // Every Intro's choices start from what is on as it opens (a replay's: the
+  // machine's settings), so its Continue never turns off what was on without
+  // being unticked; live updates also start ticked wherever hooks are asked
+  // about outside a replay. Set as its ask arrives, before the dialog mounts
+  // (it reads them once).
+  if (introStartChoices === null && (consentRequest !== null || officeMcp.ask !== null)) {
+    setIntroStartChoices({
+      usage: usage.status?.installed === true,
+      hooks: claudeHooksInstalled || (consentRequest !== null && !introReplayed),
+      mcp: officeMcp.status?.consent === 'granted',
+    });
+  }
+  // The Intro is up: what could take the user out of it mid-way is hidden or
+  // inert (the bottom toolbar, the PCs' panels; the canvas locks its own pieces
+  // while the greeter stands).
+  const introShowing = !!(intro || (officeMcp.ask && !consentRequest));
+  // A replayed tour that leaves without its close (its ask mooted under it)
+  // takes its "replayed" with it, so a later tour is not taken for one.
+  useEffect(() => {
+    if (!introShowing) setIntroReplayed(false);
+  }, [introShowing]);
 
   // Mutate Directory→Area mappings locally + send to server. Updates OfficeState in
   // the same tick so a follow-up agentCreated picks up the new mapping.
@@ -466,14 +471,6 @@ function App() {
     },
     [areaMappings, setAreaMappings],
   );
-
-  // Toggle global Show Areas — persisted via setShowAreas message; runs server-
-  // side through configPersistence.
-  const onToggleShowAreas = useCallback(() => {
-    const next = !showAreas;
-    setShowAreas(next);
-    transport.send({ type: 'setShowAreas', enabled: next });
-  }, [showAreas, setShowAreas]);
 
   // When AREA_PAINT is active in the editor, force the overlay on even if the
   // user has toggled Show Areas off globally — they need to see what they're
@@ -702,9 +699,8 @@ function App() {
   const areasAvailable =
     (officeState.getLayout().areas?.length ?? 0) > 0 || areaDirectories.length > 0;
 
-  const handleExportLayout = useCallback(() => {
-    exportLayoutToFile(getOfficeState().getLayout());
-  }, []);
+  // Export Layout writes the layout on screen, unsaved changes included.
+  const getLayoutOnScreen = useCallback(() => getOfficeState().getLayout(), []);
 
   const handleImportLayout = useCallback(
     (file: File) => {
@@ -820,7 +816,7 @@ function App() {
 
           {/* The plan usage, top-left: Claude Code's (Settings → Usage Bars),
                 then each other CLI installed and signed in (Codex, Antigravity). */}
-          {(usage.status?.installed || cliUsage.length > 0) && (
+          {((usage.status?.installed && showUsageBars) || cliUsage.length > 0) && (
             <UsageBars
               {...(usage.status?.installed
                 ? { claude: { limits: usage.limits, providerName: usage.status.providerName } }
@@ -832,6 +828,9 @@ function App() {
 
           {/* The goals panel's tab on the phone (the desktop's is a column beside the office). */}
           {isMobile && <GoalsMobile />}
+
+          {/* Agents' Messages to each other, at the office's foot (the Intro's box). */}
+          <MessageDialogs hidden={introShowing} />
 
           {/* The tutorial's quest log, top-right (clear of the desktop card
               bar, which overlaps the office's right edge), while a run is under way. */}
@@ -914,6 +913,8 @@ function App() {
                   onRenameArea={editor.handleRenameArea}
                   onAreaColorChange={editor.handleAreaColorChange}
                   onAreaMappingChange={handleAreaMappingChange}
+                  getLayout={getLayoutOnScreen}
+                  onImportLayout={handleImportLayout}
                 />
               );
             })()}
@@ -933,17 +934,18 @@ function App() {
               zoom={editor.zoom}
               panRef={editor.panRef}
               onCloseAgent={handleCloseAgent}
-              alwaysShowOverlay={alwaysShowOverlay}
+              alwaysShowOverlay={alwaysShowLabels}
             />
             <FurnitureLabel
               officeState={officeState}
               containerRef={containerRef}
               zoom={editor.zoom}
               panRef={editor.panRef}
-              readOnly={!canOpenPanels}
+              readOnly={!canOpenPanels || introShowing}
               // The Directory selector stands where the label would.
               hidden={directoryChoice !== null}
-              alwaysShow={alwaysShowOverlay && !editor.isEditMode}
+              // Shown at rest where agents' labels are (in any status).
+              alwaysShow={agentLabelsRest(agentLabel) && !editor.isEditMode}
               onCloseShell={canOpenPanels ? closePcShell : undefined}
             />
             {directoryChoice && canOpenPanels && !editor.isEditMode && (
@@ -979,7 +981,7 @@ function App() {
 
       {/* A read-only office gets no toolbar: launching, layout editing and every
           setting would be refused by the server anyway. */}
-      {!isMobile && !officeReadOnly && (
+      {!isMobile && !officeReadOnly && !introShowing && (
         <BottomToolbar
           isEditMode={editor.isEditMode}
           onToggleEditMode={editor.handleToggleEditMode}
@@ -1023,8 +1025,8 @@ function App() {
       {/* A hooks ask still on its way into `intro` (useIntroTour takes it a
           render later) holds the MCP step back, so the tour opens on its
           first step rather than on the MCP step alone. */}
-      {(intro || (officeMcp.ask && !consentRequest) || tutorialRequested) && (
-        <IntroBubble
+      {introShowing && (
+        <IntroDialog
           officeState={officeState}
           hooksAsk={intro}
           mcpAsk={officeMcp.ask}
@@ -1037,6 +1039,10 @@ function App() {
           onChoice={handleConsentChoice}
           onClose={handleTourClose}
           tutorial={tutorialSteps}
+          startChoices={introStartChoices ?? undefined}
+          replayed={introReplayed}
+          discordInvite={discordInvite}
+          onDiscordInvite={setDiscordInvite}
           escapeSuppressed={
             isSettingsOpen ||
             isCharactersOpen ||
@@ -1098,6 +1104,7 @@ function App() {
               onToggleSettings={() => setIsSettingsOpen((v) => !v)}
               worktrees={officeReadOnly ? undefined : worktreesListing}
               onSearch={setConversationSearch}
+              onAddDirectory={officeReadOnly ? undefined : directoryEditor.add}
             />
           )}
 
@@ -1186,21 +1193,21 @@ function App() {
         onSubmit={newWorktree.submit}
         onClose={newWorktree.close}
       />
-      <WorktreeRejectedModal rejection={worktreeRejection} onClose={dismissWorktreeRejection} />
+      <WorktreeRejectedModal rejection={worktrees.rejection} onClose={dismissWorktreeRejection} />
       {/* A Worktree its agent left with uncommitted changes: asked in every
           privileged office, both shells (read-only offices are never sent
           any, and the server refuses their answers). */}
       {!officeReadOnly && (
         <WorktreeDecisionDialog
-          worktreesByDirectory={worktreesByDirectory}
+          worktreesByDirectory={worktrees.byDirectory}
           directories={directories}
-          error={worktreeDecisionError}
+          error={worktrees.decisionError}
         />
       )}
       {/* This office's × on an agent with uncommitted Worktree files: asked
           before the agent is stopped. */}
       <CloseAgentQuestionDialog
-        question={agentCloseQuestion}
+        question={worktrees.closeQuestion}
         directories={directories}
         onDone={clearAgentCloseQuestion}
       />
@@ -1228,6 +1235,7 @@ function App() {
           statusFor={terminalDrawer.statusFor}
           worktrees={worktreesListing}
           onSearch={setConversationSearch}
+          onAddDirectory={directoryEditor.add}
         />
       )}
 
@@ -1262,67 +1270,40 @@ function App() {
         <CharactersView phone={isMobile} onClose={closeCharacters} />
       )}
 
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        isDebugMode={isDebugMode}
-        onToggleDebugMode={handleToggleDebugMode}
-        alwaysShowOverlay={alwaysShowOverlay}
-        onToggleAlwaysShowOverlay={handleToggleAlwaysShowOverlay}
-        ghostHeadlessAgents={ghostHeadlessAgents}
-        onToggleGhostHeadlessAgents={handleToggleGhostHeadlessAgents}
-        externalAssetDirectories={externalAssetDirectories}
-        watchAllSessions={watchAllSessions}
-        onToggleWatchAllSessions={() => {
-          const newVal = !watchAllSessions;
-          setWatchAllSessions(newVal);
-          transport.send({ type: 'setWatchAllSessions', enabled: newVal });
-        }}
-        hooksInstalled={claudeHooksInstalled}
-        onToggleHooksEnabled={() => {
-          // Toggle the DISPLAYED state (actual install), not the preference: when the two disagree — preference on,
-          // nothing installed while consent is pending — toggling the preference would turn hooks OFF for a user
-          // asking for ON. No optimistic local update either; both backends answer with the truthful hooksStatus this
-          // checkbox renders, so it lands correct instead of flickering when an install fails. The providerId is
-          // ECHOED from that row (never originated here), so nothing sends until the row has arrived.
-          const [rowProviderId] =
-            Object.entries(hooksInstalled).find(([id]) => id === 'claude') ?? [];
-          if (rowProviderId !== undefined) {
-            transport.send({
-              type: 'setHooksEnabled',
-              providerId: rowProviderId,
-              enabled: !claudeHooksInstalled,
-            });
-          }
-        }}
-        showAreas={showAreas}
-        onToggleShowAreas={onToggleShowAreas}
-        showAreasAvailable={areasAvailable}
-        bypassPermissions={bypassPermissions}
-        onToggleBypassPermissions={() => {
-          const newVal = !bypassPermissions;
-          setBypassPermissions(newVal);
-          transport.send({ type: 'setBypassPermissions', enabled: newVal });
-        }}
-        showHostDirectories={showHostDirectories}
-        onToggleShowHostDirectories={() => {
-          const newVal = !showHostDirectories;
-          setShowHostDirectories(newVal);
-          transport.send({ type: 'setShowHostDirectories', enabled: newVal });
-        }}
-        showDirectoryNames={directoryNamesShown}
-        onToggleShowDirectoryNames={() => {
-          const newVal = !directoryNamesShown;
-          setShowDirectoryNames(newVal);
-          transport.send({ type: 'setShowDirectoryNames', enabled: newVal });
-        }}
-        uploadDirectory={terminalAvailable ? uploadDirectory : null}
-        onExportLayout={handleExportLayout}
-        onImportLayout={handleImportLayout}
-        onPlayTutorial={
-          tutorial.status && !tutorial.status.run ? () => setTutorialRequested(true) : undefined
-        }
-      />
+      {/* A read-only office has no Settings: every change would be refused. */}
+      {!officeReadOnly && (
+        <SettingsWindow
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          env={{
+            general: {
+              areasAvailable,
+              runsTerminals: officeRunsTerminals(terminalAvailable),
+            },
+            agents: { terminalAvailable },
+            help: {
+              replayIntro: !introUnfinished
+                ? () => {
+                    setIntroReplayed(true);
+                    transport.send({ type: 'replayIntro' });
+                  }
+                : undefined,
+              // No ask and no greeter: the Guide joins seated, as any agent
+              // does, and its terminal opens focused like a + launch.
+              tutorial: tutorial.status && {
+                status: tutorial.status,
+                rejected: tutorial.rejected,
+                start: () => {
+                  expectLaunch();
+                  startTutorial(replayPalette(castStore.getState().profiles, Math.random()));
+                },
+              },
+              debugView: { on: isDebugMode, toggle: handleToggleDebugMode },
+            },
+            about: { version: extensionVersion },
+          }}
+        />
+      )}
 
       {showMigrationNotice && (
         <MigrationNotice onDismiss={() => setMigrationNoticeDismissed(true)} />

@@ -1,3 +1,4 @@
+import { findPath } from '../../../../core/src/layout/tileMap.js';
 import {
   DEFAULT_MAX_CONTEXT_TOKENS,
   HELPER_FOLLOW_RADIUS_TILES,
@@ -13,7 +14,6 @@ import {
   WANDER_PAUSE_MAX_SEC,
   WANDER_PAUSE_MIN_SEC,
 } from '../../constants.js';
-import { findPath } from '../layout/tileMap.js';
 import type { CharacterSprites } from '../sprites/spriteData.js';
 import { isReadingToolName } from '../toolUtils.js';
 import type {
@@ -128,8 +128,9 @@ export function updateCharacter(
         ch.frameTimer = 0;
         break;
       }
-      // If no longer active, stand up and start wandering (after seatTimer expires)
-      if (!ch.isActive) {
+      // If no longer active, stand up and start wandering (after seatTimer expires).
+      // An agent waiting on an answer stays seated: its turn isn't over.
+      if (!ch.isActive && !ch.waitingAwaitingInput) {
         if (ch.seatTimer > 0) {
           ch.seatTimer -= dt;
           break;
@@ -400,6 +401,7 @@ export function updateVisit(
       if (visit.then === 'stay' && visit.stops.length === 1) return 'visiting';
       visit.lingerLeft -= dt;
       if (visit.lingerLeft > 0) return 'visiting';
+      if (stop.holdWhile?.()) return 'visiting';
       visit.stops.shift();
       visit.arrived = false;
       dt = 0; // the next stop's walk starts next frame
@@ -453,6 +455,7 @@ function arriveAt(ch: Character, visit: CharacterVisit, stop: VisitStop): void {
   ch.frameTimer = 0;
   visit.arrived = true;
   visit.lingerLeft = stop.lingerSec ?? VISIT_LINGER_MS / 1000;
+  stop.onArrive?.();
 }
 
 /** Standing at a stop it works at (a Buildout's builder). */

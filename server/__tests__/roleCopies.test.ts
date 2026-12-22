@@ -9,6 +9,7 @@ import { AgentStateStore } from '../src/agentStateStore.js';
 import { FileStateAdapter } from '../src/fileStateAdapter.js';
 import { settleRoleCopies, watchRoleCopies } from '../src/roleCopies.js';
 import type { AgentState } from '../src/types.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * The copies of a role's character (MOS-1059): the oldest agent alive wearing it is the
@@ -51,7 +52,7 @@ describe('role copies', () => {
 
   afterEach(() => {
     process.env.HOME = originalHome;
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   it('gives the original look to the only agent of a role (the 2026-12-02 case)', () => {

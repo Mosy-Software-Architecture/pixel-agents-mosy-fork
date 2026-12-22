@@ -3,6 +3,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { removeTempDir } from './helpers/removeTempDir.js';
+
 let tmpBase: string;
 
 vi.mock('os', async () => {
@@ -101,7 +103,7 @@ describe('recordUsageReport', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('stores a report and survives a restart', () => {
@@ -200,7 +202,7 @@ describe('the other CLIs in the usage poller', () => {
 
   afterEach(() => {
     resetUsageLimitsCacheForTests();
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('sends cliUsage when the list changes, and only then', async () => {
@@ -296,7 +298,7 @@ describe('recordPolledUsage (the merge rule)', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('stores every window the endpoint reported, and survives a restart', () => {
@@ -375,7 +377,7 @@ describe("usage history (the bars' days)", () => {
   });
 
   afterEach(() => {
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('samples the weekly and scoped windows on each read and survives a restart', () => {
@@ -450,7 +452,7 @@ describe('usage endpoint polling', () => {
   afterEach(() => {
     resetUsageLimitsCacheForTests();
     vi.restoreAllMocks();
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('reads the endpoint at startup and broadcasts the answer', async () => {
