@@ -96,6 +96,14 @@ export const CLAUDE_SMALL_CONTEXT_MODEL_PATTERN = /haiku|claude-[123]|-4-[01]\b/
 /** Tools that spawn a sub-agent (the provider's subagentToolNames). */
 export const CLAUDE_SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['Task', 'Agent']);
 
+/** The `entrypoint` Claude Code records for a `claude -p` run. */
+export const CLAUDE_PRINT_ENTRYPOINT = 'sdk-cli';
+/** A registry entry's `nameSource` when the CLI made the name up from the folder. */
+export const CLAUDE_REGISTRY_DERIVED_NAME = 'derived';
+/** How far back a transcript is read for its newest `entrypoint` (every user
+ *  and assistant record carries one). */
+export const ENTRYPOINT_SCAN_MAX_BYTES = 8 * 1024 * 1024;
+
 /** Bytes read from each end of a transcript looking for its title. */
 export const CONVERSATION_TITLE_SCAN_BYTES = 256 * 1024;
 /** Bytes read from each end of a transcript looking for the working

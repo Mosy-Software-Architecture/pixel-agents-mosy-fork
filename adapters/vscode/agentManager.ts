@@ -19,6 +19,7 @@ import { JSONL_POLL_INTERVAL_MS, RESUME_FALLBACK_POLLS } from '../../server/src/
 import { clearContextUsage } from '../../server/src/contextUsage.js';
 import {
   ensureProjectScan,
+  isUnnamedRun,
   readNewLines,
   startFileWatching,
 } from '../../server/src/fileWatcher.js';
@@ -417,6 +418,8 @@ export function restoreAgents(
       // External agents — restore if JSONL file still exists on disk
       try {
         if (!fs.existsSync(p.jsonlFile)) continue;
+        // An unnamed non-interactive run an older version adopted.
+        if (isUnnamedRun(p.jsonlFile)) continue;
       } catch {
         continue;
       }

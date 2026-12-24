@@ -602,6 +602,11 @@ export interface HookProvider {
   /** One transcript record's news about its session, or null when it carries
    *  none (most records). */
   sessionInfoFromRecord?(record: unknown): SessionInfoRecord | null;
+  /** Whether a transcript is a non-interactive run nobody named (Claude: a
+   *  `claude -p` without `--name`), which the office never adopts as an agent:
+   *  other sessions and scripts start them by the dozen. Undefined = every
+   *  session of this CLI may be adopted. */
+  isUnnamedRun?(transcriptPath: string): boolean;
   /** Whether a user record is NOT a prompt to the model (a local command and
    *  its output, a compaction summary): the heuristic parser then starts no
    *  turn for it, since no turn end would ever follow. Undefined = every user

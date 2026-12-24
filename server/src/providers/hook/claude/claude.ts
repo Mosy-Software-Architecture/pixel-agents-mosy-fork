@@ -55,6 +55,7 @@ import { claudeSessionMessaging } from './sessionMessaging.js';
 import { claudeSkillPackaging } from './skillPackaging.js';
 import { transcriptSpan } from './transcriptSpan.js';
 import { claudeTrustPromptKeys } from './trustPrompt.js';
+import { isUnnamedRun } from './unnamedRuns.js';
 import { claudeWorktreeConvention } from './worktreeConvention.js';
 
 // ── formatToolStatus: moved from src/transcriptParser.ts ──
@@ -651,6 +652,7 @@ export const claudeProvider: HookProvider = {
   conversationTitle,
   sessionInfo,
   sessionInfoFromRecord,
+  isUnnamedRun: (transcriptPath) => isUnnamedRun(transcriptPath),
   startsNoTurn,
   liveSessions: claudeLiveSessions,
   registeredSessions: () => liveSessions(),

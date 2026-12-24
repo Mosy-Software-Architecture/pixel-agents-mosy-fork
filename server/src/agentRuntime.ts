@@ -25,6 +25,7 @@ import {
   adoptExternalSessionFromHook,
   ensureProjectScan,
   isTrackedProjectDir,
+  isUnnamedRun,
   reassignAgentToFile,
   scanForBackgroundAgentFiles,
   scanForTeammateFiles,
@@ -605,6 +606,9 @@ export class AgentRuntime {
         if (p.id > maxId) maxId = p.id;
         continue;
       }
+      // An unnamed run an older server adopted. One the user has since resumed
+      // in the CLI's background service is that session's agent, and stays.
+      if (isUnnamedRun(p.jsonlFile) && !this.runsInBackground(p.sessionId)) continue;
 
       const agent = createAgentState({ ...restoredAgentInit(p), isExternal: true });
 
@@ -641,6 +645,12 @@ export class AgentRuntime {
     }
 
     this.store.persist();
+  }
+
+  private runsInBackground(sessionId: string | undefined): boolean {
+    return (this.provider.liveSessions?.() ?? []).some(
+      (s) => s.kind === 'background' && s.sessionId === sessionId,
+    );
   }
 
   // ── Cleanup ──

@@ -103,6 +103,37 @@ export function setSupersededCheck(check: ((sessionId: string) => boolean) | nul
   supersededCheck = check;
 }
 
+/** The transcripts judged unnamed runs, by path, with the size and mtime they
+ *  were judged at: the scanners ask again every tick, since one the user
+ *  resumes in a terminal is adopted from then on. */
+const unnamedRuns = new Map<string, { size: number; mtimeMs: number }>();
+
+/** Whether a transcript is a non-interactive run nobody named
+ *  (HookProvider.isUnnamedRun): neither hooks nor scanners adopt it, and a
+ *  restart does not bring one back. */
+export function isUnnamedRun(transcriptPath: string): boolean {
+  if (!hookProvider?.isUnnamedRun) return false;
+  let stat: { size: number; mtimeMs: number } | undefined;
+  try {
+    stat = fs.statSync(transcriptPath);
+  } catch {
+    /* Not written yet: the provider may still know. */
+  }
+  const judged = unnamedRuns.get(transcriptPath);
+  if (judged && stat && judged.size === stat.size && judged.mtimeMs === stat.mtimeMs) return true;
+  if (!hookProvider.isUnnamedRun(transcriptPath)) {
+    unnamedRuns.delete(transcriptPath);
+    return false;
+  }
+  if (!judged) {
+    console.log(
+      `[Pixel Agents] Session ${path.basename(transcriptPath, '.jsonl').slice(0, 8)}... not adopted (a non-interactive run with no name)`,
+    );
+  }
+  unnamedRuns.set(transcriptPath, { size: stat?.size ?? 0, mtimeMs: stat?.mtimeMs ?? 0 });
+  return true;
+}
+
 export function setAgentRemovalCallback(cb: typeof agentRemovalCallback): void {
   agentRemovalCallback = cb;
 }
@@ -1114,6 +1145,7 @@ export function adoptExternalSessionFromHook(
     // and seeded files at startup are in knownJsonlFiles but may become active later.
     if (dismissalTracker!.isDismissed(transcriptPath)) return;
     if (dismissalTracker!.isPermanentlyDismissed(transcriptPath)) return;
+    if (isUnnamedRun(transcriptPath)) return;
 
     knownJsonlFiles.add(transcriptPath);
     const projectDir = path.dirname(transcriptPath);
@@ -1476,6 +1508,8 @@ export function scanExternalDir(
       continue;
     }
 
+    if (isUnnamedRun(file)) continue;
+
     knownJsonlFiles.add(file);
     console.log(`[Pixel Agents] Watcher: detected external session ${path.basename(file)}`);
     adoptExternalSession(
@@ -1561,6 +1595,8 @@ function scanGlobalProjectDirs(
       } catch {
         continue;
       }
+
+      if (isUnnamedRun(file)) continue;
 
       const directoryName =
         directoryNameResolver?.({ projectDir: dirPath }) ??
