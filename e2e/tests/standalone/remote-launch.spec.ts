@@ -74,7 +74,7 @@ test.describe('Standalone / launching on a remote host', () => {
       mockClaude: true,
       seedConfig: {
         remoteHosts: [{ name: 'casita', ssh: 'minipc', directories: ['~'] }],
-        agents: [{ agent: 'mosy-orchestration:lead', name: 'Lead', character: 'Suit' }],
+        agents: [{ agent: 'mosy-orchestration:lead', name: 'Lead', character: 'Byte' }],
       },
     },
   });

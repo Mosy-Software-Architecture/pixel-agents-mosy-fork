@@ -1,8 +1,11 @@
 import { SEATED_FRAME, SHEET_FRAMES } from '../../../../core/src/assets/seatedFrame.js';
 import { DEFAULT_CHARACTER_PROFILES } from '../../../../core/src/defaultCharacterProfiles.js';
+import type { SpeechBubbleKind } from '../agentLabelView.js';
 import type { Direction, SpriteData } from '../types.js';
 import { Direction as Dir } from '../types.js';
+import bubblePermissionData from './bubble-permission.json';
 import bubblePetData from './bubble-pet.json';
+import bubbleWaitingData from './bubble-waiting.json';
 
 // ── Pet Bubble Sprite ───────────────────────────────────────
 
@@ -13,6 +16,20 @@ interface BubbleSpriteJson {
 
 function resolveBubbleSprite(data: BubbleSpriteJson): SpriteData {
   return data.pixels.map((row) => row.map((key) => data.palette[key] ?? key));
+}
+
+/** Permission bubble: white square with "..." in amber, and a tail pointer (11x13).
+ *  Upstream's speech bubbles: the fork's overlay draws activity icons instead,
+ *  but Settings' label preview still draws them (MOS-1301). */
+export const BUBBLE_PERMISSION_SPRITE: SpriteData = resolveBubbleSprite(bubblePermissionData);
+
+/** Waiting bubble: white square with green checkmark, and a tail pointer (11x13) */
+export const BUBBLE_WAITING_SPRITE: SpriteData = resolveBubbleSprite(bubbleWaitingData);
+
+/** The sprite of a speech bubble: the checkmark for a turn just done, the "…"
+ *  for a permission request. */
+export function speechBubbleSprite(kind: SpeechBubbleKind): SpriteData {
+  return kind === 'waiting' ? BUBBLE_WAITING_SPRITE : BUBBLE_PERMISSION_SPRITE;
 }
 
 /** Heart bubble: pet petting feedback (11x13) */

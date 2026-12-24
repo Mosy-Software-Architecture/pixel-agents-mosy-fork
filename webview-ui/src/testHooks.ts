@@ -1,12 +1,12 @@
 import type { ColorValue } from './components/ui/types.js';
 import { OfficeState } from './office/engine/officeState.js';
-import { isGhostHeadlessAgentsEnabled } from './office/engine/renderer.js';
 import { carpetJunctionCase } from './office/sprites/carpetTiles.js';
+import { officeSettings } from './settings/settingsStore.js';
 
 declare global {
   interface Window {
     __pixelAgentsTestHooks?: {
-      playedSounds?: Array<{ kind: string; at: number }>;
+      playedSounds?: Array<{ kind: string; moment?: string; at: number }>;
       getCharacters?: () => Array<{
         id: number;
         matrixEffect: 'spawn' | 'despawn' | null;
@@ -15,12 +15,19 @@ declare global {
         waitingAwaitingInput?: boolean;
         isHeadless?: boolean;
         isGreeter?: boolean;
+        /** Not drawn yet: waiting for the agent that launched it to arrive. */
+        spawnHeld?: boolean;
         /** The character profile it wears, and which copy of it (0 = the first). */
         palette: number;
         repeat: number;
+        /** The tile it stands on (or is leaving, mid-step). */
+        col: number;
+        row: number;
       }>;
       /** The character the camera follows (null = free camera). */
       getCameraFollowId?: () => number | null;
+      /** The piece of furniture the camera centres on (null = none). */
+      getCameraPieceUid?: () => string | null;
       /** Effective "Display headless as ghosts" setting the renderer is using. */
       getGhostHeadlessAgents?: () => boolean;
       // ── Carpet + Areas observability (added for carpet/areas e2e) ──
@@ -59,6 +66,10 @@ declare global {
         row: number;
         color?: ColorValue;
       }>;
+      /** The declared state a piece is drawn in now (a PC's "on" while an agent works
+       *  at it or its PC shell lives), or null for its usual sprite — the canvas
+       *  draws it, so e2e reads it here like getPets. */
+      getPieceShownState?: (uid: string) => string | null;
       /** Seated top-level agents with the area their seat falls in (or null). */
       getAgentSeats?: () => Array<{
         id: number;
@@ -155,16 +166,21 @@ export function installTestHooks(officeStateRef: { current: OfficeState | null }
       waitingAwaitingInput: ch.waitingAwaitingInput,
       isHeadless: ch.isHeadless,
       isGreeter: ch.isGreeter,
+      spawnHeld: ch.spawnHeld,
       palette: ch.palette,
       repeat: ch.repeat,
+      col: ch.tileCol,
+      row: ch.tileRow,
     }));
   };
 
-  // The ghost setting lives in the renderer module (read every rAF frame), not
-  // in OfficeState, so e2e reads it from there to assert what is actually drawn.
-  hooks.getGhostHeadlessAgents = () => isGhostHeadlessAgentsEnabled();
+  // The ghost setting lives in the settings store (the renderer reads it every
+  // rAF frame), not in OfficeState, so e2e reads it from there to assert what
+  // is actually drawn.
+  hooks.getGhostHeadlessAgents = () => officeSettings().ghostHeadlessAgents;
 
   hooks.getCameraFollowId = () => officeStateRef.current?.cameraFollowId ?? null;
+  hooks.getCameraPieceUid = () => officeStateRef.current?.cameraPieceUid ?? null;
 
   hooks.selectAgent = (id) => {
     const os = officeStateRef.current;
@@ -295,6 +311,8 @@ export function installTestHooks(officeStateRef: { current: OfficeState | null }
       color: f.color,
     }));
   };
+
+  hooks.getPieceShownState = (uid) => officeStateRef.current?.pieceShownState(uid) ?? null;
 
   hooks.getAgentSeats = () => {
     const os = officeStateRef.current;

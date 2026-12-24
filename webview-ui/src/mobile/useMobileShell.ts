@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 
+import type { Card } from '../components/cardBar.js';
 import type { Directory } from '../hooks/useExtensionMessages.js';
 import type { TerminalDrawerController } from '../hooks/useTerminalDrawer.js';
 import type { OfficeState } from '../office/engine/officeState.js';
@@ -12,23 +13,27 @@ export interface MobileShellController {
   showTerminal: () => void;
   /** The >_ / Office button and the edge swipe. */
   toggleView: () => void;
-  /** A tap on an agent card. */
-  selectCard: (agentId: number) => void;
+  /** A tap on a card (an agent's or a PC shell's). */
+  selectCard: (card: Card) => void;
   /** A Directory picked from the + card's drawer: launch into it (wearing
    *  `palette` when a character was picked first). App slides over once the
    *  new terminal appears (`drawer.lastLaunched`). */
-  launch: (directory: Directory, palette?: number, agent?: string) => void;
+  launch: (directory: Directory, palette?: number, agent?: string, worktree?: boolean) => void;
   /** A running conversation pressed in the menu: focus its agent and, when it
    *  has a pane, slide to it. */
   openAgent: (agentId: number) => void;
+  /** This office's PC shell opened: slide to its pane (shown even before the
+   *  pane list that holds it has rendered). */
+  openPane: (id: number) => void;
 }
 
 interface MobileShellInputs {
   getOfficeState: () => OfficeState;
-  terminalAgentIds: number[];
+  /** Every pane's id (agents' and PC shells'). */
+  paneIds: number[];
   drawer: TerminalDrawerController;
   focusedAgentId: number | null;
-  launchAgent: (directory: Directory, palette?: number, agent?: string) => void;
+  launchAgent: (directory: Directory, palette?: number, agent?: string, worktree?: boolean) => void;
   /** Ask for a terminal on the session of an agent that has none (App). */
   openAgentSession: (agentId: number) => void;
 }
@@ -41,14 +46,14 @@ interface MobileShellInputs {
  */
 export function useMobileShell({
   getOfficeState,
-  terminalAgentIds,
+  paneIds,
   drawer,
   focusedAgentId,
   launchAgent,
   openAgentSession,
 }: MobileShellInputs): MobileShellController {
   const [view, setView] = useState<MobileView>('office');
-  const { reveal } = drawer;
+  const { reveal, show } = drawer;
 
   const showTerminal = useCallback(() => setView('terminal'), []);
 
@@ -72,11 +77,25 @@ export function useMobileShell({
   // character's two-step tap: the first tap focuses the character (camera
   // follow + status label), a repeat tap on the already-focused agent opens
   // its terminal (asking for one when it has none: the page slides over once
-  // it opens).
+  // it opens). A PC shell's card has no character to focus: one tap opens
+  // its terminal.
+  const openPane = useCallback(
+    (id: number) => {
+      show(id);
+      setView('terminal');
+    },
+    [show],
+  );
+
   const selectCard = useCallback(
-    (agentId: number) => {
+    (card: Card) => {
+      if (card.kind === 'pcShell') {
+        if (paneIds.includes(card.id)) openPane(card.id);
+        return;
+      }
+      const agentId = card.id;
       const os = getOfficeState();
-      const hasTerminal = terminalAgentIds.includes(agentId);
+      const hasTerminal = paneIds.includes(agentId);
       if (view === 'terminal') {
         os.selectAndFollow(agentId);
         if (hasTerminal) reveal(agentId);
@@ -96,20 +115,19 @@ export function useMobileShell({
       // Pre-select the pane (and the card highlight) without leaving the office.
       reveal(agentId);
     },
-    [getOfficeState, terminalAgentIds, view, reveal, openAgentSession],
+    [getOfficeState, paneIds, view, reveal, openPane, openAgentSession],
   );
 
   const openAgent = useCallback(
     (agentId: number) => {
       getOfficeState().selectAndFollow(agentId);
-      if (!terminalAgentIds.includes(agentId)) {
+      if (!paneIds.includes(agentId)) {
         openAgentSession(agentId);
         return;
       }
-      reveal(agentId);
-      setView('terminal');
+      openPane(agentId);
     },
-    [getOfficeState, terminalAgentIds, reveal, openAgentSession],
+    [getOfficeState, paneIds, openPane, openAgentSession],
   );
 
   return {
@@ -119,5 +137,6 @@ export function useMobileShell({
     selectCard,
     launch: launchAgent,
     openAgent,
+    openPane,
   };
 }

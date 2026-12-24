@@ -61,8 +61,11 @@ refactoring it into a shared core:
   `PixelAgentsViewProvider` and the whole VS Code lifecycle — well outside this feature, and a
   guaranteed conflict with six sibling branches developing off the same base.
 
-Both launchers reuse `claudeProvider.buildLaunchCommand(sessionId, cwd, { bypassPermissions })`,
-so the _command_ is shared even though the _hosting_ is not. **Unifying the two launch paths is
+Both launchers reuse `claudeProvider.buildLaunchCommand(sessionId, cwd, { bypassPermissions, permissionMode })`,
+with the host's Permission mode mapped once by core's `launchPermissions` (ask the provider's `askPermissionMode`,
+named because Claude Code's own start mode is auto since v2.1.283; auto its `autoPermissionMode`;
+skip its skip flag), so the _command_ is shared even though
+the _hosting_ is not. **Unifying the two launch paths is
 explicitly deferred** — see "Deferred".
 
 ### `TerminalAdapter` is not the seam this feature needs
@@ -230,6 +233,22 @@ token in transit, to the LAN over plain HTTP. The explicit allowlist keeps the b
 applying it to `/ws` too means no privileged path is weaker than another. A tokened `/ws` connection
 under an unlisted `Host` stays read-only and the server logs the `--allowed-host` hint.
 
+### `--trust-directories`
+
+Claude Code asks "do you trust this folder?" the first time a session opens in a folder, with "No,
+exit" selected. On a remote server set up for one person's own work, with nobody at a keyboard,
+that question meets a new user before their first agent has said a word. Started with
+`--trust-directories`, the office answers it for every agent it launches: `terminal/trustPrompt.ts`
+reads the new session's screen (`readScreen`) for `TRUST_PROMPT_WATCH_MS` after the launch, and
+when the provider recognizes its question (`HookProvider.trustPromptKeys`; Claude's wants both
+menu rows on screen and the pointer on one of them) it presses them through the same `typeInto` a
+Message uses, one key per read: a move, then the screen is read again, and Enter goes only to a
+screen whose pointer is on yes. The CLI drops keys for a moment after the question appears, so
+"down, enter" sent together lost the move and confirmed "No, exit", ending the session. Off by default and never a setting in the office: the question is the
+CLI's safeguard against a folder whose own config runs code, so answering it is the decision of
+whoever starts the server, made once, on the command line. The office writes nothing to Claude's
+config for it; the CLI records the answer itself.
+
 ### Other properties
 
 - The standalone token is persisted in `~/.pixel-agents/standalone-token` (mode `0o600`; the
@@ -252,6 +271,38 @@ under an unlisted `Host` stays read-only and the server logs the `--allowed-host
   synthesized click link providers need, so a tap looks up the plain URL under the tapped cell
   itself (`urlAtCell`, same pattern as the addon) and sends it through the same opener. OSC 8
   links are click-only, since xterm exposes no public per-cell link lookup.
+- Path links: a path printed in the terminal is a link that shows the file or folder in the
+  host's file manager (Finder on a Mac), **only in an office opened on the host itself** (a
+  loopback page name: `isLoopbackHostname`, the rule a dropped file's "already here?" uses). From
+  any other address the file manager would open on a screen nobody is at, so no link provider is
+  registered and a path stays plain text. (A port forwarded to another machine's `localhost`
+  reads as the host and cannot be told apart.) Hovering a row sends the runs that may be paths
+  (`pathCandidates`: anything with a folder separator that is not a URL, a `:12:3` position and a
+  leading `@` dropped; deliberately loose) to `POST /api/terminal/:agentId/paths`, and only the
+  ones the host says exist become links (`PathChecks` keeps an answer for
+  `TERMINAL_PATH_CHECK_TTL_MS` and shares one still on its way; xterm files an answer under the
+  row hovered when it arrives, so the provider drops any but its newest question's). A click
+  sends `POST …/paths/reveal`. Both routes sit behind the terminal socket's gate and answer 404
+  under a Host that is not loopback. On the host (`terminal/terminalPaths.ts`):
+  - **A hover alone makes the host look at what was printed**, and terminal output is untrusted,
+    so a path that would reach out to another machine is never looked at: a Windows UNC or device
+    path (opening `\\host\share` sends the user's network login to that host) and the
+    automounter's `/net/<host>`. The look itself runs in a child process killed after
+    `PATH_EXISTS_TIMEOUT_MS`, like the dropped file's check: a stat can block for good (a
+    protected macOS folder, a dead network volume) and would hold one of the server's few
+    file-system threads.
+  - **A relative path** is looked for under the folders the terminal prints from
+    (`printingFolders`). A PC shell: the folder its process is in now (`processCwd`: `/proc` on
+    Linux, `lsof` on a Mac, so a `cd` is followed), then the one it started in. An agent: the
+    folder it last reported and its Worktree first, since the CLI keeps its own idea of its
+    folder and never moves its process, then the launch folder. Windows cannot say where a
+    process is, so there a shell's relative paths resolve against its start folder only.
+  - **A path is only ever SHOWN, never opened** (`open -R`, `explorer.exe /select,"…"`, or
+    `xdg-open` on its folder: opening would run an app bundle or a script), and the command gets
+    an absolute path the server built after finding it on disk, so nothing printed can become one
+    of its options.
+    Mouse only: a touch device on the host's own loopback address is not a case worth a second
+    lookup.
 - Every token comparison in the server -- hook Bearer, embedded `/ws` Bearer, standalone `/ws`
   and terminal `?token=` -- goes through the one `timingSafeStringEqual` in `wsAuth.ts`.
 - The PTY inherits the server's uid/gid — no privilege boundary is claimed or implied. This
@@ -376,6 +427,21 @@ RemotePtySessions ── Unix socket ──────▶ startPtyHost()
   Alt+C / Option+C with a selection, or the pill's "Copy as text" — because the heuristic
   can't tell a soft wrap from indented structure under a long row (YAML, code). Writes go
   through `terminal/clipboard.ts` (Clipboard API, or a copy event on plain-http origins).
+- Files: a file dropped on a terminal pane or pasted into it (desktop: Ctrl+V / Cmd+V with a
+  copied screenshot or files copied in the file manager on the clipboard; a paste is one of
+  files unless the clipboard also holds a document's text, plain and marked up,
+  `pasteCarriesFiles`) or picked through the input area
+  pill's "Attach file" (phone) is uploaded with `POST /api/terminal/:agentId/files`
+  (raw body, the terminal socket's token + Host gate, only for an agent with a PTY),
+  saved in the host's upload directory (a setting; by default `~/.pixel-agents/uploads`,
+  our own folder, swept at start, daily and after each upload: files sent more than 7 days
+  ago go, and the oldest once it holds more than 2 GB — a folder the user chose is never
+  swept) and its path pasted into the terminal, as a native terminal does with a
+  dropped file. `server/src/terminal/fileUploads.ts` owns the folder, the name and the
+  per-OS quoting. A browser on the host itself (a loopback hostname) first asks
+  `POST …/files/locate`: the server looks for the file by name, size and modification
+  time straight under the home directory, its Desktop, Downloads and Documents and the
+  upload directory and the user's Directories (`localFile.ts`; no deeper, no disk search) and, when it finds it, the file's own path is pasted with no copy.
 - Distribution: esbuild externals, `package.json` `optionalDependencies` + `files`.
 - Server unit tests: session manager lifecycle, WS auth, message framing.
 
@@ -422,6 +488,12 @@ degradation path (see open question 3).
   spec (`e2e/tests/standalone/terminal.spec.ts`) covers launch → drawer → I/O → reload → close on
   macOS/Linux, but skips the PTY-launch path on Windows: it spawns `claude` directly (no shell
   hop), and running a `.cmd` shim that way is exactly the untested part.
+  One failure was reported from a real Windows machine (v1.6.0): the PTY library looks for a
+  file named exactly as given, so a bare `claude` never found `claude.exe` and every launch
+  failed with "File not found". `terminal/spawnTarget.ts` now resolves the command over PATH and
+  PATHEXT before the spawn; a `.cmd` (an npm install) goes through `cmd.exe /d /s /c`, escaped
+  as cross-spawn does. Unit-tested on every OS, the `.exe` path confirmed by the report's own
+  reproduction, the `.cmd` path not yet run on Windows.
 - **`npx` install size.** Adds one prebuilt `.node` (~100–200 KB) for the host platform only.
 - **Non-loopback `--host`.** A user who sets `--host 0.0.0.0` exposes a token-guarded shell.
   Warned at startup; not blocked (blocking would be a behavior change to an existing flag).

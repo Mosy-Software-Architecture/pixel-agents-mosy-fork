@@ -11,15 +11,13 @@ import {
   CHARACTER_PROFILE_VERSION,
   type CharacterProfile,
 } from '../../core/src/characterProfiles.js';
-import { DEFAULT_CHARACTER_PROFILES } from '../../core/src/defaultCharacterProfiles.js';
 import {
   paintPixel,
-  parseConfigFile,
   randomize,
   setPart,
   setUnderwear,
-} from '../src/characters/profiles.js';
-import { CharacterRenderer } from '../src/characters/renderer.js';
+} from '../../core/src/characters/profiles.js';
+import { CharacterRenderer } from '../../core/src/characters/renderer.js';
 import {
   CLOTHES_COLOR_KEYS,
   copyHues,
@@ -28,8 +26,8 @@ import {
   withRepeatClothes,
   withRepeatTop,
   wornHue,
-} from '../src/characters/repeatClothes.js';
-import { SHEET_H, SHEET_W } from '../src/characters/sheet.js';
+} from '../../core/src/characters/repeatClothes.js';
+import { SHEET_H, SHEET_W } from '../../core/src/characters/sheet.js';
 import {
   EYE_FOLDERS,
   layerOf,
@@ -37,17 +35,22 @@ import {
   type RenderProfile,
   shownArt,
   wornPieces,
-} from '../src/characters/slots.js';
+} from '../../core/src/characters/slots.js';
 import {
   decodeWardrobe,
   parseWardrobeManifest,
   type Rgba,
   type WardrobeManifest,
-} from '../src/characters/wardrobe.js';
-import { REPEAT_CLOTHES_HUES, ROLE_COPY_MIN_HUE_GAP } from '../src/constants.js';
+} from '../../core/src/characters/wardrobe.js';
+import { REPEAT_CLOTHES_HUES, ROLE_COPY_MIN_HUE_GAP } from '../../core/src/constants.js';
+import { DEFAULT_CHARACTER_PROFILES } from '../../core/src/defaultCharacterProfiles.js';
+import { parseConfigFile } from '../src/characters/profiles.js';
 import { CHARACTER_EDITOR_COLORS } from '../src/constants.js';
 
-const art = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/characters/art');
+const art = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../core/src/characters/art',
+);
 /** Every art PNG, keyed as loadWardrobe keys them ('hair/bob'). */
 const files = new Map<string, Rgba>(
   fs
@@ -286,9 +289,9 @@ describe("withRepeatTop: a role's copies", () => {
   };
 
   it('tells the copies apart by the piece worn on top: the jacket, else the outfit, else the top', () => {
-    expect(topPieceOf(byName('Bob'))).toBe('jacket');
-    expect(topPieceOf(byName('Suit'))).toBe('full');
-    expect(topPieceOf(byName('Spike'))).toBe('top');
+    expect(topPieceOf(byName('Volt'))).toBe('jacket');
+    expect(topPieceOf(byName('Byte'))).toBe('full');
+    expect(topPieceOf(byName('Pip'))).toBe('top');
   });
 
   it('changes only that piece, and adds no hat', () => {
@@ -307,14 +310,14 @@ describe("withRepeatTop: a role's copies", () => {
   });
 
   it('leaves the original as designed', () => {
-    const p = byName('Bob');
+    const p = byName('Volt');
     expect(withRepeatTop(renderer, p, 0)).toBe(p);
   });
 
   it("wears colours far from the original's and from each other", () => {
-    // Navy (Finanzas's suit): dark, and still read as blue, so no copy goes blue.
+    // Navy (Finanzas's suit, on Byte's): dark, and still read as blue, so no copy goes blue.
     const navy: CharacterProfile = {
-      ...byName('Suit'),
+      ...byName('Byte'),
       colors: { full: { h: 220, s: 40, b: -28, c: 10, colorize: true } },
     };
     for (const p of [...DEFAULT_CHARACTER_PROFILES, navy]) {
@@ -343,11 +346,11 @@ describe("withRepeatTop: a role's copies", () => {
 
   it('reads gray and black as no colour, so every copy colour stands apart', () => {
     const gray: CharacterProfile = {
-      ...byName('Suit'),
+      ...byName('Byte'),
       colors: { full: { h: 0, s: 0, b: 40, c: 0, colorize: true } },
     };
     const black: CharacterProfile = {
-      ...byName('Suit'),
+      ...byName('Byte'),
       colors: { full: { h: 0, s: 0, b: -80, c: 0, colorize: true } },
     };
     expect(wornHue(renderer, gray, 'full')).toBeNull();

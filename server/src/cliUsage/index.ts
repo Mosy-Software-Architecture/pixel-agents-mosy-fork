@@ -15,7 +15,13 @@ import { readCodexUsage } from './codexUsage.js';
 
 type CliUsageReader = () => CliUsageEntry | null | Promise<CliUsageEntry | null>;
 
-const defaultReaders = (): CliUsageReader[] => [() => readCodexUsage(), createAntigravityReader()];
+/** Set to `off`, the other CLIs are never read: no `agy` run, no Codex files.
+ *  The test hosts set it, so a test HOME never reaches a real CLI or its
+ *  service (`agy -p /usage` asks Google), MOS-1301. */
+export const OTHER_CLIS_ENV = 'PIXEL_AGENTS_OTHER_CLIS';
+
+const defaultReaders = (): CliUsageReader[] =>
+  process.env[OTHER_CLIS_ENV] === 'off' ? [] : [() => readCodexUsage(), createAntigravityReader()];
 let readers = defaultReaders();
 let last: CliUsageEntry[] | null = null;
 let refreshing: Promise<boolean> | null = null;

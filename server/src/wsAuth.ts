@@ -154,6 +154,11 @@ export function isLoopbackHost(host: string | undefined): boolean {
   return name !== null && (LOOPBACK_HOSTNAMES as readonly string[]).includes(name);
 }
 
+/** True when a host name is a bind-everything address (0.0.0.0, ::), compared as given. */
+export function isWildcardHost(name: string): boolean {
+  return (WILDCARD_HOSTNAMES as readonly string[]).includes(name);
+}
+
 /**
  * The Host names a privileged standalone handshake may arrive under: loopback,
  * the bind address when it is a specific one, and every `--allowed-host`.
@@ -177,7 +182,7 @@ export function privilegedHostnames(
   const names = new Set<string>(LOOPBACK_HOSTNAMES);
   for (const host of [bindHost, ...allowedHosts]) {
     const name = normalizeHostname(host);
-    if (name !== null && !(WILDCARD_HOSTNAMES as readonly string[]).includes(name)) {
+    if (name !== null && !isWildcardHost(name)) {
       names.add(name);
     }
   }
@@ -202,4 +207,29 @@ export function standaloneHandshakeVerdict(
   const name = normalizeHostname(host);
   if (name === null || !allowedHostnames.has(name)) return 'untrusted-host';
   return 'privileged';
+}
+
+/** Why a privileged standalone HTTP request is refused: its status and error. */
+export interface StandaloneRequestRefusal {
+  status: 401 | 403;
+  error: string;
+}
+
+/**
+ * The gate of every standalone HTTP route that writes onto this machine (a
+ * file sent to a terminal, an imported asset): the privilege verdict above
+ * (the token under an allowed Host) and, on top, a same-origin request.
+ * Null when the request may go on.
+ */
+export function standaloneRequestRefusal(
+  request: { url: string | undefined; host: string | undefined; origin: string | undefined },
+  token: string,
+  allowedHostnames: ReadonlySet<string>,
+): StandaloneRequestRefusal | null {
+  const verdict = standaloneHandshakeVerdict(request.url, request.host, token, allowedHostnames);
+  if (verdict === 'bad-token') return { status: 401, error: 'unauthorized' };
+  if (verdict === 'untrusted-host' || !isAllowedWebSocketOrigin(request.origin, request.host)) {
+    return { status: 403, error: 'forbidden origin' };
+  }
+  return null;
 }

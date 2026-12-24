@@ -3,6 +3,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { removeTempDir } from './helpers/removeTempDir.js';
+
 let tmpBase: string;
 
 vi.mock('os', async () => {
@@ -16,6 +18,7 @@ const {
   recordPolledUsage,
   recordUsageReport,
   startUsagePolling,
+  usageBridgeStatusMessage,
   usageLimitsMessage,
   usageSnapshotMessages,
   resetUsageLimitsCacheForTests,
@@ -100,7 +103,7 @@ describe('recordUsageReport', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('stores a report and survives a restart', () => {
@@ -158,11 +161,18 @@ describe('recordUsageReport', () => {
         providerId: 'claude',
         providerName: 'Claude Code',
         installed: false,
+        summary: claudeProvider.usageBridge!.summary,
         disclosure: claudeProvider.usageBridge!.disclosure,
       },
       usageLimitsMessage('claude'),
       { type: 'cliUsage', clis: [] },
     ]);
+  });
+
+  it('a bridge with no summary of its own is shown a line naming the CLI, never an empty one', () => {
+    const { summary: _summary, ...bridge } = claudeProvider.usageBridge!;
+    const status = usageBridgeStatusMessage({ ...claudeProvider, usageBridge: bridge });
+    expect(status.summary).toBe("See how much of your Claude Code plan's limits is left.");
   });
 });
 
@@ -192,7 +202,7 @@ describe('the other CLIs in the usage poller', () => {
 
   afterEach(() => {
     resetUsageLimitsCacheForTests();
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('sends cliUsage when the list changes, and only then', async () => {
@@ -288,7 +298,7 @@ describe('recordPolledUsage (the merge rule)', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('stores every window the endpoint reported, and survives a restart', () => {
@@ -367,7 +377,7 @@ describe("usage history (the bars' days)", () => {
   });
 
   afterEach(() => {
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('samples the weekly and scoped windows on each read and survives a restart', () => {
@@ -442,7 +452,7 @@ describe('usage endpoint polling', () => {
   afterEach(() => {
     resetUsageLimitsCacheForTests();
     vi.restoreAllMocks();
-    fs.rmSync(tmpBase, { recursive: true, force: true });
+    removeTempDir(tmpBase);
   });
 
   it('reads the endpoint at startup and broadcasts the answer', async () => {

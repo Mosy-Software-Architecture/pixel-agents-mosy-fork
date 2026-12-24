@@ -23,6 +23,7 @@ const dir = (path: string, name = path.split('/').pop() ?? path) => ({
   name,
   path,
   source: 'user' as const,
+  isRepo: false,
 });
 
 describe('the launch host', () => {
@@ -45,7 +46,7 @@ describe('the launch host', () => {
     });
     expect(rows.map((r) => r.name)).toEqual(['Charalanda', 'app', '~']);
     expect(rows.map((r) => remoteHostOf(r))).toEqual(['casita', 'casita', 'casita']);
-    expect(remoteHostOf({ name: 'w', path: '/w', source: 'user' })).toBeUndefined();
+    expect(remoteHostOf({ name: 'w', path: '/w', source: 'user', isRepo: false })).toBeUndefined();
   });
 });
 

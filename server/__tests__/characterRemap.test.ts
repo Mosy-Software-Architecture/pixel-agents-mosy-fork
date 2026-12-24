@@ -14,6 +14,7 @@ import { readConfig, writeConfig } from '../src/configPersistence.js';
 import { conversationLook, recordConversationLooks } from '../src/conversations.js';
 import { FileStateAdapter } from '../src/fileStateAdapter.js';
 import { setExternalCharacterCount } from '../src/paletteAssigner.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * Everything that names a character by its index (agents, their saved seats, Directory
@@ -113,7 +114,7 @@ describe('saving a list that moves characters', () => {
   afterEach(() => {
     process.env.HOME = originalHome;
     store.dispose();
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   it('a character inserted before them keeps every reference on its character', () => {
@@ -124,6 +125,7 @@ describe('saving a list that moves characters', () => {
     recordConversationLooks(store, { '3': { seatId: 'chair' } });
     const cfg = readConfig();
     cfg.directories = [{ name: 'Work', path: tempHome, characters: [2, 1] }];
+    cfg.hostDirectoryDefaults = [{ path: '/start', characters: [1, 0] }];
     cfg.recentCharacters = [2, 0, 1];
     writeConfig(cfg);
 
@@ -140,6 +142,7 @@ describe('saving a list that moves characters', () => {
     expect(store.loadPersistedAgents().find((p) => p.id === 3)?.palette).toBe(3);
     expect(conversationLook('s3')).toMatchObject({ palette: 3, seatId: 'chair' });
     expect(readConfig().directories[0].characters).toEqual([3, 2]);
+    expect(readConfig().hostDirectoryDefaults).toEqual([{ path: '/start', characters: [2, 0] }]);
     expect(readConfig().recentCharacters).toEqual([3, 0, 2]);
     expect(shared).toHaveBeenCalledOnce();
   });
@@ -150,6 +153,8 @@ describe('saving a list that moves characters', () => {
     agent(5, 1, { leadAgentId: 1, teamName: 'team' });
     const cfg = readConfig();
     cfg.directories = [{ name: 'Work', path: tempHome, characters: [1, 2] }];
+    // A host Directory's only default goes: nothing is left to store for it.
+    cfg.hostDirectoryDefaults = [{ path: '/start', characters: [1] }];
     cfg.recentCharacters = [1, 2];
     writeConfig(cfg);
 
@@ -163,6 +168,7 @@ describe('saving a list that moves characters', () => {
     expect(store.get(5)!.palette).toBe(lead.palette);
     expect(answer.agentLooks).toHaveLength(3);
     expect(readConfig().directories[0].characters).toEqual([1]);
+    expect(readConfig().hostDirectoryDefaults).toBeUndefined();
     expect(readConfig().recentCharacters).toEqual([1]);
   });
 

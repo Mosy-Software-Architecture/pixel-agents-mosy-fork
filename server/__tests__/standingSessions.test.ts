@@ -19,6 +19,7 @@ import {
   standingSessionName,
   standingSessionsNow,
 } from '../src/standingSessions.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * Standing roles (MOS-1088): the roles standing-agents.conf lists keep one
@@ -77,7 +78,7 @@ describe('standing-agents.conf', () => {
     beforeEach(() => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-standing-'));
     });
-    afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+    afterEach(() => removeTempDir(dir));
 
     it('is read from the directory given; none without the file', () => {
       expect(readStandingAgents(dir)).toEqual([]);
@@ -171,7 +172,7 @@ describe('standingSessionsNow', () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-standing-now-'));
   });
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => removeTempDir(dir));
 
   /** A provider whose live sessions' transcripts are files in `dir`. */
   function provider(sessions: LiveCliSession[], settings: Record<string, string>): HookProvider {

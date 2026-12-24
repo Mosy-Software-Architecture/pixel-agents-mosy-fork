@@ -244,9 +244,10 @@ export async function remoteDirectorySuggestions(
   return paths.slice(0, DIRECTORY_SUGGESTION_LIMIT);
 }
 
-/** A remote host's stored Directory as the office sees it (always editable). */
+/** A remote host's stored Directory as the office sees it (always editable;
+ *  never offered a Worktree launch: the host's git is not this machine's). */
 function asDirectory(directory: UserDirectory): Directory {
-  return { ...directory, source: 'user' };
+  return { ...directory, source: 'user', isRepo: false };
 }
 
 /** `remoteLaunchHostsLoaded`: every remote host, with its Directories (none

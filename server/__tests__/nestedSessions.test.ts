@@ -16,6 +16,7 @@ import {
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
 import { TRANSCRIPT_CWD_SCAN_BYTES } from '../src/providers/hook/claude/constants.js';
 import { nestedSessionDirs, transcriptCwd } from '../src/providers/hook/claude/nestedSessions.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * Sessions filed below a Directory: Claude Code files a session under the
@@ -65,12 +66,12 @@ describe('sessions filed below a Directory', () => {
     base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-nested-')));
     root = path.join(base, 'projects');
     fs.mkdirSync(root);
-    web = { name: 'web', path: path.join(base, 'web'), source: 'user' };
+    web = { name: 'web', path: path.join(base, 'web'), source: 'user', isRepo: false };
     fs.mkdirSync(web.path);
   });
 
   afterEach(() => {
-    fs.rmSync(base, { recursive: true, force: true });
+    removeTempDir(base);
   });
 
   describe('nestedSessionDirs', () => {
@@ -195,7 +196,7 @@ describe('sessions filed below a Directory', () => {
     it('gives a folder below two Directories, one inside the other, to the inner one only', () => {
       const appPath = path.join(web.path, 'app');
       fs.mkdirSync(appPath);
-      const app: Directory = { name: 'app', path: appPath, source: 'user' };
+      const app: Directory = { name: 'app', path: appPath, source: 'user', isRepo: false };
       const worktree = path.join(appPath, '.claude', 'worktrees', 'x');
       transcript(appPath, uuid(1), { title: 'In app', mtime: 1_000 });
       transcript(worktree, uuid(2), { title: 'In its worktree', mtime: 2_000 });

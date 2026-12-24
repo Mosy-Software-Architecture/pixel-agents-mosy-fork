@@ -29,6 +29,7 @@ import { CLAUDE_HOOK_EVENTS } from '../src/providers/hook/claude/constants.js';
 import type { IPty, PtyModule } from '../src/terminal/ptyModule.js';
 import { PtySessionManager } from '../src/terminal/ptySessionManager.js';
 import type { AgentState } from '../src/types.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /** Let the setHooksEnabled dispatch's async chain (side effect →
  *  areHooksInstalled → persist → send) run to completion. */
@@ -102,7 +103,7 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
       process.env.HOME = originalHome;
     }
     store.dispose();
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   // ── saveAreaMappings ─────────────────────────────────────────
@@ -164,6 +165,29 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
     });
   });
 
+  // ── setGhostHeadlessAgents ───────────────────────────────────
+
+  describe('setGhostHeadlessAgents', () => {
+    it('persists in the standalone namespace and comes back in the next settings snapshot', () => {
+      handleClientMessage(
+        { type: 'setGhostHeadlessAgents', enabled: true },
+        (m) => sent.push(m),
+        ctx,
+      );
+
+      const cfg = readConfig();
+      expect(cfg.standalone.ghostHeadlessAgents).toBe(true);
+      expect(cfg.vscode.ghostHeadlessAgents).toBe(false);
+
+      // A reload (or another office on this server) asks again and is told.
+      sent = [];
+      handleClientMessage({ type: 'webviewReady' }, (m) => sent.push(m), ctx);
+      expect(sent).toContainEqual(
+        expect.objectContaining({ type: 'settingsLoaded', ghostHeadlessAgents: true }),
+      );
+    });
+  });
+
   // ── hooksStatus (actual install state, not the hooksEnabled setting) ──
 
   describe('hooksStatus', () => {
@@ -173,7 +197,7 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
       await new Promise((r) => setTimeout(r, 0));
 
       const status = sent.find((m) => m.type === 'hooksStatus');
-      expect(status).toEqual({ type: 'hooksStatus', providerId: 'claude', installed: false });
+      expect(status).toMatchObject({ type: 'hooksStatus', providerId: 'claude', installed: false });
     });
 
     it('setHooksEnabled reports the actual outcome after the side effect settles', async () => {
@@ -193,7 +217,7 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
       // The side effect installed nothing (stub), so the truthful answer is false
       // even though the user just toggled the setting ON.
       const status = sent.find((m) => m.type === 'hooksStatus');
-      expect(status).toEqual({ type: 'hooksStatus', providerId: 'claude', installed: false });
+      expect(status).toMatchObject({ type: 'hooksStatus', providerId: 'claude', installed: false });
     });
   });
 
@@ -235,7 +259,7 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
       // path and the user keeps a way to turn hooks off.
       expect(getHooksEnabled('claude')).toBe(true);
       // ...and the checkbox is told the truth: they are still installed.
-      expect(sent.find((m) => m.type === 'hooksStatus')).toEqual({
+      expect(sent.find((m) => m.type === 'hooksStatus')).toMatchObject({
         type: 'hooksStatus',
         providerId: 'claude',
         installed: true,
@@ -273,7 +297,7 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
       await settle();
 
       expect(getHooksEnabled('claude')).toBe(true);
-      expect(sent.find((m) => m.type === 'hooksStatus')).toEqual({
+      expect(sent.find((m) => m.type === 'hooksStatus')).toMatchObject({
         type: 'hooksStatus',
         providerId: 'claude',
         installed: true,
@@ -301,7 +325,7 @@ describe('clientMessageHandler: areas + carpet wire ordering', () => {
       expect(getHooksEnabled('claude')).toBe(true);
       // It still hears the truth, so a LAN viewer's checkbox shows reality
       // rather than appearing to have worked.
-      expect(sent.find((m) => m.type === 'hooksStatus')).toEqual({
+      expect(sent.find((m) => m.type === 'hooksStatus')).toMatchObject({
         type: 'hooksStatus',
         providerId: 'claude',
         installed: false,
@@ -471,7 +495,7 @@ describe('clientMessageHandler: saveAgentSeats palette sync', () => {
       process.env.HOME = originalHome;
     }
     store.dispose();
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   it('fills in the look of an agent that has none', () => {
@@ -626,7 +650,7 @@ describe('clientMessageHandler: character profiles', () => {
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
     store.dispose();
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   it('webviewReady sends the six default profiles when none are saved', () => {
@@ -889,6 +913,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
       activeSubagentToolNames: new Map(),
       backgroundSpawns: new Map(),
       isWaiting: false,
+      turnStatus: 'waiting for input',
       permissionSent: false,
       hadToolsInTurn: false,
       lastDataAt: 0,
@@ -933,7 +958,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
     }
     runtime.dispose();
     store.dispose();
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   // ── webviewReady: availability ───────────────────────────────
@@ -1104,7 +1129,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
     } finally {
       cwd.mockRestore();
       log.mockRestore();
-      fs.rmSync(workspace, { recursive: true, force: true });
+      removeTempDir(workspace);
     }
   });
 
@@ -1166,71 +1191,77 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
     expect(broadcasts).toHaveLength(0);
   });
 
-  it('launchAgent applies the persisted permission posture, not a per-launch field', () => {
+  it('a worktree launch is refused from an untokened client, with no reply that could say why', () => {
+    const { manager } = workingPtyManager();
+
+    dispatch(
+      { type: 'launchAgent', worktree: true },
+      ctx({ runtime, ptyManager: manager, privileged: false }),
+    );
+
+    expect(store.size).toBe(0);
+    expect(broadcasts).toHaveLength(0);
+    expect(sent).toEqual([]);
+  });
+
+  it('launchAgent applies the persisted Permission mode, not a per-launch field', () => {
     const { manager, spawnArgs } = workingPtyManager();
 
-    // Posture off: no flag, and a stale client field cannot turn it on — the
-    // launch message carries no bypass field any more.
+    // Nothing stored: the default, auto — and a stale client field cannot
+    // turn skip on — the launch message carries no permission field.
     dispatch(
       { type: 'launchAgent', bypassPermissions: true },
       ctx({ runtime, ptyManager: manager }),
     );
     expect(spawnArgs[0]).not.toContain('--dangerously-skip-permissions');
+    expect(spawnArgs[0]?.[spawnArgs[0].indexOf('--permission-mode') + 1]).toBe('auto');
 
-    // Posture on: every launch gets the flag without the client saying so.
-    dispatch({ type: 'setBypassPermissions', enabled: true }, ctx());
+    // Mode skip: every launch gets the flag without the client saying so.
+    dispatch({ type: 'setPermissionMode', mode: 'skip' }, ctx());
     dispatch({ type: 'launchAgent' }, ctx({ runtime, ptyManager: manager }));
     expect(spawnArgs[1]).toContain('--dangerously-skip-permissions');
   });
 
-  it('setBypassPermissions persists via the adapter (standalone namespace)', () => {
-    dispatch({ type: 'setBypassPermissions', enabled: true }, ctx());
-    const adapter = store.getAdapter()!;
-    expect(adapter.getSetting('pixel-agents.bypassPermissions', false)).toBe(true);
-
-    dispatch({ type: 'setBypassPermissions', enabled: false }, ctx());
-    expect(adapter.getSetting('pixel-agents.bypassPermissions', true)).toBe(false);
-  });
-
-  it('setBypassPermissions publishes the accepted posture to every connected office', () => {
-    // Every launch reads the persisted posture, so an office still showing the
-    // old value would be launching with a flag its Settings says is off.
-    dispatch({ type: 'setBypassPermissions', enabled: true }, ctx());
-    expect(broadcasts).toContainEqual({ type: 'bypassPermissionsUpdated', enabled: true });
+  it('setPermissionMode persists via the adapter and publishes the mode to every office', () => {
+    dispatch({ type: 'setPermissionMode', mode: 'auto' }, ctx());
+    expect(store.getAdapter()!.getSetting('pixel-agents.permissionMode', 'ask')).toBe('auto');
+    expect(broadcasts).toContainEqual({ type: 'permissionModeUpdated', mode: 'auto' });
 
     broadcasts = [];
-    dispatch({ type: 'setBypassPermissions', enabled: false }, ctx());
-    expect(broadcasts).toContainEqual({ type: 'bypassPermissionsUpdated', enabled: false });
+    dispatch({ type: 'setPermissionMode', mode: 'ask' }, ctx());
+    expect(store.getAdapter()!.getSetting('pixel-agents.permissionMode', 'skip')).toBe('ask');
+    expect(broadcasts).toContainEqual({ type: 'permissionModeUpdated', mode: 'ask' });
   });
 
-  it('refuses setBypassPermissions from an unprivileged client and tells it the truth', () => {
+  it('refuses setPermissionMode from an unprivileged client and tells it the truth', () => {
     // The escalation this pins: an untokened viewer (LAN, DNS-rebound page)
-    // flips the posture, and the operator's NEXT launch from a tokened tab runs
+    // chooses skip, and the operator's NEXT launch from a tokened tab runs
     // with --dangerously-skip-permissions.
     const { manager, spawnArgs } = workingPtyManager();
     const runtime = new AgentRuntime(store, claudeProvider);
 
-    dispatch({ type: 'setBypassPermissions', enabled: true }, ctx({ privileged: false }));
+    dispatch({ type: 'setPermissionMode', mode: 'skip' }, ctx({ privileged: false }));
 
-    expect(store.getAdapter()!.getSetting('pixel-agents.bypassPermissions', false)).toBe(false);
+    expect(store.getAdapter()!.getSetting('pixel-agents.permissionMode', 'ask')).toBe('auto');
     // Nothing changed, so nothing is published to the other offices.
-    expect(broadcasts.filter((m) => m.type === 'bypassPermissionsUpdated')).toEqual([]);
-    // The optimistic toggle snaps back: the refused client gets the real value.
+    expect(broadcasts.filter((m) => m.type === 'permissionModeUpdated')).toEqual([]);
+    // The optimistic choice snaps back: the refused client gets the real value.
     expect(sent).toContainEqual(
-      expect.objectContaining({ type: 'settingsLoaded', bypassPermissions: false }),
+      expect.objectContaining({ type: 'settingsLoaded', permissionMode: 'auto' }),
     );
     dispatch({ type: 'launchAgent' }, ctx({ runtime, ptyManager: manager }));
     expect(spawnArgs[0]).not.toContain('--dangerously-skip-permissions');
   });
 
-  it('webviewReady reports the persisted permission posture in settingsLoaded', () => {
-    dispatch({ type: 'setBypassPermissions', enabled: true }, ctx());
+  it('webviewReady reports the persisted Permission mode and the modes offered', () => {
+    dispatch({ type: 'setPermissionMode', mode: 'skip' }, ctx());
     sent = [];
 
     dispatch({ type: 'webviewReady' }, ctx());
 
     const settings = sent.find((m) => m.type === 'settingsLoaded');
-    expect(settings?.bypassPermissions).toBe(true);
+    expect(settings?.permissionMode).toBe('skip');
+    expect(settings?.offeredPermissionModes).toEqual(['ask', 'auto', 'skip']);
   });
 
   // ── Show Directory Names ─────────────────────────────────────
@@ -1280,7 +1311,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
 
     const directories = sent.find((m) => m.type === 'directoriesLoaded');
     expect(directories?.directories).toEqual([
-      { name: path.basename(process.cwd()), path: process.cwd(), source: 'host' },
+      { name: path.basename(process.cwd()), path: process.cwd(), source: 'host', isRepo: false },
     ]);
     const settings = sent.find((m) => m.type === 'settingsLoaded');
     expect(settings?.showHostDirectories).toBe(true);
@@ -1288,7 +1319,12 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
 
   it('setShowHostDirectories persists and rebroadcasts the list to every office', () => {
     const { manager } = workingPtyManager();
-    const host = { name: path.basename(process.cwd()), path: process.cwd(), source: 'host' };
+    const host = {
+      name: path.basename(process.cwd()),
+      path: process.cwd(),
+      source: 'host',
+      isRepo: false,
+    };
 
     dispatch({ type: 'setShowHostDirectories', enabled: true }, ctx({ ptyManager: manager }));
     expect(store.getAdapter()!.getSetting('pixel-agents.showHostDirectories', false)).toBe(true);
@@ -1334,7 +1370,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
     expect(broadcasts).toEqual([
       {
         type: 'directoriesLoaded',
-        directories: [{ name: 'Side Project', path: target, source: 'user' }],
+        directories: [{ name: 'Side Project', path: target, source: 'user', isRepo: false }],
       },
     ]);
   });
@@ -1377,7 +1413,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
     expect(sent).toEqual([
       {
         type: 'directorySaved',
-        directory: { name: 'Side Project', path: target, source: 'user' },
+        directory: { name: 'Side Project', path: target, source: 'user', isRepo: false },
       },
     ]);
     expect(broadcasts).toHaveLength(1);
@@ -1386,6 +1422,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
       name: 'Side Project',
       path: target,
       source: 'user',
+      isRepo: false,
     });
     expect(readConfig().directories).toEqual([{ name: 'Side Project', path: target }]);
   });
@@ -1406,37 +1443,6 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
     expect(sent).toEqual([]);
     expect(broadcasts).toEqual([]);
     expect(readConfig().directories).toEqual([]);
-  });
-
-  it('refuses external asset directory changes from an unprivileged client', () => {
-    // An asset directory is read from outside ~/.pixel-agents/ and its sprites
-    // are sent back over the socket -- an untokened viewer must not choose it.
-    const reloads: number[] = [];
-    const untokened = ctx({ privileged: false, onReloadAssets: async () => void reloads.push(1) });
-    const outside = path.join(tempHome, 'someone-elses-pictures');
-
-    dispatch({ type: 'addExternalAssetDirectory', path: outside }, untokened);
-    dispatch({ type: 'removeExternalAssetDirectory', path: outside }, untokened);
-
-    expect(readConfig().externalAssetDirectories).toEqual([]);
-    expect(reloads).toEqual([]);
-    // Each refusal answers with the real (unchanged) list.
-    expect(sent).toEqual([
-      { type: 'externalAssetDirectoriesUpdated', dirs: [] },
-      { type: 'externalAssetDirectoriesUpdated', dirs: [] },
-    ]);
-  });
-
-  it('applies external asset directory changes from a privileged client', () => {
-    const reloads: number[] = [];
-    const tokened = ctx({ onReloadAssets: async () => void reloads.push(1) });
-    const assets = path.join(tempHome, 'my-assets');
-
-    dispatch({ type: 'addExternalAssetDirectory', path: assets }, tokened);
-    expect(readConfig().externalAssetDirectories).toEqual([assets]);
-    dispatch({ type: 'removeExternalAssetDirectory', path: assets }, tokened);
-    expect(readConfig().externalAssetDirectories).toEqual([]);
-    expect(reloads).toHaveLength(2);
   });
 
   it('saveDirectory with an invalid path replies directoryRejected and persists nothing', () => {
@@ -1496,7 +1502,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
       // (directoryAt in server/src/directories.ts).
       expect(store.get(id)?.directoryName).toBe('Side Project');
     } finally {
-      fs.rmSync(target, { recursive: true, force: true });
+      removeTempDir(target);
     }
   });
 
@@ -1887,14 +1893,15 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
 
   // ── closeAgent ───────────────────────────────────────────────
 
-  it('closeAgent kills the PTY and removes the agent', () => {
+  it('closeAgent kills the PTY and removes the agent', async () => {
     const { manager, spawned } = workingPtyManager();
     store.set(5, makeAgent(5));
     manager.create({ agentId: 5, command: 'claude', args: [], cwd: tempHome, env: {} });
 
     dispatch({ type: 'closeAgent', id: 5 }, ctx({ runtime, ptyManager: manager }));
 
-    expect(spawned[0].killSignals.length).toBeGreaterThan(0);
+    // Closed once it has checked for a Worktree to ask about (none here).
+    await vi.waitFor(() => expect(spawned[0].killSignals.length).toBeGreaterThan(0));
     expect(manager.has(5)).toBe(false);
     expect(store.has(5)).toBe(false);
   });
@@ -1914,7 +1921,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
     expect(store.has(5)).toBe(true);
   });
 
-  it("closeAgent takes the Lead's teammates with it", () => {
+  it("closeAgent takes the Lead's teammates with it", async () => {
     const { manager } = workingPtyManager();
     store.set(5, { ...makeAgent(5), isTeamLead: true });
     store.set(6, { ...makeAgent(6), leadAgentId: 5, agentName: 'review-helper' });
@@ -1922,11 +1929,11 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
 
     dispatch({ type: 'closeAgent', id: 5 }, ctx({ runtime, ptyManager: manager }));
 
-    expect(store.has(5)).toBe(false);
+    await vi.waitFor(() => expect(store.has(5)).toBe(false));
     expect(store.has(6)).toBe(false);
   });
 
-  it('closeAgent removes an observed agent that has no PTY', () => {
+  it('closeAgent removes an observed agent that has no PTY', async () => {
     store.set(7, makeAgent(7));
 
     dispatch(
@@ -1934,7 +1941,7 @@ describe('clientMessageHandler: standalone terminal control plane', () => {
       ctx({ runtime, ptyManager: workingPtyManager().manager }),
     );
 
-    expect(store.has(7)).toBe(false);
+    await vi.waitFor(() => expect(store.has(7)).toBe(false));
   });
 });
 
@@ -1961,7 +1968,7 @@ describe('clientMessageHandler: read-only (untokened) clients', () => {
 
   afterEach(() => {
     process.env.HOME = originalHome;
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   /** Everything under the temp HOME, as path -> contents. */
@@ -1989,9 +1996,6 @@ describe('clientMessageHandler: read-only (untokened) clients', () => {
       onSetHooksEnabled: () => {
         throw new Error('side effect must not run');
       },
-      onReloadAssets: () => {
-        throw new Error('side effect must not run');
-      },
     };
 
     for (const msg of [
@@ -2002,21 +2006,29 @@ describe('clientMessageHandler: read-only (untokened) clients', () => {
       { type: 'saveAgentSeats', seats: { 1: { palette: 1 } } },
       { type: 'setSoundEnabled', enabled: false },
       { type: 'setLastSeenVersion', version: '9.9' },
-      { type: 'setAlwaysShowLabels', enabled: true },
+      { type: 'setAgentLabel', agentLabel: { resting: { statuses: ['active'] } } },
       { type: 'setGhostHeadlessAgents', enabled: true },
       { type: 'setWatchAllSessions', enabled: true },
       { type: 'setHooksEnabled', providerId: 'claude', enabled: false },
       { type: 'hooksConsentResponse', providerId: 'claude', choice: 'allow' },
-      { type: 'setHooksInfoShown' },
-      { type: 'addExternalAssetDirectory', path: directory },
-      { type: 'removeExternalAssetDirectory', path: directory },
+      { type: 'addLinkedAsset', path: directory },
+      { type: 'removeExternalAsset', id: 'asset-0' },
+      { type: 'reloadExternalAssets' },
       { type: 'saveAreaMappings', mappings: { Lab: ['project'] } },
       { type: 'setShowAreas', enabled: true },
-      { type: 'setBypassPermissions', enabled: true },
+      { type: 'setPermissionMode', mode: 'skip' },
       { type: 'saveCardOrder', order: [2, 1] },
       { type: 'saveDirectory', name: 'Project', path: directory },
       { type: 'removeDirectory', path: directory },
       { type: 'requestDirectorySuggestions' },
+      { type: 'requestWorktrees', directoryPath: directory },
+      {
+        type: 'decideWorktree',
+        directoryPath: directory,
+        name: 'brave-otter',
+        choice: 'discard',
+        confirmedFiles: 1,
+      },
       { type: 'requestDiagnostics' },
     ]) {
       handleClientMessage(msg, (m) => sent.push(m), untokened);
@@ -2028,7 +2040,6 @@ describe('clientMessageHandler: read-only (untokened) clients', () => {
     expect([...replyTypes].sort()).toEqual([
       'areaMappingsLoaded',
       'cardOrderLoaded',
-      'externalAssetDirectoriesUpdated',
       'settingsLoaded',
     ]);
   });
@@ -2107,7 +2118,7 @@ describe('clientMessageHandler: card order', () => {
   afterEach(() => {
     process.env.HOME = originalHome;
     store.dispose();
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   const tokened = (): ClientMessageContext => ({ store, cache: null, privileged: true });
@@ -2177,7 +2188,7 @@ describe('clientMessageHandler: roster recency', () => {
 
   afterEach(() => {
     process.env.HOME = originalHome;
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   it('sends the roster recency on connect', () => {

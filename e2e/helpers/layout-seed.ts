@@ -81,9 +81,18 @@ export function buildSeedLayout(opts: SeedLayoutOptions = {}): Record<string, un
 }
 
 /**
+ * The e2e baseline's agent label setting: the resting label in every status,
+ * so overlay text is assertable without hover (a label at rest, in any
+ * status, as the retired Always Show Labels drew them).
+ */
+export const E2E_AGENT_LABEL = {
+  resting: { statuses: ['active', 'permissionRequest', 'waitingForInput', 'done'] },
+};
+
+/**
  * Mirrors server/src/configPersistence.ts DEFAULT_ADAPTER_SETTINGS, except
- * alwaysShowLabels — the e2e baseline turns labels on so overlay text is
- * assertable without hover — and showHostDirectories, on so the workspace
+ * agentLabel — the e2e baseline shows labels at rest (E2E_AGENT_LABEL) — and
+ * showHostDirectories, on so the workspace
  * folders the launch helpers click are drawer rows (same baseline the
  * launch-level seed applies when a test passes no seedConfig; see
  * e2e/helpers/launch.ts).
@@ -91,9 +100,8 @@ export function buildSeedLayout(opts: SeedLayoutOptions = {}): Record<string, un
 const DEFAULT_ADAPTER_SETTINGS = {
   soundEnabled: true,
   lastSeenVersion: '',
-  alwaysShowLabels: true,
+  agentLabel: E2E_AGENT_LABEL,
   watchAllSessions: false,
-  hooksInfoShown: false,
   showAreas: false,
   areaMappings: {} as Record<string, string[]>,
   showHostDirectories: true,
@@ -119,9 +127,10 @@ export function buildSeedConfig(opts: SeedConfigOptions = {}): Record<string, un
       areaMappings: opts.areaMappings ?? {},
     },
     standalone: { ...DEFAULT_ADAPTER_SETTINGS },
-    externalAssetDirectories: [],
+    externalAssets: [],
     // Same baseline as the launch-level seed: skip the first-run consent prompt
     // so hook installation proceeds at startup (see e2e/helpers/launch.ts).
     hooksConsent: { claude: 'granted' },
+    officeMcpConsent: 'declined',
   };
 }

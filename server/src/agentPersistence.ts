@@ -1,5 +1,6 @@
 import * as path from 'path';
 
+import { isRecord } from '../../core/src/isRecord.js';
 import type { PersistedAgent } from '../../core/src/schemas.js';
 import type { AgentStateInit } from './agentState.js';
 import {
@@ -15,6 +16,24 @@ import type { AgentState } from './types.js';
  * agent survives a reload, and what a restored agent starts from. Adding a
  * persisted field is an edit here and in core's PersistedAgent, nowhere else.
  */
+
+/** A saved agent as read: what restoring one needs (id, terminal, transcript, project
+ *  folder) checked; its optional fields are read below, each defensively. */
+function isPersistedAgent(raw: unknown): raw is PersistedAgent {
+  return (
+    isRecord(raw) &&
+    Number.isSafeInteger(raw.id) &&
+    typeof raw.terminalName === 'string' &&
+    typeof raw.jsonlFile === 'string' &&
+    typeof raw.projectDir === 'string'
+  );
+}
+
+/** The saved agents of a state file's `agents` field: the ones restoring can
+ *  use (isPersistedAgent), none when it is not a list. */
+export function parsePersistedAgents(raw: unknown): PersistedAgent[] {
+  return Array.isArray(raw) ? raw.filter(isPersistedAgent) : [];
+}
 
 /** The persisted form of an agent, or null for a background-spawn child:
  *  derived state the 1 s scan re-materializes from sidecars after a restore.
@@ -39,6 +58,8 @@ export function toPersistedAgent(agent: AgentState): PersistedAgent | null {
     palette: agent.palette,
     repeat: agent.repeat,
     wheelReports: agent.wheelReports || undefined,
+    worktree: agent.worktree && { ...agent.worktree },
+    nickname: agent.nickname,
   };
 }
 
@@ -77,7 +98,23 @@ export function restoredAgentInit(p: PersistedAgent): Omit<AgentStateInit, 'isEx
     palette: p.palette,
     repeat: p.repeat ?? legacyRepeat(p.clothesHue ?? p.hueShift),
     wheelReports: p.wheelReports,
+    worktree: persistedWorktree(p.worktree),
+    nickname: typeof p.nickname === 'string' && p.nickname ? p.nickname : undefined,
+    // A Worktree's folder is where its session last ran; elsewhere is
+    // unknown until a signal says (the first hook then reads it once).
+    cwd: persistedWorktree(p.worktree)?.path,
   };
+}
+
+/** A saved Worktree, when it has the shape one has (a hand-edited or
+ *  half-written file restores the agent without the marker, never with junk). */
+function persistedWorktree(raw: unknown): AgentState['worktree'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const { name, path: worktreePath, branch } = raw as Record<string, unknown>;
+  if (typeof name !== 'string' || typeof worktreePath !== 'string' || typeof branch !== 'string') {
+    return undefined;
+  }
+  return { name, path: worktreePath, branch };
 }
 
 /** An older save's look, in degrees, as a repeat: which colour it was can't

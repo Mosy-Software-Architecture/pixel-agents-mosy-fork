@@ -3,12 +3,12 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { CharacterProfile } from '../../../core/src/characterProfiles.js';
 import { MAX_CHARACTER_PROFILES } from '../../../core/src/characterProfiles.js';
+import type { CharacterRenderer } from '../../../core/src/characters/renderer.js';
 import type { StandingSession } from '../../../core/src/messages.js';
 import { useCast } from '../characters/castStore.js';
 import { dressLabel, type DressTarget } from '../characters/dress.js';
 import { characterLabel } from '../characters/profiles.js';
 import { rosterOrder } from '../characters/recent.js';
-import type { CharacterRenderer } from '../characters/renderer.js';
 import { roleAgents, rosterRoles, subscribeRoleAgents } from '../characters/roleAgents.js';
 import {
   standingSessionOf,

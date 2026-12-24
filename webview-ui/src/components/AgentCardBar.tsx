@@ -3,10 +3,11 @@ import type { ReactNode } from 'react';
 import { TERMINAL_SIDEBAR_WIDTH_PX } from '../constants.js';
 import type { AgentAppearance, TabStatus } from './AgentCard.js';
 import { AgentCardList } from './AgentCardList.js';
+import type { Card } from './cardBar.js';
 
 interface AgentCardBarProps {
-  /** Agents to show, top to bottom (the shared card order). */
-  agentIds: number[];
+  /** The cards (agents' and PC shells'), in the shared card order. */
+  cards: Card[];
   /** The agent whose terminal pane is showing (standalone). Its card gets the
    *  accent border. */
   activeAgentId?: number | null;
@@ -17,8 +18,8 @@ interface AgentCardBarProps {
   statusFor: (agentId: number) => TabStatus | null;
   /** Each card's activity line, left of its mug shot. */
   activityFor: (agentId: number) => string;
-  onSelect: (agentId: number) => void;
-  onClose: (agentId: number) => void;
+  onSelect: (card: Card) => void;
+  onClose: (card: Card) => void;
   /** Stop an agent's background session (the card's skull); absent where
    *  this office may not (read-only, VS Code). */
   onStopSession?: (agentId: number) => void;
@@ -46,7 +47,7 @@ interface AgentCardBarProps {
  * editor terminal via focusAgent.
  */
 export function AgentCardBar({
-  agentIds,
+  cards,
   activeAgentId = null,
   focusedAgentId = null,
   getAppearance,
@@ -61,7 +62,7 @@ export function AgentCardBar({
 }: AgentCardBarProps) {
   return (
     <AgentCardList
-      agentIds={agentIds}
+      cards={cards}
       axis="y"
       className="relative z-30 h-full shrink-0 flex flex-col items-center gap-4 pt-4 overflow-y-auto bg-bg-dark"
       style={{ width: TERMINAL_SIDEBAR_WIDTH_PX }}

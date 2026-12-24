@@ -11,6 +11,7 @@ import {
   lastCodexRateLimits,
   readCodexUsage,
 } from '../src/cliUsage/codexUsage.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /** A token_count event as Codex 0.155.0 writes it. */
 const tokenCount = (timestamp: string, rateLimits: unknown) =>
@@ -42,7 +43,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  fs.rmSync(home, { recursive: true, force: true });
+  removeTempDir(home);
 });
 
 function installCli(name: string): void {

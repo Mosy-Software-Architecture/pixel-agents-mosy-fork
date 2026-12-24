@@ -3,7 +3,7 @@ import path from 'path';
 
 import { expect, test } from '../../../fixtures/pixel-agents';
 import {
-  idlePrompt,
+  askUserQuestion,
   notificationPermissionPrompt,
   permissionRequest,
   preToolUseAgent,
@@ -1595,17 +1595,20 @@ test.describe('Hooks ON / lifecycle', () => {
     // Read whatever the fixture default is, then flip it. The persistence
     // assertion is about the FLIPPED state surviving a reload, not about the
     // initial default value.
-    const initial = await getSettingChecked(frame, 'Always Show Activity Icons');
-    const initialGhost = await getSettingChecked(frame, 'Display Headless as Ghosts');
+    const initial = await getSettingChecked(frame, 'general', 'Always Show Activity Icons');
+    const initialGhost = await getSettingChecked(frame, 'general', 'Display Headless as Ghosts');
     narrator.step(
       'flipping "Always Show Activity Icons" + "Display Headless as Ghosts" in Settings',
     );
     await setSettings(frame, {
+      // The seeded baseline rests in every status: flip Done alone.
       alwaysShowLabels: !initial,
       ghostHeadlessAgents: !initialGhost,
     });
-    expect(await getSettingChecked(frame, 'Always Show Activity Icons')).toBe(!initial);
-    expect(await getSettingChecked(frame, 'Display Headless as Ghosts')).toBe(!initialGhost);
+    expect(await getSettingChecked(frame, 'general', 'Always Show Activity Icons')).toBe(!initial);
+    expect(await getSettingChecked(frame, 'general', 'Display Headless as Ghosts')).toBe(
+      !initialGhost,
+    );
     narrator.check('both toggles are now flipped');
 
     // Force a fresh webview by closing and reopening the panel (same
@@ -1617,8 +1620,10 @@ test.describe('Hooks ON / lifecycle', () => {
 
     // After settingsLoaded re-hydrates, the toggle must still be in the
     // flipped state — not back to the fixture default.
-    expect(await getSettingChecked(frame, 'Always Show Activity Icons')).toBe(!initial);
-    expect(await getSettingChecked(frame, 'Display Headless as Ghosts')).toBe(!initialGhost);
+    expect(await getSettingChecked(frame, 'general', 'Always Show Activity Icons')).toBe(!initial);
+    expect(await getSettingChecked(frame, 'general', 'Display Headless as Ghosts')).toBe(
+      !initialGhost,
+    );
     narrator.check('flipped state survives the reload — persisted through config.json');
   });
 
@@ -1651,11 +1656,10 @@ test.describe('Hooks ON / lifecycle', () => {
       initialLayout = fs.readFileSync(layoutPath, 'utf8');
     }
 
-    // Dismiss any first-run tooltips that overlay the top toolbar. The
-    // "Instant Detection Active" tooltip and the "Updated to vN" tooltip
-    // both intercept clicks on the Undo/Redo/Save row. We dismiss them via
-    // their close buttons (the X) before entering edit mode.
-    for (const tooltipText of ['Instant Detection Active', 'Updated to v']) {
+    // Dismiss the first-run "Updated to vN" tooltip, which can intercept
+    // clicks on the Undo/Redo/Save row, via its close button (the X) before
+    // entering edit mode.
+    for (const tooltipText of ['Updated to v']) {
       const tooltip = frame.locator('div', { hasText: tooltipText }).first();
       if (await tooltip.isVisible().catch(() => false)) {
         const closeBtn = tooltip.locator('button', { hasText: 'x' }).first();

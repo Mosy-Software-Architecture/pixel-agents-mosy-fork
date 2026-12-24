@@ -13,11 +13,26 @@ import {
   sessionStartClear,
   sessionStartStartup,
 } from '../../helpers/hooks';
-import { advanceIntroToConsentStep, finishIntro } from '../../helpers/intro';
+import {
+  advanceIntroToChoices,
+  backInIntro,
+  chooseInIntro,
+  finishIntro,
+  introChoice,
+  readIntro,
+} from '../../helpers/intro';
 import { expectContextGauge, expectOverlayCount, expectOverlayVisible } from '../../helpers/office';
 import type { RecordedServerMessage } from '../../helpers/standalone';
 import { getClaudeProjectDir } from '../../helpers/team';
-import { openSettingsModal, setSettings } from '../../helpers/webview';
+import {
+  isSwitchOn,
+  openSettings,
+  setSettings,
+  settingsReadMore,
+  settingsRow,
+  settingsSwitch,
+  settingsTerms,
+} from '../../helpers/webview';
 
 test.describe('Standalone / hooks', () => {
   test('propagates hook-driven lifecycle into the browser UI @area:standalone', async ({
@@ -25,7 +40,7 @@ test.describe('Standalone / hooks', () => {
     standalone,
   }) => {
     await setSettings(page, {
-      alwaysShowLabels: true,
+      labelsAtRest: true,
       watchAllSessions: true,
     });
     await standalone.drainMessages();
@@ -147,7 +162,7 @@ test.describe('Standalone / context after /clear', () => {
     page,
     standalone,
   }) => {
-    await setSettings(page, { alwaysShowLabels: true, watchAllSessions: true });
+    await setSettings(page, { labelsAtRest: true, watchAllSessions: true });
     const projectDir = getClaudeProjectDir(standalone.tmpHome, standalone.workspaceDir);
     fs.mkdirSync(projectDir, { recursive: true });
 
@@ -197,7 +212,8 @@ test.describe('Standalone / context after /clear', () => {
  * the token boundary and the checkbox route.
  */
 test.describe('Standalone / hooks consent', () => {
-  test.use({ seedHooksConsent: false });
+  // The mock CLI answers the Intro's sign-in check (signed in), whatever this machine has installed.
+  test.use({ seedHooksConsent: false, standaloneOptions: { mockClaude: true } });
 
   function readConsentFrom(tmpHome: string): boolean {
     try {
@@ -214,23 +230,37 @@ test.describe('Standalone / hooks consent', () => {
   }
 
   // The operator's route: the printed tokened URL loads a privileged session,
-  // the Intro rides the handshake, and Install (on its consent step) writes
-  // the hooks.
-  test('the tokened page shows the Intro and Install writes the hooks @area:standalone', async ({
+  // the Intro rides the handshake, and ticking Live updates writes the hooks.
+  test('the tokened page shows the Intro and Live updates writes the hooks @area:standalone', async ({
     page,
     standalone,
   }) => {
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible({ timeout: 30_000 });
-    await advanceIntroToConsentStep(dialog);
-    // The disclosure travels with the request — the browser renders the
+    // The first run's greeter is always Byte, and its tour has no close of its own.
+    await expect(dialog.getByTestId('intro-dialog-name')).toHaveText('Byte');
+    await expect(dialog.getByRole('button', { name: 'Close the Intro' })).toHaveCount(0);
+    await advanceIntroToChoices(dialog);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('Pick what to turn on')).toBeVisible();
+    // The terms travel with the request, behind Read more — the browser renders the
     // server's exact terms.
-    await expect(dialog).toContainText('~/.claude/settings.json');
-    await expect(dialog).toContainText('Instant Detection (Hooks)');
+    await dialog
+      .getByTestId('intro-choice-hooks')
+      .getByRole('button', { name: 'Read more' })
+      .click();
+    // In a modal of their own, over the Intro; Escape closes it.
+    const terms = page.getByTestId('intro-choice-terms');
+    await expect(terms).toContainText('~/.claude/settings.json');
+    await expect(terms).toContainText('Instant Detection (Hooks)');
+    await page.keyboard.press('Escape');
+    await expect(terms).toHaveCount(0);
 
     expect(fs.existsSync(path.join(standalone.tmpHome, '.claude', 'settings.json'))).toBe(false);
 
-    await dialog.getByRole('button', { name: 'Install Hooks' }).click();
+    await chooseInIntro(dialog, { hooks: true });
 
     await expect.poll(() => readConsentFrom(standalone.tmpHome), { timeout: 15_000 }).toBe(true);
     await expect.poll(() => ourHookEventCount(standalone.tmpHome), { timeout: 15_000 }).toBe(12);
@@ -287,51 +317,78 @@ test.describe('Standalone / hooks consent', () => {
   });
 
   /**
-   * The Settings-checkbox route, for a user who dismissed the dialog: Not Now
-   * writes nothing, the checkbox shows the ACTUAL install state (not the
-   * hooksEnabled preference, which still defaults true), and clicking it is
-   * the consent grant.
+   * The Settings-checkbox route, for a user who left Live updates off: that
+   * writes nothing to ~/.claude, the checkbox shows the ACTUAL install state (not the
+   * hooksEnabled preference, which still defaults true), the provider's own
+   * disclosure is behind its Read more, and the switch is the consent grant.
    */
-  test('the hooks checkbox reflects install state and its click is the consent grant @area:standalone', async ({
+  test('the hooks checkbox reflects install state, its disclosure is behind Read more, and the switch is the consent grant @area:standalone', async ({
     page,
     standalone,
   }) => {
     const settingsPath = path.join(standalone.tmpHome, '.claude', 'settings.json');
 
-    // First-run Intro is up; decline with Not Now — which writes NOTHING —
-    // and finish the tour.
+    // First-run Intro is up; leave everything off (past its warning) — which
+    // writes nothing to ~/.claude — and finish the tour.
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible({ timeout: 30_000 });
-    await advanceIntroToConsentStep(dialog);
-    await dialog.getByRole('button', { name: 'Not Now' }).click();
+    await advanceIntroToChoices(dialog);
+    await readIntro(dialog);
+    // Live updates starts ticked; everything off: it warns first.
+    await introChoice(dialog, 'hooks').click();
+    await dialog.getByRole('button', { name: 'Continue', exact: true }).click();
+    await expect(dialog.getByTestId('intro-choices-warning')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Continue Anyway' }).click();
+    await expect(dialog).toContainText("You're all set!");
     await finishIntro(dialog);
     await page.waitForTimeout(1_000);
 
-    // Nothing installed, no consent — but the preference defaults true.
+    // Nothing installed, no consent.
     expect(fs.existsSync(settingsPath)).toBe(false);
     expect(readConsentFrom(standalone.tmpHome)).toBe(false);
 
     // Everything below drives ONE open modal: the checkbox is clicked
-    // UNCONDITIONALLY rather than through setSettings(), whose setCheckbox only
+    // UNCONDITIONALLY rather than through setSettings(), whose setSwitch only
     // clicks when the current state differs from the target — if a hooksStatus
     // ever raced ahead, that would click nothing and every assertion below
     // would pass vacuously over a state this test never caused.
-    const settingsModal = await openSettingsModal(page);
-    const hooksCheckbox = settingsModal.locator('button', {
-      hasText: 'Instant Detection (Hooks)',
-    });
-    const isChecked = async (): Promise<boolean> =>
-      ((await hooksCheckbox.locator('span').last().textContent()) ?? '').trim().toLowerCase() ===
-      'x';
+    const settingsPage = await openSettings(page, 'claude-code');
+    const hooksCheckbox = settingsSwitch(settingsPage, 'Instant Detection (Hooks)');
+    const isChecked = (): Promise<boolean> => isSwitchOn(hooksCheckbox);
 
     expect(await isChecked()).toBe(false);
 
-    // Clicking it IS the consent grant (the documented route after a decline).
+    // Read more shows the provider's own terms (the Intro's: the server's
+    // copy, so it ends on how to remove them), to read and close: it installs
+    // nothing.
+    await settingsReadMore(settingsPage, 'Instant Detection (Hooks)').click();
+    const terms = settingsTerms(page);
+    await expect(terms).toBeVisible();
+    await expect(page.getByText('Live updates', { exact: true })).toBeVisible();
+    await expect(
+      terms.getByText('Remove them any time in Settings → Instant Detection (Hooks).'),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(terms).toBeHidden();
+    await page.waitForTimeout(1_000);
+    expect(await isChecked()).toBe(false);
+    expect(fs.existsSync(settingsPath)).toBe(false);
+    expect(readConsentFrom(standalone.tmpHome)).toBe(false);
+
+    // The switch IS the consent grant (the documented route after a decline):
+    // one click, no dialog.
     await hooksCheckbox.click();
+    await expect(terms).toBeHidden();
 
     await expect.poll(() => readConsentFrom(standalone.tmpHome), { timeout: 15_000 }).toBe(true);
     await expect.poll(() => ourHookEventCount(standalone.tmpHome), { timeout: 15_000 }).toBe(12);
     await expect.poll(() => isChecked(), { timeout: 15_000 }).toBe(true);
+
+    // Turning it off asks nothing either.
+    await hooksCheckbox.click();
+    await expect.poll(() => ourHookEventCount(standalone.tmpHome), { timeout: 15_000 }).toBe(0);
+    await expect.poll(() => isChecked(), { timeout: 15_000 }).toBe(false);
   });
 });
 
@@ -361,3 +418,119 @@ async function openSpectator(page: Page): Promise<Page> {
     .toBeGreaterThan(0);
   return spectator;
 }
+
+/** The Pixel Office MCP answer recorded in config.json (absent = unanswered). */
+function readOfficeMcpConsent(tmpHome: string): string {
+  try {
+    const raw = fs.readFileSync(path.join(tmpHome, '.pixel-agents', 'config.json'), 'utf8');
+    return (JSON.parse(raw) as { officeMcpConsent?: string }).officeMcpConsent ?? 'unanswered';
+  } catch {
+    return 'unanswered';
+  }
+}
+
+/**
+ * The Intro's choices step also asks: may agents launched here use the Pixel
+ * Agents Office MCP? Continue sends every box's answer at once, and Back
+ * revises them as absolute states (docs/adr/0001).
+ */
+test.describe('Standalone / Pixel Office MCP consent', () => {
+  // The mock CLI answers the Intro's sign-in check (signed in), whatever this machine has installed.
+  test.use({ seedHooksConsent: false, standaloneOptions: { mockClaude: true } });
+
+  test('the choices step asks both, and Back revises the answer @area:standalone', async ({
+    page,
+    standalone,
+  }) => {
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 30_000 });
+    await advanceIntroToChoices(dialog);
+    await expect(introChoice(dialog, 'hooks')).toBeVisible();
+    await expect(introChoice(dialog, 'mcp')).toBeVisible();
+
+    // The MCP alone: granted, the hooks declined.
+    await chooseInIntro(dialog, { mcp: true });
+    await expect.poll(() => readOfficeMcpConsent(standalone.tmpHome)).toBe('granted');
+
+    // Back keeps the boxes: swap them. The MCP declined, the hooks installed.
+    await readIntro(dialog);
+    await backInIntro(dialog, introChoice(dialog, 'mcp'));
+    await expect(introChoice(dialog, 'mcp')).toHaveAttribute('aria-pressed', 'true');
+    await introChoice(dialog, 'mcp').click();
+    await chooseInIntro(dialog, { hooks: true });
+    await expect.poll(() => readOfficeMcpConsent(standalone.tmpHome)).toBe('declined');
+    // The same Continue installs the hooks.
+    const settings = path.join(standalone.tmpHome, '.claude', 'settings.json');
+    await expect
+      .poll(
+        () =>
+          fs.existsSync(settings) && fs.readFileSync(settings, 'utf8').includes('claude-hook.js'),
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+    await finishIntro(dialog);
+  });
+});
+
+test.describe('Standalone / a returning user with the usage bars on', () => {
+  // Nothing answered yet: the hooks are asked about (a signed-in mock CLI).
+  test.use({ standaloneOptions: { seedHooksConsent: false, mockClaude: true } });
+
+  test('is greeted again, not welcomed, and offered only what is not on @area:standalone', async ({
+    page,
+    standalone,
+  }) => {
+    // An earlier version left the usage bars on (the status line bridge in
+    // ~/.claude/settings.json) and the hooks unanswered. The ask is decided as
+    // the office opens, so the page is opened again once that is so.
+    await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 });
+    const script = path.join(standalone.tmpHome, '.pixel-agents', 'hooks', 'claude-statusline.js');
+    fs.mkdirSync(path.join(standalone.tmpHome, '.claude'), { recursive: true });
+    fs.writeFileSync(
+      path.join(standalone.tmpHome, '.claude', 'settings.json'),
+      JSON.stringify({ statusLine: { type: 'command', command: `node "${script}"` } }),
+    );
+    await page.reload();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 30_000 });
+    expect(await readIntro(dialog)).toContain("Hi again! We've added some new features");
+    await expect(dialog).not.toContainText('Welcome to Pixel Agents!');
+    await expect(introChoice(dialog, 'hooks')).toBeVisible();
+    await expect(introChoice(dialog, 'mcp')).toBeVisible();
+    await expect(introChoice(dialog, 'usage')).toHaveCount(0);
+    await finishIntro(dialog);
+  });
+});
+
+test.describe('Standalone / Pixel Office MCP step alone', () => {
+  // Hooks answered long ago (the Intro done), the MCP never asked.
+  test.use({ standaloneOptions: { seedConfig: { officeMcpConsent: undefined } } });
+
+  test('an office that finished the Intro earlier sees the step alone; Settings follows it @area:standalone', async ({
+    page,
+    standalone,
+  }) => {
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible({ timeout: 30_000 });
+    // Greeted again, not welcomed: what is new, then the boxes.
+    expect(await readIntro(dialog)).toContain("Hi again! We've added some new features");
+    await expect(introChoice(dialog, 'mcp')).toBeVisible();
+    await expect(dialog).not.toContainText('Welcome to Pixel Agents!');
+    await expect(dialog).not.toContainText('settings.json');
+
+    await finishIntro(dialog, { mcp: true });
+    await expect.poll(() => readOfficeMcpConsent(standalone.tmpHome)).toBe('granted');
+
+    // Settings shows the switch on, with the tool groups under it.
+    const settingsPage = await openSettings(page, 'pixel-office-mcp');
+    const mcpRow = settingsSwitch(settingsPage, 'Pixel Office MCP');
+    await expect(mcpRow).toBeVisible();
+    await expect(settingsRow(settingsPage, 'Set all')).toBeVisible();
+    await expect(settingsRow(settingsPage, 'Layout')).toBeVisible();
+    // Off applies at once.
+    await mcpRow.click();
+    await expect.poll(() => readOfficeMcpConsent(standalone.tmpHome)).toBe('declined');
+    await expect(settingsRow(settingsPage, 'Set all')).toHaveCount(0);
+  });
+});

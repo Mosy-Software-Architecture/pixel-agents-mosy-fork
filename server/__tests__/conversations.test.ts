@@ -26,6 +26,7 @@ import {
   sessionInfo,
   sessionInfoFromRecord,
 } from '../src/providers/hook/claude/conversationTitle.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * The sidebar's recent conversations: Claude's own titles read off the
@@ -40,7 +41,12 @@ describe('conversations', () => {
   let dir: string;
   let projectDir: string;
   const provider: HookProvider = { ...claudeProvider, getSessionDirs: () => [projectDir] };
-  const directory: Directory = { name: 'Web', path: '/work/web', source: 'user' };
+  const directory: Directory = {
+    name: 'Web',
+    path: '/work/web',
+    source: 'user',
+    isRepo: false,
+  };
 
   function transcript(sessionId: string, body: string, mtime: number): string {
     const file = path.join(projectDir, `${sessionId}.jsonl`);
@@ -56,7 +62,7 @@ describe('conversations', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   describe('conversationTitle', () => {
@@ -359,7 +365,7 @@ describe('conversations', () => {
   });
 
   describe('searchConversations', () => {
-    const other: Directory = { name: 'Api', path: '/work/api', source: 'user' };
+    const other: Directory = { name: 'Api', path: '/work/api', source: 'user', isRepo: false };
     let otherDir: string;
     const twoDirs: HookProvider = {
       ...claudeProvider,

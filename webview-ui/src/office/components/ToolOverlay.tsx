@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
 
 import { roleAgents, roleLabel } from '../../characters/roleAgents.js';
 import { Button } from '../../components/ui/Button.js';
@@ -19,6 +18,7 @@ import {
   TOOL_OVERLAY_VERTICAL_OFFSET,
 } from '../../constants.js';
 import type { SubagentCharacter } from '../../hooks/useExtensionMessages.js';
+import { useFrameTick } from '../../hooks/useFrameTick.js';
 import { useShowDirectoryNames } from '../../hooks/useShowDirectoryNames.js';
 import { activityIcon, IDLE_ICON, STICKY_ACTIVITY_ICONS } from '../activityIcon.js';
 import {
@@ -104,16 +104,7 @@ export function ToolOverlay({
 }: ToolOverlayProps) {
   // Settings → Show Directory Names: a line of the name panel.
   const showDirectory = useShowDirectoryNames();
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    let rafId = 0;
-    const tick = () => {
-      setTick((n) => n + 1);
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, []);
+  useFrameTick();
 
   const el = containerRef.current;
   if (!el) return null;
@@ -250,6 +241,8 @@ export function ToolOverlay({
                   teamRole={teamRoleOf(ch)}
                   isTeamLead={ch.isTeamLead}
                   directoryName={directoryName}
+                  worktree={ch.worktree}
+                  nickname={ch.nickname}
                   onClose={isSelected ? () => onCloseAgent(id) : undefined}
                 />
               ))}
@@ -304,12 +297,18 @@ function AgentNamePanel({
   teamRole,
   isTeamLead,
   directoryName,
+  worktree,
+  nickname,
   onClose,
 }: {
   id: number;
   teamRole: string | undefined;
   isTeamLead?: boolean;
   directoryName: string | undefined;
+  /** The Worktree the agent runs in: `<directory> · <icon> <branch>`. */
+  worktree?: { branch: string };
+  /** The agent's Nickname, after its Directory. */
+  nickname?: string;
   onClose?: () => void;
 }) {
   const session = agentSessionInfo(id);
@@ -354,9 +353,22 @@ function AgentNamePanel({
           {teamRole}
         </span>
       )}
-      {directoryName && (
-        <span className="text-2xs leading-none overflow-hidden text-ellipsis block">
-          {directoryName}
+      {(directoryName || nickname || worktree) && (
+        // `<directory> · <nickname> · <icon> <branch>`, each part when it has one.
+        <span
+          data-testid="agent-overlay-origin"
+          className="text-2xs leading-none overflow-hidden text-ellipsis block"
+        >
+          {[directoryName, nickname].filter(Boolean).join(' · ')}
+          {worktree && (
+            <>
+              {(directoryName || nickname) && ' · '}
+              <span data-testid="agent-overlay-worktree" className="inline-flex">
+                <PixelIcon name="worktree" scale={1} />
+              </span>{' '}
+              {worktree.branch}
+            </>
+          )}
         </span>
       )}
       {/* A remote host's session: where it runs, whether or not Directory

@@ -11,6 +11,7 @@ import { recencyFromRecord, transcriptRecency } from '../src/providers/hook/clau
 import { flushRecency, laterRecency, recencyDue, seedRecency } from '../src/recency.js';
 import { processTranscriptLine, setHookProvider } from '../src/transcriptParser.js';
 import type { AgentState } from '../src/types.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * The card's recency: when the user last prompted each agent (its ring) and
@@ -84,7 +85,7 @@ describe('transcriptRecency: read back from the end', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-recency-'));
   });
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   const transcript = (records: Array<Record<string, unknown>>) => {
@@ -194,7 +195,7 @@ describe("an agent's recency in the office", () => {
     setHookProvider(claudeProvider);
   });
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   it('seeds from the transcript, keeps an older one across a new file, and tells the office', () => {

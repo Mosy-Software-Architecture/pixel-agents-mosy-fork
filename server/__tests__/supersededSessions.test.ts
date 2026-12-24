@@ -31,6 +31,7 @@ import {
   type TranscriptFacts,
   watchSupersededSessions,
 } from '../src/supersededSessions.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * Superseded transcripts (MOS-947): Claude Code 2.1.325 fires no hook on
@@ -192,7 +193,7 @@ describe('transcriptSpan (Claude)', () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pxl-span-'));
   });
-  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+  afterEach(() => removeTempDir(dir));
 
   it('reads the first and last timestamps, and a /clear at the start', () => {
     const file = path.join(dir, `${uuid(2)}.jsonl`);
@@ -235,7 +236,7 @@ describe('the office and a /clear', () => {
   let links: SupersededSessions;
   let live: LiveCliSession[];
   let provider: HookProvider;
-  const directory: Directory = { name: 'Work', path: '/work', source: 'user' };
+  const directory: Directory = { name: 'Work', path: '/work', source: 'user', isRepo: false };
 
   function transcript(sessionId: string, records: Array<Record<string, unknown>>, mtime?: number) {
     const file = path.join(projectDir, `${sessionId}.jsonl`);
@@ -291,7 +292,7 @@ describe('the office and a /clear', () => {
     vi.useRealTimers();
     runtime.dispose();
     store.dispose();
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   it('a process that switches session moves its agent there and records the link', () => {

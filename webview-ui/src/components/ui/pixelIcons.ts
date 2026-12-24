@@ -1,5 +1,16 @@
 /** Pixel icons in the text colour: `#` is a lit pixel, anything else is empty. */
 export const ICONS = {
+  // The tutorial's quests: a flag to reach.
+  flag: [
+    '##......',
+    '######..',
+    '#######.',
+    '######..',
+    '##......',
+    '#.......',
+    '#.......',
+    '#.......',
+  ],
   characters: [
     '..####..',
     '.######.',
@@ -27,6 +38,39 @@ export const ICONS = {
     '#..#...#',
     '#......#',
     '##.#####',
+    '#......#',
+    '#......#',
+    '########',
+  ],
+  // The layout editor's Erase: an eraser tilted on its edge over the line it
+  // rubs out.
+  erase: [
+    '....##..',
+    '...####.',
+    '..######',
+    '.#..###.',
+    '#....#..',
+    '.#..#...',
+    '..##....',
+    '...#####',
+  ],
+  // Export / Import Layout: an arrow out of a tray, an arrow into it.
+  export: [
+    '...##...',
+    '..####..',
+    '.######.',
+    '...##...',
+    '...##...',
+    '#..##..#',
+    '#......#',
+    '########',
+  ],
+  import: [
+    '...##...',
+    '...##...',
+    '.######.',
+    '..####..',
+    '...##...',
     '#......#',
     '#......#',
     '########',
@@ -186,6 +230,17 @@ export const ICONS = {
     '.##.....',
     '##..####',
     '....####',
+  ],
+  // A clock: the conversations' history (the sidebar's empty view).
+  history: [
+    '..####..',
+    '.#....#.',
+    '#..#...#',
+    '#..#...#',
+    '#..###.#',
+    '#......#',
+    '.#....#.',
+    '..####..',
   ],
   office: [
     '...##...',
@@ -366,6 +421,28 @@ export const ICONS = {
     '########',
     '.#.##.#.',
   ],
+  // A git branch: the trunk's two commits on the left, a branch forking off
+  // to its own commit top right (a Worktree's mark).
+  trash: [
+    '...##...',
+    '.######.',
+    '........',
+    '.######.',
+    '.#.##.#.',
+    '.#.##.#.',
+    '.#.##.#.',
+    '.######.',
+  ],
+  worktree: [
+    '##...##.',
+    '##...##.',
+    '.#...#..',
+    '.#..#...',
+    '.#.#....',
+    '.##.....',
+    '##......',
+    '##......',
+  ],
   // A magnifying glass: the lens top-left, the handle out to the corner.
   search: [
     '.####...',
@@ -521,6 +598,18 @@ export const ICONS = {
     '.##..##.',
     '..####..',
     '..#..#..',
+  ],
+  // A brand mark keeps the website header's own grid, the one exception to
+  // 8×8: Discord's logo at 11×8.
+  discord: [
+    '..##...##..',
+    '.#########.',
+    '###########',
+    '##..###..##',
+    '##..###..##',
+    '###########',
+    '.###...###.',
+    '..#.....#..',
   ],
 } as const satisfies Record<string, readonly string[]>;
 

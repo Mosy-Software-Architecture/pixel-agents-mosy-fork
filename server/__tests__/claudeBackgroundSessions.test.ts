@@ -329,6 +329,21 @@ describe('claude --bg arguments', () => {
     ).not.toContain('--agent');
   });
 
+  it('hands a new session the Pixel Office MCP last, never on a resume (MOS-1301)', () => {
+    expect(backgroundStartArgs({ agent: 'platform', mcpConfig: '/h/mcp/1.json' })).toEqual([
+      '--bg',
+      '--agent',
+      'platform',
+      '--mcp-config',
+      '/h/mcp/1.json',
+    ]);
+    expect(backgroundStartArgs({ resume: sid, mcpConfig: '/h/mcp/1.json' })).toEqual([
+      '--bg',
+      '--resume',
+      sid,
+    ]);
+  });
+
   it('names a new session with `--name <name>`, never on a resume (MOS-1103)', () => {
     expect(backgroundStartArgs({ agent: 'platform', name: 'platform' })).toEqual([
       '--bg',

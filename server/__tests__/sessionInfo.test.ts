@@ -15,6 +15,7 @@ import {
 } from '../src/sessionInfo.js';
 import { processTranscriptLine, setHookProvider } from '../src/transcriptParser.js';
 import type { AgentState } from '../src/types.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * The session's name, colour and agent setting over each character: seeded
@@ -65,7 +66,7 @@ describe('session info', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   function agentOn(body: string): AgentState {
@@ -189,7 +190,7 @@ describe('agent setting before the transcript', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   const agent = () => agents.get(1)!;

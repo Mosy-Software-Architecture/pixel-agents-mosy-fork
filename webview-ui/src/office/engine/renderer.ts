@@ -1,6 +1,3 @@
-import { gridRuns, litBox } from '../../components/ui/pixelGrid.js';
-import type { PixelIconName } from '../../components/ui/pixelIcons.js';
-import { ICONS } from '../../components/ui/pixelIcons.js';
 import type { ColorValue } from '../../components/ui/types.js';
 import {
   AREA_ACTIVE_ALPHA_MULTIPLIER,
@@ -12,39 +9,23 @@ import {
   AREA_LABEL_SHADOW_COLOR,
   AREA_OVERLAY_ALPHA,
   BUBBLE_FADE_DURATION_SEC,
-  BUTTON_ICON_COLOR,
-  BUTTON_SHADOW_COLOR,
   CARPET_DEFAULT_ACCENT_COLOR,
   CARPET_DEFAULT_COLOR,
   CHARACTER_SITTING_OFFSET_PX,
   CHARACTER_Z_SORT_OFFSET,
-  DELETE_BUTTON_BG,
-  DELETE_BUTTON_HOVER_BG,
   FALLBACK_FLOOR_COLOR,
-  GHOST_BORDER_HOVER_FILL,
-  GHOST_BORDER_HOVER_STROKE,
-  GHOST_BORDER_STROKE,
-  GHOST_INVALID_TINT,
-  GHOST_PREVIEW_SPRITE_ALPHA,
-  GHOST_PREVIEW_TINT_ALPHA,
-  GHOST_VALID_TINT,
-  GRID_LINE_COLOR,
+  FURNITURE_HOVER_OUTLINE_ALPHA,
   HEADLESS_CHARACTER_ALPHA,
   HOVERED_OUTLINE_ALPHA,
   OUTLINE_Z_SORT_OFFSET,
-  ROTATE_BUTTON_BG,
-  ROTATE_BUTTON_HOVER_BG,
   SEAT_AVAILABLE_COLOR,
   SEAT_BUSY_COLOR,
   SEAT_OWN_COLOR,
   SELECTED_OUTLINE_ALPHA,
-  SELECTION_DASH_PATTERN,
-  SELECTION_HIGHLIGHT_COLOR,
   SUBAGENT_CHARACTER_ALPHA,
-  VOID_TILE_DASH_PATTERN,
-  VOID_TILE_OUTLINE_COLOR,
+  UNCOLORED,
 } from '../../constants.js';
-import type { SelectionButton } from '../editor/editorState.js';
+import { officeSettings } from '../../settings/settingsStore.js';
 import { getColorizedFloorSprite, hasFloorSprites, WALL_COLOR } from '../floorTiles.js';
 import { mapOffset } from '../projection.js';
 import {
@@ -61,44 +42,23 @@ import type {
   CarpetTile,
   Character,
   FurnitureInstance,
+  OfficeLayout,
   Pet,
   Seat,
-  SpriteData,
   TileType as TileTypeVal,
 } from '../types.js';
 import { CharacterState, TILE_SIZE, TileType } from '../types.js';
 import { getWallInstances, hasWallSprites, wallColorToHex } from '../wallTiles.js';
+import type { BuildoutRender } from './buildout.js';
+import type { DissolvingSprite } from './buildoutRender.js';
+import { buildoutSceneDissolves, renderFloorDissolves } from './buildoutRender.js';
 import { getCharacterSprite } from './characters.js';
-import { renderMatrixEffect } from './matrixEffect.js';
+import type { EditorRenderState } from './editorOverlay.js';
+import { renderEditorOverlay } from './editorOverlay.js';
+import { renderMatrixEffect, renderMatrixSprite } from './matrixEffect.js';
 import { getPetSpriteData } from './petEntity.js';
-import type {
-  ButtonBounds,
-  ButtonGeometry,
-  ButtonPlacement,
-  DeleteButtonBounds,
-  RotateButtonBounds,
-} from './selectionButtons.js';
-import { buttonGeometry, placeSelectionButtons, restingBounds } from './selectionButtons.js';
 
-// ── Settings ────────────────────────────────────────────────────
-
-/**
- * "Display headless as ghosts" — whether headless agents render translucent.
- * Module state rather than a render param: the rAF loop reads it every frame,
- * so a toggle takes effect on the next one without threading a 21st argument
- * through renderFrame. Same shape as setProviderCapabilities / setSoundEnabled.
- * Mirrors the server default (off) — the cue is opt-in, so an office looks the
- * same as it did before the setting existed until someone turns it on.
- */
-let ghostHeadlessAgents = false;
-
-export function setGhostHeadlessAgents(enabled: boolean): void {
-  ghostHeadlessAgents = enabled;
-}
-
-export function isGhostHeadlessAgentsEnabled(): boolean {
-  return ghostHeadlessAgents;
-}
+export type { EditorRenderState } from './editorOverlay.js';
 
 // ── Render functions ────────────────────────────────────────────
 
@@ -339,7 +299,7 @@ export function renderTileGrid(
 
       // Floor tile: get colorized sprite
       const colorIdx = r * layoutCols + c;
-      const color = tileColors?.[colorIdx] ?? { h: 0, s: 0, b: 0, c: 0 };
+      const color = tileColors?.[colorIdx] ?? UNCOLORED;
       const sprite = getColorizedFloorSprite(tile, color);
       const cached = getCachedSprite(sprite, zoom);
       ctx.drawImage(cached, offsetX + c * s, offsetY + r * s);
@@ -360,17 +320,52 @@ export function renderScene(
   offsetX: number,
   offsetY: number,
   zoom: number,
-  selectedAgentId: number | null,
-  hoveredAgentId: number | null,
+  selection: Pick<SelectionRenderState, 'selectedAgentId' | 'hoveredAgentId' | 'hoveredPieceUid'>,
   pets: Pet[] = [],
+  dissolving: DissolvingSprite[] = [],
 ): void {
+  const { selectedAgentId, hoveredAgentId } = selection;
+  const hoveredPieceUid = selection.hoveredPieceUid ?? null;
   const drawables: ZDrawable[] = [];
+
+  // A Buildout's removed walls and furniture, dissolving in matrix rain where they stood
+  for (const d of dissolving) {
+    const { instance, timer, seeds } = d;
+    const sprite = instance.sprite; // mirrored ones come flipped (spritesOf)
+    const fx = offsetX + instance.x * zoom;
+    const fy = offsetY + instance.y * zoom;
+    drawables.push({
+      zY: instance.zY,
+      draw: (c) => renderMatrixSprite(c, sprite, fx, fy, zoom, { kind: 'despawn', timer, seeds }),
+    });
+  }
 
   // Furniture
   for (const f of furniture) {
     const cached = getCachedSprite(f.sprite, zoom);
     const fx = offsetX + f.x * zoom;
     const fy = offsetY + f.y * zoom;
+    // A hovered piece: a character's selection outline, faint, sorted just before it.
+    if (hoveredPieceUid !== null && f.uid === hoveredPieceUid) {
+      const outline = getCachedSprite(getOutlineSprite(f.sprite), zoom);
+      const mirrored = f.mirrored === true;
+      drawables.push({
+        zY: f.zY - OUTLINE_Z_SORT_OFFSET,
+        draw: (c) => {
+          c.save();
+          c.globalAlpha = FURNITURE_HOVER_OUTLINE_ALPHA;
+          if (mirrored) {
+            // The outline is the sprite's, a sprite pixel bigger all round: flip it the same way.
+            c.translate(fx + cached.width + zoom, fy - zoom);
+            c.scale(-1, 1);
+            c.drawImage(outline, 0, 0);
+          } else {
+            c.drawImage(outline, fx - zoom, fy - zoom);
+          }
+          c.restore();
+        },
+      });
+    }
     if (f.mirrored) {
       drawables.push({
         zY: f.zY,
@@ -394,6 +389,7 @@ export function renderScene(
 
   // Characters
   for (const ch of characters) {
+    if (ch.spawnHeld) continue; // not here yet: its launcher is on its way
     const sprites = getCharacterSprites(ch.palette, ch.repeat, ch.blinkShut > 0);
     const spriteData = getCharacterSprite(ch, sprites);
     // A sub-agent draws one zoom step smaller, standing on the same spot.
@@ -411,11 +407,12 @@ export function renderScene(
     const charZY = ch.y + TILE_SIZE / 2 + CHARACTER_Z_SORT_OFFSET;
 
     // Headless agents (adopted, no terminal to focus) render translucent while
-    // the "Display headless as ghosts" setting is on.
+    // the "Display headless as ghosts" setting is on (read from the settings
+    // store every frame, so a toggle shows on the next one).
     // Sub-agents always draw a little translucent.
     const alpha = ch.isSubagent
       ? SUBAGENT_CHARACTER_ALPHA
-      : ch.isHeadless && ghostHeadlessAgents
+      : ch.isHeadless && officeSettings().ghostHeadlessAgents
         ? HEADLESS_CHARACTER_ALPHA
         : 1;
 
@@ -542,228 +539,6 @@ function renderSeatIndicators(
   }
 }
 
-// ── Edit mode overlays ──────────────────────────────────────────
-
-/** @internal */
-export function renderGridOverlay(
-  ctx: CanvasRenderingContext2D,
-  offsetX: number,
-  offsetY: number,
-  zoom: number,
-  cols: number,
-  rows: number,
-  tileMap?: TileTypeVal[][],
-): void {
-  const s = TILE_SIZE * zoom;
-  ctx.strokeStyle = GRID_LINE_COLOR;
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  // Vertical lines — offset by 0.5 for crisp 1px lines
-  for (let c = 0; c <= cols; c++) {
-    const x = offsetX + c * s + 0.5;
-    ctx.moveTo(x, offsetY);
-    ctx.lineTo(x, offsetY + rows * s);
-  }
-  // Horizontal lines
-  for (let r = 0; r <= rows; r++) {
-    const y = offsetY + r * s + 0.5;
-    ctx.moveTo(offsetX, y);
-    ctx.lineTo(offsetX + cols * s, y);
-  }
-  ctx.stroke();
-
-  // Draw faint dashed outlines on VOID tiles
-  if (tileMap) {
-    ctx.save();
-    ctx.strokeStyle = VOID_TILE_OUTLINE_COLOR;
-    ctx.lineWidth = 1;
-    ctx.setLineDash(VOID_TILE_DASH_PATTERN);
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        if (tileMap[r]?.[c] === TileType.VOID) {
-          ctx.strokeRect(offsetX + c * s + 0.5, offsetY + r * s + 0.5, s - 1, s - 1);
-        }
-      }
-    }
-    ctx.restore();
-  }
-}
-
-/** Draw faint expansion placeholders 1 tile outside grid bounds (ghost border). */
-function renderGhostBorder(
-  ctx: CanvasRenderingContext2D,
-  offsetX: number,
-  offsetY: number,
-  zoom: number,
-  cols: number,
-  rows: number,
-  ghostHoverCol: number,
-  ghostHoverRow: number,
-): void {
-  const s = TILE_SIZE * zoom;
-  ctx.save();
-
-  // Collect ghost border tiles: one ring around the grid
-  const ghostTiles: Array<{ c: number; r: number }> = [];
-  // Top and bottom rows
-  for (let c = -1; c <= cols; c++) {
-    ghostTiles.push({ c, r: -1 });
-    ghostTiles.push({ c, r: rows });
-  }
-  // Left and right columns (excluding corners already added)
-  for (let r = 0; r < rows; r++) {
-    ghostTiles.push({ c: -1, r });
-    ghostTiles.push({ c: cols, r });
-  }
-
-  for (const { c, r } of ghostTiles) {
-    const x = offsetX + c * s;
-    const y = offsetY + r * s;
-    const isHovered = c === ghostHoverCol && r === ghostHoverRow;
-    if (isHovered) {
-      ctx.fillStyle = GHOST_BORDER_HOVER_FILL;
-      ctx.fillRect(x, y, s, s);
-    }
-    ctx.strokeStyle = isHovered ? GHOST_BORDER_HOVER_STROKE : GHOST_BORDER_STROKE;
-    ctx.lineWidth = 1;
-    ctx.setLineDash(VOID_TILE_DASH_PATTERN);
-    ctx.strokeRect(x + 0.5, y + 0.5, s - 1, s - 1);
-  }
-
-  ctx.restore();
-}
-
-/** @internal */
-export function renderGhostPreview(
-  ctx: CanvasRenderingContext2D,
-  sprite: SpriteData,
-  col: number,
-  row: number,
-  valid: boolean,
-  offsetX: number,
-  offsetY: number,
-  zoom: number,
-  mirrored: boolean = false,
-): void {
-  const cached = getCachedSprite(sprite, zoom);
-  const x = offsetX + col * TILE_SIZE * zoom;
-  const y = offsetY + row * TILE_SIZE * zoom;
-  ctx.save();
-  ctx.globalAlpha = GHOST_PREVIEW_SPRITE_ALPHA;
-  if (mirrored) {
-    ctx.translate(x + cached.width, y);
-    ctx.scale(-1, 1);
-    ctx.drawImage(cached, 0, 0);
-  } else {
-    ctx.drawImage(cached, x, y);
-  }
-  // Tint overlay — reset transform for correct fill position
-  ctx.restore();
-  ctx.save();
-  ctx.globalAlpha = GHOST_PREVIEW_TINT_ALPHA;
-  ctx.fillStyle = valid ? GHOST_VALID_TINT : GHOST_INVALID_TINT;
-  ctx.fillRect(x, y, cached.width, cached.height);
-  ctx.restore();
-}
-
-/** @internal */
-export function renderSelectionHighlight(
-  ctx: CanvasRenderingContext2D,
-  col: number,
-  row: number,
-  w: number,
-  h: number,
-  offsetX: number,
-  offsetY: number,
-  zoom: number,
-): void {
-  const s = TILE_SIZE * zoom;
-  const x = offsetX + col * s;
-  const y = offsetY + row * s;
-  ctx.save();
-  ctx.strokeStyle = SELECTION_HIGHLIGHT_COLOR;
-  ctx.lineWidth = 2;
-  ctx.setLineDash(SELECTION_DASH_PATTERN);
-  ctx.strokeRect(x + 1, y + 1, w * s - 2, h * s - 2);
-  ctx.restore();
-}
-
-/**
- * One of the selected item's buttons, drawn like the app's own: a square in a
- * solid brand colour with a hard shadow and an 8×8 pixel icon in white, every
- * edge on a whole device pixel, its top-left at (x, y). Hovered it lights up
- * (the brighter colour); pressed it also sinks into its shadow, which halves,
- * as a pressed toolbar button does. The icon is centred by its lit pixels, not
- * its 8×8 box (the × only fills 5×5 of it). Sized in screen pixels, not by
- * zoom, so it stays the toolbar icons' size.
- */
-function renderSelectionButton(
-  ctx: CanvasRenderingContext2D,
-  geometry: ButtonGeometry,
-  at: { x: number; y: number },
-  colors: { idle: string; lit: string },
-  icon: PixelIconName,
-  state: 'idle' | 'hover' | 'pressed',
-): ButtonBounds {
-  const { unit, size, shadow } = geometry;
-  const grid = ICONS[icon];
-  // Hit-tested where it rests, so sinking never moves it out from under the pointer.
-  const bounds = restingBounds(at.x, at.y, geometry);
-  const sink = state === 'pressed' ? Math.ceil(shadow / 2) : 0;
-  const x = Math.round(at.x) + sink;
-  const y = Math.round(at.y) + sink;
-
-  // The lit pixels' box, to centre the glyph rather than its grid.
-  const { minX, maxX, minY, maxY } = litBox(grid);
-  const left = x + Math.round((size - (maxX - minX + 1) * unit) / 2) - minX * unit;
-  const top = y + Math.round((size - (maxY - minY + 1) * unit) / 2) - minY * unit;
-
-  ctx.save();
-  ctx.fillStyle = BUTTON_SHADOW_COLOR;
-  ctx.fillRect(x + shadow - sink, y + shadow - sink, size, size);
-  ctx.fillStyle = state === 'idle' ? colors.idle : colors.lit;
-  ctx.fillRect(x, y, size, size);
-  ctx.fillStyle = BUTTON_ICON_COLOR;
-  for (const [ix, iy, w] of gridRuns(grid)) {
-    ctx.fillRect(left + ix * unit, top + iy * unit, w * unit, unit);
-  }
-  ctx.restore();
-  return bounds;
-}
-
-/** The selected item's buttons (selectionButtons.ts places them), and where
- *  each one rests for the hit test. */
-function renderSelectionButtons(
-  ctx: CanvasRenderingContext2D,
-  placement: ButtonPlacement,
-  hovered: SelectionButton | null,
-  pressed: SelectionButton | null,
-): { deleteButton: DeleteButtonBounds; rotateButton: RotateButtonBounds | null } {
-  const stateOf = (b: SelectionButton) =>
-    pressed === b ? 'pressed' : hovered === b && pressed === null ? 'hover' : 'idle';
-  const geometry = buttonGeometry(window.devicePixelRatio || 1);
-  const spots = placeSelectionButtons(placement, geometry);
-  const deleteButton = renderSelectionButton(
-    ctx,
-    geometry,
-    spots.delete,
-    { idle: DELETE_BUTTON_BG, lit: DELETE_BUTTON_HOVER_BG },
-    'close',
-    stateOf('delete'),
-  );
-  const rotateButton = spots.rotate
-    ? renderSelectionButton(
-        ctx,
-        geometry,
-        spots.rotate,
-        { idle: ROTATE_BUTTON_BG, lit: ROTATE_BUTTON_HOVER_BG },
-        'reset',
-        stateOf('rotate'),
-      )
-    : null;
-  return { deleteButton, rotateButton };
-}
-
 // ── Speech bubbles ──────────────────────────────────────────────
 // Character bubbles (permission dots / done checkmark) are rendered by
 // ToolOverlay as DOM elements so they stack ABOVE the DOM status labels —
@@ -802,80 +577,55 @@ function renderPetBubbles(
   }
 }
 
-/** One translucent preview sprite at a target tile. */
-export interface GhostSprite {
-  sprite: SpriteData;
-  col: number;
-  row: number;
-  mirrored: boolean;
-}
-
-export interface EditorRenderState {
-  showGrid: boolean;
-  /**
-   * Preview sprites, drawn in order with one shared validity tint: the item
-   * being placed, or a dragged item followed by everything riding on it — the
-   * group previews (and is accepted or refused) as one.
-   */
-  ghosts: GhostSprite[];
-  ghostValid: boolean;
-  selectedCol: number;
-  selectedRow: number;
-  selectedW: number;
-  selectedH: number;
-  hasSelection: boolean;
-  isRotatable: boolean;
-  /** Updated each frame by renderSelectionButtons */
-  deleteButtonBounds: DeleteButtonBounds | null;
-  /** Updated each frame by renderSelectionButtons */
-  rotateButtonBounds: RotateButtonBounds | null;
-  /** The button under the pointer, and the one held down (drawn lit / sunk). */
-  hoveredButton: SelectionButton | null;
-  pressedButton: SelectionButton | null;
-  /** Whether to show ghost border (expansion tiles outside grid) */
-  showGhostBorder: boolean;
-  /** Hovered ghost border tile col (-1 to cols) */
-  ghostBorderHoverCol: number;
-  /** Hovered ghost border tile row (-1 to rows) */
-  ghostBorderHoverRow: number;
-}
-
 export interface SelectionRenderState {
   selectedAgentId: number | null;
   hoveredAgentId: number | null;
+  /** The hovered piece of interactive furniture (outlined faintly), or null. None
+   *  while the layout editor is open: opening it clears the hover (OfficeCanvas). */
+  hoveredPieceUid?: string | null;
   hoveredTile: { col: number; row: number } | null;
   seats: Map<string, Seat>;
   characters: Map<number, Character>;
 }
 
+/** Everything one frame draws: the canvas and camera, what the office shows
+ *  (layout, tile map, furniture, characters, pets), and the overlays. */
+export interface FrameInput {
+  canvasWidth: number;
+  canvasHeight: number;
+  zoom: number;
+  panX: number;
+  panY: number;
+  /** The layout as shown (during a Buildout, as built so far): its size, tile
+   *  colours, wall sets, carpets and Areas. */
+  layout: OfficeLayout;
+  /** The shown layout's tile map. */
+  tileMap: TileTypeVal[][];
+  furniture: FurnitureInstance[];
+  characters: Character[];
+  pets?: Pet[];
+  selection?: SelectionRenderState;
+  editor?: EditorRenderState;
+  showAreas?: boolean;
+  activeAreaLabel?: string | null;
+  /** The Buildout playing, if any (its dissolving removals). */
+  buildout?: BuildoutRender | null;
+}
+
 export function renderFrame(
   ctx: CanvasRenderingContext2D,
-  canvasWidth: number,
-  canvasHeight: number,
-  tileMap: TileTypeVal[][],
-  furniture: FurnitureInstance[],
-  characters: Character[],
-  zoom: number,
-  panX: number,
-  panY: number,
-  selection?: SelectionRenderState,
-  editor?: EditorRenderState,
-  tileColors?: Array<ColorValue | null>,
-  layoutCols?: number,
-  layoutRows?: number,
-  carpetTiles?: Array<CarpetTile | null>,
-  areas?: AreaDefinition[],
-  areaTiles?: Array<string | null>,
-  showAreas?: boolean,
-  activeAreaLabel?: string | null,
-  pets?: Pet[],
+  frame: FrameInput,
 ): { offsetX: number; offsetY: number } {
+  const { canvasWidth, canvasHeight, zoom, panX, panY, layout, tileMap, furniture, characters } =
+    frame;
+  const { selection, editor, showAreas, activeAreaLabel, pets, buildout } = frame;
+  const { tileColors, carpetTiles, areas, areaTiles } = layout;
+  const layoutCols = layout.cols;
   // Clear
   ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
-  // Use layout dimensions (fallback to tileMap size)
-  const cols = layoutCols ?? (tileMap.length > 0 ? tileMap[0].length : 0);
-  const rows = layoutRows ?? tileMap.length;
+  const cols = layout.cols;
+  const rows = layout.rows;
 
   // Center map in viewport + pan offset (integer device pixels). Shared with
   // the DOM overlays so a label lands exactly on the sprite it belongs to.
@@ -887,6 +637,11 @@ export function renderFrame(
   // Carpet layer (above floor, below seat indicators / furniture / characters)
   if (carpetTiles && carpetTiles.length > 0) {
     renderCarpetLayer(ctx, carpetTiles, cols, rows, offsetX, offsetY, zoom);
+  }
+
+  // A Buildout's erased floor, dissolving (above the floor it left, below everything else)
+  if (buildout && buildout.dissolving.length > 0) {
+    renderFloorDissolves(ctx, buildout, offsetX, offsetY, zoom);
   }
 
   // Area overlay (translucent color wash) — above carpets, below seat indicators
@@ -909,12 +664,10 @@ export function renderFrame(
   }
 
   // Build wall instances for z-sorting with furniture and characters
-  const wallInstances = hasWallSprites() ? getWallInstances(tileMap, tileColors, layoutCols) : [];
+  const wallInstances = hasWallSprites() ? getWallInstances(tileMap, layout) : [];
   const allFurniture = wallInstances.length > 0 ? [...wallInstances, ...furniture] : furniture;
 
   // Draw walls + furniture + characters (z-sorted)
-  const selectedId = selection?.selectedAgentId ?? null;
-  const hoveredId = selection?.hoveredAgentId ?? null;
   renderScene(
     ctx,
     allFurniture,
@@ -922,9 +675,9 @@ export function renderFrame(
     offsetX,
     offsetY,
     zoom,
-    selectedId,
-    hoveredId,
+    selection ?? { selectedAgentId: null, hoveredAgentId: null },
     pets ?? [],
+    buildout && buildout.dissolving.length > 0 ? buildoutSceneDissolves(buildout) : [],
   );
 
   // Characters' activity icons (their bubbles) render in ToolOverlay (DOM).
@@ -940,66 +693,7 @@ export function renderFrame(
 
   // Editor overlays
   if (editor) {
-    if (editor.showGrid) {
-      renderGridOverlay(ctx, offsetX, offsetY, zoom, cols, rows, tileMap);
-    }
-    if (editor.showGhostBorder) {
-      renderGhostBorder(
-        ctx,
-        offsetX,
-        offsetY,
-        zoom,
-        cols,
-        rows,
-        editor.ghostBorderHoverCol,
-        editor.ghostBorderHoverRow,
-      );
-    }
-    for (const ghost of editor.ghosts) {
-      renderGhostPreview(
-        ctx,
-        ghost.sprite,
-        ghost.col,
-        ghost.row,
-        editor.ghostValid,
-        offsetX,
-        offsetY,
-        zoom,
-        ghost.mirrored,
-      );
-    }
-    if (editor.hasSelection) {
-      renderSelectionHighlight(
-        ctx,
-        editor.selectedCol,
-        editor.selectedRow,
-        editor.selectedW,
-        editor.selectedH,
-        offsetX,
-        offsetY,
-        zoom,
-      );
-      const buttons = renderSelectionButtons(
-        ctx,
-        {
-          col: editor.selectedCol,
-          row: editor.selectedRow,
-          w: editor.selectedW,
-          h: editor.selectedH,
-          offsetX,
-          offsetY,
-          zoom,
-          rotatable: editor.isRotatable,
-        },
-        editor.hoveredButton,
-        editor.pressedButton,
-      );
-      editor.deleteButtonBounds = buttons.deleteButton;
-      editor.rotateButtonBounds = buttons.rotateButton;
-    } else {
-      editor.deleteButtonBounds = null;
-      editor.rotateButtonBounds = null;
-    }
+    renderEditorOverlay(ctx, editor, { cols, rows, offsetX, offsetY, zoom, tileMap });
   }
 
   return { offsetX, offsetY };

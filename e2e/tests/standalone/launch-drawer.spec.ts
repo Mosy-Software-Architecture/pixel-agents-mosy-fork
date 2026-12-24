@@ -10,28 +10,33 @@ import {
   claudeScenario,
   waitForClaudeHookSetup,
 } from '../../helpers/mock-claude';
-import { expectOverlayCount, expectOverlayVisibleWithTexts } from '../../helpers/office';
+import { agentCard, expectOverlayCount, expectOverlayVisibleWithTexts } from '../../helpers/office';
 import { appendJsonlRecord, createClaudeTranscript } from '../../helpers/team';
+import { heldTouch } from '../../helpers/touch';
 import {
   addDirectory,
+  closeSettings,
   directoryPencil,
   getDirectoryModal,
   getDirectorySuggestions,
   getLaunchDrawer,
   getSettingChecked,
+  getSettingChoice,
   openDirectoryModal,
   openLaunchDrawer,
+  openSettingsRow,
+  PERMISSION_MODE_LABEL,
   setSettings,
   SHOW_START_DIRECTORY_LABEL,
-  SKIP_PERMISSIONS_LABEL,
   submitDirectoryModal,
 } from '../../helpers/webview';
 
 /**
  * The standalone launch surface: the host contributes the directory the server
- * was started from as a read-only Directory, a plain press of the launch button
- * opens the drawer (it never launches by itself), and clicking a row launches
- * an agent into that Directory.
+ * was started from as a Directory whose name and path are its own (only its
+ * default characters can be set), a plain press of the launch button opens the
+ * drawer (it never launches by itself), and clicking a row launches an agent
+ * into that Directory.
  *
  * Terminal-driven, so it follows the scenario-builder rule (e2e/README.md
  * "Mocking model & rules"): the mock performs all timed actions; the test only
@@ -47,7 +52,7 @@ test.describe('Standalone / launch drawer', () => {
     page,
     standalone,
   }) => {
-    await setSettings(page, { alwaysShowLabels: true });
+    await setSettings(page, { labelsAtRest: true });
     await waitForClaudeHookSetup(standalone.tmpHome);
 
     // Once launched the mock reports a Bash tool at t+1s and holds open, so the
@@ -73,8 +78,8 @@ test.describe('Standalone / launch drawer', () => {
     const row = drawer.getByRole('button', { name: directoryName, exact: true });
     await expect(row).toBeVisible();
     await expect(row.getByText('host', { exact: true })).toBeVisible();
-    // Host-contributed rows are not editable in the office: the row is the only
-    // control, with no nested edit affordance.
+    // The row is the only control inside it, with no nested edit affordance
+    // (a row's buttons hang beside the drawer).
     await expect(row.locator('button')).toHaveCount(0);
 
     await row.click();
@@ -84,6 +89,46 @@ test.describe('Standalone / launch drawer', () => {
     // the press that opened the drawer launched nothing.
     await expectOverlayCount(page, 1);
     await expectOverlayVisibleWithTexts(page, ['Running: npm test', directoryName]);
+  });
+});
+
+test.describe('Standalone / host Directory characters', () => {
+  test("the start directory's pencil sets its default characters and nothing else @area:standalone", async ({
+    page,
+    standalone,
+  }) => {
+    const directoryName = path.basename(standalone.workspaceDir);
+    let drawer = await openLaunchDrawer(page);
+    await (await directoryPencil(page, drawer, directoryName)).click();
+
+    // The modal shows the row as the host defines it: no name or path to
+    // type, no Worktree settings, nothing to delete. Only the characters.
+    const modal = getDirectoryModal(page);
+    await expect(modal.locator('[data-testid="directory-host-row"]')).toContainText(directoryName);
+    await expect(modal.getByPlaceholder('Project name')).toHaveCount(0);
+    await expect(modal.getByPlaceholder('~/code/my-project')).toHaveCount(0);
+    await expect(modal.locator('[data-testid="directory-worktrees"]')).toHaveCount(0);
+    await expect(modal.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+
+    await modal.getByRole('button', { name: 'Add a default character' }).click();
+    await modal.locator('[data-testid="directory-character-options"] button').first().click();
+    await modal.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(modal).toHaveCount(0);
+
+    // Still the host's row, badge and all, now with the character to launch as.
+    drawer = await openLaunchDrawer(page);
+    const row = drawer.locator('[data-testid="directory-row"]', { hasText: directoryName });
+    await expect(row.getByText('host', { exact: true })).toBeVisible();
+    await expect(row.locator('[data-testid="directory-characters"] button')).toHaveCount(1);
+
+    // Stored beside the user's Directories, never as one of them.
+    const configPath = path.join(standalone.tmpHome, '.pixel-agents', 'config.json');
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
+      directories?: unknown[];
+      hostDirectoryDefaults?: Array<{ characters: number[] }>;
+    };
+    expect(config.directories ?? []).toEqual([]);
+    expect(config.hostDirectoryDefaults?.map((d) => d.characters.length)).toEqual([1]);
   });
 });
 
@@ -99,7 +144,7 @@ test.describe('Standalone / user-defined Directories', () => {
     page,
     standalone,
   }) => {
-    await setSettings(page, { alwaysShowLabels: true });
+    await setSettings(page, { labelsAtRest: true });
     await waitForClaudeHookSetup(standalone.tmpHome);
 
     // A real directory outside the host's own: proving the launch went here
@@ -156,7 +201,7 @@ test.describe('Standalone / user-defined Directories', () => {
     page,
     standalone,
   }) => {
-    await setSettings(page, { alwaysShowLabels: true });
+    await setSettings(page, { labelsAtRest: true });
     await waitForClaudeHookSetup(standalone.tmpHome);
 
     const target = path.join(standalone.workspaceDir, 'doomed-project');
@@ -312,7 +357,7 @@ test.describe('Standalone / host Directory setting', () => {
     const directoryName = path.basename(standalone.workspaceDir);
 
     // Off by default: the drawer has only the + Directory row.
-    expect(await getSettingChecked(page, SHOW_START_DIRECTORY_LABEL)).toBe(false);
+    expect(await getSettingChecked(page, 'general', SHOW_START_DIRECTORY_LABEL)).toBe(false);
     let drawer = await openLaunchDrawer(page);
     await expect(drawer.getByRole('button', { name: '+ Directory', exact: true })).toBeVisible();
     await expect(drawer.getByRole('button', { name: directoryName, exact: true })).toHaveCount(0);
@@ -338,64 +383,67 @@ test.describe('Standalone / host Directory setting', () => {
   });
 });
 
-test.describe('Standalone / permission posture', () => {
-  test('the skip-permissions setting lands on disk and survives a reload @area:standalone', async ({
+test.describe('Standalone / permission mode', () => {
+  test('the permission mode lands on disk and survives a reload @area:standalone', async ({
     page,
     standalone,
   }) => {
-    // Off by default, and nothing in the launch flow offers it any more — the
-    // hover gesture belongs to the Directory drawer now.
-    expect(await getSettingChecked(page, SKIP_PERMISSIONS_LABEL)).toBe(false);
+    // Auto by default, the three modes offered, and nothing in the launch flow
+    // offers a mode any more — the hover gesture belongs to the Directory drawer.
+    expect(await getSettingChoice(page, 'agents', PERMISSION_MODE_LABEL)).toBe('Auto');
     await expect(page.getByText('Skip permissions mode')).toHaveCount(0);
+    const row = await openSettingsRow(page, 'agents', PERMISSION_MODE_LABEL);
+    await expect(row.getByRole('radio')).toHaveText(['Ask', 'Auto', 'Skip']);
+    await closeSettings(page);
 
-    await setSettings(page, { bypassPermissions: true });
+    await setSettings(page, { permissionMode: 'skip' });
 
-    // It is the host's persisted posture, in its own namespace.
+    // It is the host's persisted mode, in its own namespace.
     const configPath = path.join(standalone.tmpHome, '.pixel-agents', 'config.json');
     await expect
       .poll(
         () => {
           try {
             const cfg = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
-              standalone?: { bypassPermissions?: boolean };
+              standalone?: { permissionMode?: string };
             };
-            return cfg.standalone?.bypassPermissions ?? false;
+            return cfg.standalone?.permissionMode ?? null;
           } catch {
-            return false;
+            return null;
           }
         },
         { timeout: 10_000 },
       )
-      .toBe(true);
+      .toBe('skip');
 
-    // Reload: the toggle comes back from that persisted config, not from
+    // Reload: the choice comes back from that persisted config, not from
     // anything the page kept in memory.
     await page.reload();
     await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible({
       timeout: 30_000,
     });
-    expect(await getSettingChecked(page, SKIP_PERMISSIONS_LABEL)).toBe(true);
+    expect(await getSettingChoice(page, 'agents', PERMISSION_MODE_LABEL)).toBe('Skip');
   });
 
-  test('turning skip-permissions on in one office shows it on in another already open @area:standalone', async ({
+  test('choosing a permission mode in one office shows it in another already open @area:standalone', async ({
     page,
     standalone: _standalone,
   }) => {
-    // A second tokened office, open BEFORE the change: it loaded "off" and
-    // must not keep showing that while every launch now skips permissions.
+    // A second tokened office, open BEFORE the change: it loaded "Auto" (the
+    // default) and must not keep showing that while every launch now runs in ask.
     const other = await page.context().newPage();
     await other.goto(page.url());
     await expect(other.getByRole('button', { name: 'Settings', exact: true })).toBeVisible({
       timeout: 30_000,
     });
-    expect(await getSettingChecked(other, SKIP_PERMISSIONS_LABEL)).toBe(false);
+    expect(await getSettingChoice(other, 'agents', PERMISSION_MODE_LABEL)).toBe('Auto');
 
-    await setSettings(page, { bypassPermissions: true });
+    await setSettings(page, { permissionMode: 'ask' });
 
     // No reload: the change has to reach the open office by itself.
     await expect
-      .poll(() => getSettingChecked(other, SKIP_PERMISSIONS_LABEL), { timeout: 10_000 })
-      .toBe(true);
+      .poll(() => getSettingChoice(other, 'agents', PERMISSION_MODE_LABEL), { timeout: 10_000 })
+      .toBe('Ask');
     await other.close();
   });
 });
@@ -475,5 +523,53 @@ test.describe('Standalone / long Directory lists on a phone', () => {
     await expectDrawerFits(page, drawer);
     await drawer.getByRole('button', { name: '+ Directory', exact: true }).tap();
     await expect(getDirectoryModal(page)).toBeVisible();
+  });
+});
+
+test.describe('Standalone / Directory row buttons on a phone', () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    standaloneOptions: {
+      mockClaude: true,
+      viewport: { width: 390, height: 844 },
+      seedConfig: { directories: MANY_DIRECTORIES.slice(0, 3) },
+    },
+  });
+
+  test('a long press on a row reveals its buttons instead of launching; a tap elsewhere hides them; the pencil edits @area:mobile', async ({
+    page,
+    standalone: _standalone,
+  }) => {
+    await page.getByTitle('Launch agent', { exact: true }).tap();
+    const drawer = getLaunchDrawer(page);
+    await expect(drawer).toBeVisible();
+    const row = drawer.getByRole('button', { name: 'Project 01', exact: true });
+    const pencil = page.getByRole('button', { name: 'Edit Project 01' });
+    // No hover on a phone: nothing beside the drawer until a long press.
+    await expect(pencil).toBeHidden();
+
+    await heldTouch(page, row, 900);
+    await expect(pencil).toBeVisible();
+    // Revealing is all it did: the drawer is still open and no agent launched.
+    await expect(drawer).toBeVisible();
+    await expect(agentCard(page, 1)).toHaveCount(0);
+
+    // A tap elsewhere (the office, above the drawer) hides them, closing
+    // the drawer with them; reopened, it shows no stack until the next press.
+    await page.touchscreen.tap(195, 120);
+    await expect(pencil).toBeHidden();
+    await expect(drawer).toBeHidden();
+    await page.getByTitle('Launch agent', { exact: true }).tap();
+    await expect(drawer).toBeVisible();
+    await expect(pencil).toBeHidden();
+
+    // Revealed again, the pencil opens the Directory editor on that row.
+    await heldTouch(page, row, 900);
+    await expect(pencil).toBeVisible();
+    await pencil.tap();
+    const modal = getDirectoryModal(page);
+    await expect(modal).toBeVisible();
+    await expect(modal.getByPlaceholder('~/code/my-project')).toHaveValue(MANY_DIRECTORIES[0].path);
   });
 });

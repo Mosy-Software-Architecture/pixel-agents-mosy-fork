@@ -75,7 +75,7 @@ export function remapAgentLooks(store: AgentStateStore, remap: PaletteRemap): Ag
 }
 
 /** An index list renumbered, deleted characters left out (and no index twice). */
-function remapList(list: readonly number[], remap: PaletteRemap): number[] {
+export function remapList(list: readonly number[], remap: PaletteRemap): number[] {
   const out: number[] = [];
   for (const i of list) {
     const next = remap(i);
@@ -85,7 +85,8 @@ function remapList(list: readonly number[], remap: PaletteRemap): number[] {
 }
 
 /**
- * Renumber the machine-wide references: the Directories' default characters and the
+ * Renumber the machine-wide references: the Directories' default characters (host
+ * Directories' included) and the
  * roster's recency (config.json), and the looks remembered for past conversations.
  * Returns whether config.json changed (its Directories and recency need re-sending).
  */
@@ -107,6 +108,18 @@ export function remapSharedCharacterRefs(remap: PaletteRemap): boolean {
   cfg.remoteHosts = cfg.remoteHosts.map((host) =>
     host.directories ? { ...host, directories: host.directories.map(remapDirectory) } : host,
   );
+  // A host Directory's defaults are renumbered alike; one left with no
+  // character is forgotten.
+  if (cfg.hostDirectoryDefaults) {
+    const kept = cfg.hostDirectoryDefaults.flatMap((d) => {
+      const characters = remapList(d.characters, remap);
+      if (sameList(characters, d.characters)) return [d];
+      changed = true;
+      return characters.length > 0 ? [{ ...d, characters }] : [];
+    });
+    if (kept.length > 0) cfg.hostDirectoryDefaults = kept;
+    else delete cfg.hostDirectoryDefaults;
+  }
   const recent = remapList(cfg.recentCharacters, remap);
   if (!sameList(recent, cfg.recentCharacters)) changed = true;
   cfg.recentCharacters = recent;

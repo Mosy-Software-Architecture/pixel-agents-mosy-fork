@@ -8,6 +8,7 @@ import {
   liveSessions,
   mergeLiveSessions,
 } from '../src/providers/hook/claude/liveSessions.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * Claude Code's registry of running processes (~/.claude/sessions/<pid>.json):
@@ -24,7 +25,7 @@ describe('Claude live sessions', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   function entry(file: string, body: unknown): void {
@@ -102,7 +103,7 @@ describe('the agent a registered session runs as', () => {
   });
 
   afterEach(() => {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTempDir(dir);
   });
 
   it("reads the registry's `agent` (MOS-1196), and leaves it out when there is none", () => {

@@ -53,6 +53,11 @@ Claude Code is supported today; Codex, Gemini, Cursor, and others are on the roa
 - **Remote hosts** — the Claude Code sessions of another machine you reach over ssh, opened in the embedded terminal with a character for them
 - **Usage and context bars** — health bars for your plan limits, and one on every agent for the context it has left; the weekly bar is cut into days (the days left until it resets, and the days the office saw you spend it) with a marker where you would be spending evenly, so you see at a glance whether you are ahead of pace
 - **Office radio** — procedural 8-bit background music with moods and shareable song codes
+- **Agents that work the office** — with the [Pixel Office MCP](#pixel-office-mcp), agents you launch can see the office, rearrange it, launch helpers and message each other, and you watch them walk over to do it
+- **A hands-on tutorial** — at the end of the first-run Intro, [the greeter, Byte, can become a real agent](#the-tutorial) and show you around the office
+- **Worktrees** — launch an agent into a git Worktree of its own; when it leaves, the office removes, parks or asks about it depending on what it holds
+- **PCs that open a shell** — click a free PC for a terminal on the host in its Area's Directory
+- **Files to the terminal** — drop, attach or paste files into an agent's terminal: they are saved on the host and their paths typed in
 
 <p align="center">
   <img src="webview-ui/public/characters.png" alt="Pixel Agents characters" width="600" style="image-rendering: pixelated;">
@@ -75,9 +80,9 @@ The VS Code extension and the standalone CLI can run side by side: both share th
 2. Open the **Pixel Agents** panel beside the terminal.
 3. Click **+** (bottom left) to open its drawer of **Directories**, then click one to launch Claude Code in it. The drawer is empty at first: turn on **Settings → Show Workspace Folders**, or add a folder with **+ Directory** (see [Directories](#directories) below).
 
-To use Claude with `--dangerously-skip-permissions`, turn on **Settings → Skip Permissions**. It stays on for every agent launched from that host until you turn it off. Only use this when you accept the security implications.
+Choose how much agents ask before they act in **Settings → Agents → Permission Mode**: **Ask** (Claude Code's own default), **Auto** (safe actions go through, risky ones still ask; the office's default) or **Skip** (`--dangerously-skip-permissions`: never asks). It applies to every agent launched or resumed from that host until you change it. Only use Skip when you accept the security implications.
 
-Pixel Agents also detects Claude sessions started outside the extension. Turn on **Settings → Watch All Sessions** to include sessions from other workspaces.
+Pixel Agents also detects Claude sessions started outside the extension. Turn on **Settings → Watch All Sessions** to include sessions from other workspaces. A `claude -p` run shows only when it has a name (`claude -p --name <name>`).
 
 ### Install this fork
 
@@ -148,15 +153,15 @@ Only devices on your tailnet can reach it.
 
 ### Layout
 
-Click **Layout** to edit the office: paint floors, walls and carpets, place and recolour furniture, add pets you can click on, and paint named **Areas** that a Directory's agents prefer to sit in. Layouts can be exported and imported as JSON.
+Click **Layout** to edit the office: paint floors, walls and carpets, place and recolour furniture, add pets you can click on, and paint named **Areas** that a Directory's agents prefer to sit in. Layouts can be exported and imported as JSON. The default office comes with two Areas, Studio and Lounge.
 
 ### Office assets
 
-Use **Settings → Add Asset Directory** to load external characters, pets, and furniture. See [docs/external-assets.md](docs/external-assets.md) for furniture directory structure and manifest details. The visual asset manager at `scripts/asset-manager.html` helps create furniture manifests.
+Use **Settings → External assets** to link a pack of furniture, characters and pets, or a single furniture folder or image, or to import one from the device you are on (the office keeps its own copy). See [docs/external-assets.md](docs/external-assets.md) for furniture directory structure and manifest details. The visual asset manager at `scripts/asset-manager.html` helps create furniture manifests.
 
 ### Directories
 
-A Directory is a folder you launch agents into. Click **+** to open the drawer, then **+ Directory** to add one: a name, a path (suggested from your past Claude Code sessions), and optionally the Areas its agents should sit in and the characters they wear by default. The pencil on a row you added edits or deletes it; on a phone, long-press the row.
+A Directory is a folder you launch agents into. Click **+** to open the drawer, then **+ Directory** to add one: a name, a path (suggested from your past Claude Code sessions), and optionally the Areas its agents should sit in and the characters they wear by default. The pencil on a row you added edits or deletes it; on the start directory's row (marked **host**) it sets the default characters. On a phone, long-press the row.
 
 **The last folder, already chosen.** The roster (the arrow beside **+**) shows a row of buttons with the chosen machine's Directories under the characters, the last one you launched into marked. With one marked, pressing a character or a role launches it there straight away, without the drawer. Press another folder to move the mark; press the marked one to take it off, and a pick asks again. The mark is remembered per machine and per browser, like the machine. If the marked Directory is removed, a pick asks as before.
 
@@ -210,6 +215,58 @@ Their cards come first in the roster: pressing one asks for a Directory (or, wit
 Open the roster from the arrow beside **+** and press a character's pencil (or **+ New**) to open the **Characters** view. Dress a character from the wardrobe tabs, recolour any piece, and touch up pixels in the editor; a piece you redraw can be saved as a custom item for the rest of the cast. Nothing changes in the office until you press **Save**. Characters export as a PNG or a config file, and the whole roster as a zip.
 
 Picking a character in the roster and then a Directory launches an agent as that character. In a Directory's settings you can also list its default characters, so its agents are recognisable at a glance. With an agent selected in the office, each roster card also shows **Wear**: it dresses that agent in the character, adopted agents included, and the agent keeps it across reloads and resumes.
+
+## Pixel Office MCP
+
+The **Pixel Agents Office MCP** (Pixel Office MCP for short) lets the agents you launch from the office see and act on it. An agent can list who else is working and what they are doing, read and rearrange the office, launch a helper into another Directory with a first instruction, read another agent's terminal and message it, and close agents when the work is done. You see it happen in the office: a character walks over to the agent it messages and the gist opens in a dialog at the office's foot, an agent sent on a visit walks to the spot, and a layout edit builds outward from where the editing agent's character stands.
+
+### Turning it on
+
+- **The Intro asks.** The first-run tour's choices step has a box for it (off to start) beside the live updates and usage bars ones; if you finished the tour before it existed, the greeter asks this one alone. Unanswered means no: agents launched meanwhile get nothing.
+- **Settings → Pixel Office MCP** turns it on or off at any time. Off takes effect at once, also for agents already running.
+- **Tool groups** — on the same page, each group of tools (layout, characters, agents, Directories, shells, help) is off, read-only (agents may look but not change anything) or full, and the group's **Tools** button switches single tools by hand. Also at once.
+
+Ask an agent in plain words — "start an agent in the api repo to review the README", "tell agent 3 the tests pass", "make a room for the docs repo" — and it picks the tools.
+
+### What it never does
+
+- **Nothing is installed.** Nothing is written to your `~/.claude` files. The office adds `--mcp-config <file>` to the agents it launches or resumes, so agents started outside the office (in your own terminal, or adopted by Watch All Sessions) never get it.
+- **Each agent has its own key.** The file, readable only by you under `~/.pixel-agents/mcp/`, holds the server address and a key made for that one agent. It stops working when the agent leaves, when the server stops, or when you turn the feature off — and it is never the server token in your browser's URL. Agents kept alive across a `--pty-host` restart need a resume to get access back.
+- **Claude Code still asks.** Its own MCP permission prompts apply in the agent's terminal, so you can approve risky calls there.
+- **A read-only office stays read-only.** A browser without the token can't reach any of it.
+- **Your unsaved work wins.** Layout edits wait while someone has unsaved changes in the layout editor, and undoing an agent's edit is refused once the layout has changed since.
+
+### Tools
+
+| Tool                  | What an agent can do                                                                                                                                                                                        |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_agents`         | See every agent: id, nickname, Directory, Worktree, status, activity, sub-agents, context left, conversation title, team, seat and Area, character, whether it can be messaged, and which one is itself     |
+| `get_layout`          | Read the office: a summary of Areas, seats and furniture by default, or the furniture list, or a tile map                                                                                                   |
+| `list_catalog`        | See what can be placed: furniture, floor patterns, wall sets, carpets, pets                                                                                                                                 |
+| `edit_layout`         | Change the office in one all-or-nothing batch: furniture, floors, walls, erase, carpets, pets, Areas and their Directories, grid size                                                                       |
+| `picture_layout`      | Take a picture of the office as you see it, to check a layout edit                                                                                                                                          |
+| `undo_layout_edit`    | Undo the last agent layout edit (also a button in the layout editor: "Undo <agent>'s edit")                                                                                                                 |
+| `visit`               | Walk a character to a tile or next to a piece of furniture, briefly or to stay until its agent has work                                                                                                     |
+| `launch_agent`        | Launch an agent into a Directory with a first message, character, seat, nickname, new Worktree, model or permission mode, or resume a past conversation (skipping permissions only when Settings allows it) |
+| `close_agent`         | Close an agent, answering the Worktree question if its Worktree has uncommitted files                                                                                                                       |
+| `read_agent_terminal` | Read another agent's terminal screen                                                                                                                                                                        |
+| `send_message`        | Type text (tagged with who sent it) or press keys (to answer a prompt or a menu) in other agents' terminals                                                                                                 |
+| `list_characters`     | See the cast (with pictures on request) and `list_wardrobe` what characters are made of; `edit_characters` creates, changes and deletes them, `undo_character_edit` undoes the last agent edit              |
+| `list_directories`    | See the Directories, with their Areas, default characters and Worktree settings; `edit_directories` adds, changes and removes yours                                                                         |
+| `list_pc_shells`      | See the PCs' shells; `open_pc_shell`, `read_pc_shell`, `type_in_pc_shell` and `close_pc_shell` drive them as you would (standalone only)                                                                    |
+| `get_feature_guide`   | Read what Pixel Agents does, feature by feature, to answer your questions about the office accurately                                                                                                       |
+| `tutorial`            | The tutorial's quests and progress; its Guide also gets its skill's name (the brief on request) and skips a quest when you ask it to. Quests tick when the office sees them                                 |
+
+In VS Code there is no screen to read: `read_agent_terminal` gives an agent's status only, and `send_message` types text only, and only to agents that are done or working. `launch_agent` and `close_agent` aren't offered in VS Code yet: agents there are launched and closed from the office.
+
+### The tutorial
+
+The Intro's last step offers a guided tour, saying up front what yes does, because the tour is run by a **real Claude Code session**: the greeter (Byte, unless you renamed that character) walks to a free desk, sits down, and becomes an agent with its own terminal and card: the Guide. It tells you what Pixel Agents is, then asks whether you'd like to try something in particular or be shown around. It uses your plan like any session you start. It needs the Pixel Office MCP on, and you can start it later from **Settings → Help → Replay the Tutorial**, where one of your characters joins already seated as the Guide.
+
+- **Four first steps, in any order**: create your first character, add a project (a Directory), put an agent to work, and make the office yours. Each ticks itself off when the office sees it happen. Along the way the Guide offers more (an Area for your Directory, default characters, resuming conversations, what agents can do through the Pixel Office MCP), and it stays around once you're done.
+- **A checklist** sits collapsed at the top right; open it to see progress, **Skip** a step, or **Quit** at any time: quitting closes the Guide's session. Once every step is done it says so and goes away.
+- **How the Guide knows what to do**: an onboarding skill, loaded for that one session with `--plugin-dir` from a folder under `~/.pixel-agents` (nothing is installed into `~/.claude`).
+- **What the Guide may do**: read the office without asking (its read-only tools are pre-approved for this one session). It runs in Claude Code's auto mode, even when Settings skips permissions: safe actions go ahead, and anything risky waits for Claude Code's own permission prompt in its terminal. It launches into the folder `pixel-agents` was started in (VS Code: the first workspace folder).
 
 ## Where This Is Going
 

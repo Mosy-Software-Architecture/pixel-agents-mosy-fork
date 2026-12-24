@@ -11,15 +11,19 @@ import {
   TERMINAL_SCROLLBACK_LINES,
   TERMINAL_THEME,
 } from '../constants.js';
+import { isLoopbackHostname } from '../loopbackHostname.js';
 import { readClipboardText } from '../terminal/clipboard.js';
 import { attachClipboardInput } from '../terminal/clipboardInput.js';
+import { attachFileSending } from '../terminal/fileSending.js';
 import { terminalLinkProvider } from '../terminal/linkProvider.js';
+import { terminalPathHost, terminalPathLinkProvider } from '../terminal/pathLinks.js';
 import type { TerminalConnectionStatus } from '../terminal/terminalClient.js';
 import { TerminalConnection } from '../terminal/terminalClient.js';
 import { isTypingInTerminal } from '../terminal/terminalDom.js';
 import { terminalLinkOpener } from '../terminal/terminalLinks.js';
 import { attachTouchInput } from '../terminal/touchInput.js';
 import { attachWheelReports } from '../terminal/wheelReports.js';
+import { serverToken } from '../transport/serverToken.js';
 
 interface TerminalPaneProps {
   agentId: number;
@@ -106,6 +110,14 @@ export function TerminalPane({
     // clickable, whole even where Claude Code broke one across rows: the
     // same lookup a tap uses (terminalLinks.ts).
     term.registerLinkProvider(terminalLinkProvider(term, openLink));
+    // Paths printed as text open in the host's file manager, where the office
+    // is on the host itself: from another device the window would open on a
+    // screen nobody is at, so paths stay plain text there (pathLinks.ts).
+    if (serverToken !== null && isLoopbackHostname(window.location.hostname)) {
+      term.registerLinkProvider(
+        terminalPathLinkProvider(term, terminalPathHost(agentId, serverToken), navigator.platform),
+      );
+    }
     termRef.current = term;
     fitRef.current = fit;
 
@@ -149,9 +161,20 @@ export function TerminalPane({
       fallbackRowHeightPx: fontSizePx,
     });
 
+    // Files: one dropped on the pane, or picked through the touch pill's
+    // "Attach file", is saved on the agent's machine and its path pasted in,
+    // as a native terminal does with a dropped file. Through xterm's paste
+    // for the same reason as below: the running app sees one paste, which is
+    // how Claude Code tells a dropped image from typed text.
+    const files = attachFileSending(host, {
+      agentId,
+      paste: (text) => term.paste(text),
+      onDrop: () => term.focus(),
+    });
+
     // Touch: scroll + flick, tap to focus / open a URL, long-press selection
-    // with handles and a copy pill, or Paste in the input area (see
-    // touchGesture.ts for the why).
+    // with handles and a copy pill, or Paste | Attach file in the input area
+    // (see touchGesture.ts for the why).
     const detachTouch = attachTouchInput(term, host, {
       openLink,
       fallbackRowHeightPx: fontSizePx,
@@ -167,6 +190,7 @@ export function TerminalPane({
           if (text) term.paste(text);
         });
       },
+      onAttach: () => files.pickFiles(),
     });
 
     // Debounced: ResizeObserver fires per frame during a drag, and every resize
@@ -224,6 +248,7 @@ export function TerminalPane({
       if (verifyFrame !== null) cancelAnimationFrame(verifyFrame);
       detachTouch();
       detachWheel();
+      files.dispose();
       detachClipboard();
       observer.disconnect();
       registerInputRef.current?.(agentId, null);

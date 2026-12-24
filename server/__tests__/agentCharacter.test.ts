@@ -14,6 +14,7 @@ import { FileStateAdapter } from '../src/fileStateAdapter.js';
 import { getPaletteCount } from '../src/paletteAssigner.js';
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
 import type { AgentState } from '../src/types.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 const SESSION_A = '11111111-1111-4111-8111-111111111111';
 const SESSION_B = '22222222-2222-4222-8222-222222222222';
@@ -65,7 +66,7 @@ describe('setAgentCharacter: dressing a running agent', () => {
     store.dispose();
     if (originalHome === undefined) delete process.env.HOME;
     else process.env.HOME = originalHome;
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   it('dresses an adopted agent and tells every office through the looks message', () => {

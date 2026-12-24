@@ -5,7 +5,10 @@ import os from 'os';
 import path from 'path';
 
 import { namespaceE2EPath } from '../run-config';
+import { initGitRepo } from './git';
+import { E2E_AGENT_LABEL } from './layout-seed';
 import { applyMockHomeEnv } from './mock-claude';
+import { removeTempDir } from './removeTempDir';
 
 const REPO_ROOT = path.join(__dirname, '../..');
 const VSCODE_PATH_FILE = path.join(REPO_ROOT, '.vscode-test/vscode-executable.txt');
@@ -41,6 +44,11 @@ export interface LaunchOptions {
    * (single-folder default is unchanged).
    */
   workspaceFolders?: string[];
+  /**
+   * Workspace folders (of `workspaceFolders`) to make git repos with one
+   * commit before VS Code opens, so their drawer rows offer a Worktree launch.
+   */
+  gitRepoFolders?: string[];
   /** Pre-seed `~/.pixel-agents/config.json` (written before the server reads it). */
   seedConfig?: unknown;
   /** Pre-seed `~/.pixel-agents/layout.json` (written before the panel loads). */
@@ -84,9 +92,9 @@ export async function launchVSCode(
   // write them now. layout.json must carry a high layoutRevision to survive the
   // bundled-default reset gate (server/src/layoutPersistence.ts).
   //
-  // config.json is ALWAYS seeded: every test wants alwaysShowLabels on (overlay
-  // text is only assertable when labels render without hover), so the e2e
-  // baseline enables it in both namespaces instead of each test clicking
+  // config.json is ALWAYS seeded: every test wants labels at rest in every
+  // status (overlay text is only assertable when labels render without hover),
+  // so the e2e baseline sets it (E2E_AGENT_LABEL) in both namespaces instead of each test clicking
   // through the Settings modal. The host Directories are shown for the same
   // reason: the product hides them by default, and the launch helpers click a
   // workspace folder's drawer row. Missing keys are filled with product defaults
@@ -99,9 +107,12 @@ export async function launchVSCode(
   // overlaying the office UI no test expects to be covered. The consent specs
   // opt out via opts.seedConfig — they are the only ones that want the dialog.
   const seedConfig = opts.seedConfig ?? {
-    vscode: { alwaysShowLabels: true, showHostDirectories: true },
-    standalone: { alwaysShowLabels: true, showHostDirectories: true },
+    vscode: { agentLabel: E2E_AGENT_LABEL, showHostDirectories: true },
+    standalone: { agentLabel: E2E_AGENT_LABEL, showHostDirectories: true },
     hooksConsent: { claude: 'granted' },
+    // The Pixel Office MCP's first-run ask answered too (launches get no
+    // --mcp-config); its own specs are standalone.
+    officeMcpConsent: 'declined',
   };
   fs.writeFileSync(path.join(paDir, 'config.json'), JSON.stringify(seedConfig, null, 2));
   if (opts.seedLayout !== undefined) {
@@ -168,6 +179,7 @@ export async function launchVSCode(
     const folderEntries = multiRootFolders.map((name) => {
       const folderDir = path.join(workspaceDir, name);
       fs.mkdirSync(folderDir, { recursive: true });
+      if (opts.gitRepoFolders?.includes(name)) initGitRepo(folderDir);
       const resolved =
         IS_WINDOWS || process.platform === 'darwin' ? fs.realpathSync.native(folderDir) : folderDir;
       return { path: resolved };
@@ -256,6 +268,9 @@ export async function launchVSCode(
     'workbench.panel.defaultLocation': 'left',
     'pixel-agents.autoShowPanel': true,
     'terminal.integrated.defaultLocation': 'editor',
+    // Killing an agent's terminal from VS Code (the worktrees spec) must not
+    // stop on a "terminate the running process?" confirmation.
+    'terminal.integrated.confirmOnKill': 'never',
     'workbench.activityBar.location': 'hidden',
     'workbench.startupEditor': 'none',
     'workbench.editor.empty.hint': 'hidden',
@@ -341,6 +356,8 @@ export async function launchVSCode(
     PIXEL_AGENTS_E2E_LAUNCH_LOG: launchLogFile,
     PIXEL_AGENTS_NODE_BIN: process.execPath,
     PIXEL_AGENTS_DEBUG_LOG: debugLogFile,
+    // The usage bars' other CLIs are never read here: the real `agy` asks Google (MOS-1301).
+    PIXEL_AGENTS_OTHER_CLIS: 'off',
     // Narration log paths, consumed by the mock-claude wrapper to background a
     // headerless tail into its own terminal tab (yellow [test] + magenta
     // [external] lines interleaved with the runner's cyan output). On Linux the
@@ -406,7 +423,7 @@ export async function launchVSCode(
       }
     }
     try {
-      fs.rmSync(tmpBase, { recursive: true, force: true });
+      removeTempDir(tmpBase);
     } catch {
       // ignore cleanup errors
     }

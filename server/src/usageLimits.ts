@@ -80,6 +80,21 @@ export const PRIVILEGED_BROADCAST_TYPES: ReadonlySet<string> = new Set([
   'cliUsage',
   'goalsLoaded',
   'ticketsLoaded',
+  // A Worktree's branch, size and pending decision: the operator's to act on.
+  'worktreesLoaded',
+  // Who may act on the office through the Pixel Office MCP: the operator's setting.
+  'officeMcpStatus',
+  // The tutorial's offer and progress: only an office that may start or skip it.
+  'tutorialStatus',
+  // The operator's PC shells (which PC, which Directory): a view-only office
+  // sees the agents, never the shells.
+  'pcShellsLoaded',
+  // The external assets' paths on the host and what each holds: a view-only
+  // office gets the art they add, never the list.
+  'externalAssetsLoaded',
+  // A Pixel Office MCP agent's picture of the layout: drawn by an office that
+  // may act, so a read-only one can't answer with a picture of its own making.
+  'layoutPictureRequest',
 ]);
 
 let cache: Record<string, StoredUsage> | null = null;
@@ -344,6 +359,11 @@ function cliUsageMessageWithDays(): CliUsage {
   };
 }
 
+/** The Intro's line for a usage bridge that brings none of its own. */
+export function usageBridgeFallbackSummary(provider: Pick<HookProvider, 'displayName'>): string {
+  return `See how much of your ${provider.displayName} plan's limits is left.`;
+}
+
 /** The `usageBridgeStatus` message: install state, plus why a change failed. */
 export function usageBridgeStatusMessage(
   provider: HookProvider,
@@ -354,6 +374,7 @@ export function usageBridgeStatusMessage(
     providerId: provider.id,
     providerName: provider.displayName,
     installed: provider.usageBridge?.isInstalled() ?? false,
+    summary: provider.usageBridge?.summary ?? usageBridgeFallbackSummary(provider),
     disclosure: provider.usageBridge?.disclosure ?? '',
     ...(error ? { error } : {}),
   };

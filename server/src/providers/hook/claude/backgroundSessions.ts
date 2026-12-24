@@ -188,6 +188,8 @@ export async function startBackgroundSession(
     resume?: string;
     agent?: string;
     name?: string;
+    mcpConfig?: string;
+    permissionMode?: string;
   },
   deps: StartBackgroundDeps,
 ): Promise<BackgroundSessionStart | null> {
@@ -250,6 +252,8 @@ export function backgroundStartArgs(opts: {
   resume?: string;
   agent?: string;
   name?: string;
+  mcpConfig?: string;
+  permissionMode?: string;
 }): string[] {
   if (opts.resume !== undefined) {
     if (!SESSION_UUID_PATTERN.test(opts.resume)) {
@@ -259,8 +263,17 @@ export function backgroundStartArgs(opts: {
   }
   const args = [CLAUDE_BACKGROUND_FLAG];
   if (opts.bypassPermissions) args.push(CLAUDE_BYPASS_PERMISSIONS_FLAG);
+  else if (opts.permissionMode !== undefined) {
+    if (!/^[a-zA-Z]+$/.test(opts.permissionMode)) {
+      throw new Error(`Not a permission mode: ${JSON.stringify(opts.permissionMode)}`);
+    }
+    args.push('--permission-mode', opts.permissionMode);
+  }
   if (opts.agent !== undefined) args.push(...agentArgs(opts.agent));
   if (opts.name !== undefined) args.push(...nameArgs(opts.name));
+  // The Pixel Office MCP (MOS-1301): a path, never the config itself (it
+  // carries the agent's token). Last: the flag takes several values.
+  if (opts.mcpConfig !== undefined) args.push('--mcp-config', opts.mcpConfig);
   return args;
 }
 

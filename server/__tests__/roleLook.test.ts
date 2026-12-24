@@ -13,6 +13,7 @@ import { assignPaletteIfNeeded, type LaunchLook } from '../src/paletteAssigner.j
 import { claudeProvider } from '../src/providers/hook/claude/claude.js';
 import { seedSessionInfo, updateSessionInfo } from '../src/sessionInfo.js';
 import type { AgentState } from '../src/types.js';
+import { removeTempDir } from './helpers/removeTempDir.js';
 
 /**
  * A session launched outside the office that runs as a role wears the role's character
@@ -83,7 +84,7 @@ describe('role look of a session launched outside the office', () => {
 
   afterEach(() => {
     process.env.HOME = originalHome;
-    fs.rmSync(tempHome, { recursive: true, force: true });
+    removeTempDir(tempHome);
   });
 
   it("wears the role's character when its transcript names the role (the 2026-12-02 case)", () => {
@@ -172,7 +173,13 @@ describe('role look of a session launched outside the office', () => {
 
   it("keeps a Directory default's character", () => {
     const agent = arrive(1, roleSetting, {
-      directory: { name: 'repo', path: tempHome, source: 'user', characters: [OTHER] },
+      directory: {
+        name: 'repo',
+        path: tempHome,
+        source: 'user',
+        isRepo: false,
+        characters: [OTHER],
+      },
     });
     expect(agent.palette).toBe(OTHER);
   });
